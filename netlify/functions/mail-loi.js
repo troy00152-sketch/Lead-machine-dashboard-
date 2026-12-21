@@ -11,11 +11,14 @@
 //      The request body can NEVER flip test -> live. Test mode uses
 //      POSTGRID_TEST_API_KEY only; test creates are never mailed/billed.
 //      Live sends additionally need Troy's funding step (his hands).
-//   2. LISTING GATE (listed-first HARD LOCK): the request must carry
-//      listingVerified === true — set by the dashboard only when the
-//      lead's pricing record carries a VERIFIED not-listed result.
-//      Anything else (false, missing, "unknown") is refused (409).
-//      An unverified listing status is never treated as cleared.
+//   2. OFFER GATE (r13 E/F/G, replaces the old listingVerified
+//      flag): the server re-derives stampable approved ARV evidence
+//      in-process (cc-offer-loi verifyOffer -> gemini-comps exact3
+//      evidence-complete + dedicated listing check 'not-found') and
+//      the offerAmount must equal the server LAO exactly. A client
+//      listingVerified/stampable flag, manual/import/stored numbers
+//      and SCREEN reads NEVER authorize a letter. Listed,
+//      screen-only, listing-unverified and offer-mismatch refused.
 //   3. When contactId is given, the CRM contact is loaded: a dnc-tagged
 //      or DND contact is never mailed, and the request's offerAmount is
 //      cross-checked against the CRM's LAO field (env LOI_LAO_FIELD_ID)
@@ -37,9 +40,9 @@
 // Endpoints:
 //   GET  ?action=status -> { mode, capCents, spentCents, remainingCents,
 //     count, month, loiPriceCents, loiPriceVerified:false }
-//   POST { contactId?, listingVerified: true, ownerName, address1,
-//     address2?, city, state, zip, propertyAddress, offerAmount,
-//     letterDate?, confirm: true }
+//   POST { contactId?, ownerName, address1, address2?, city, state,
+//     zip, propertyAddress, offerAmount, repairs?, isLot?,
+//     letterDate?, confirm: true } (listingVerified ignored — gate 2)
 'use strict';
 
 const crypto = require('crypto');
@@ -364,14 +367,8 @@ async function handle(event, deps = {}) {
   try { body = JSON.parse(event.body || '{}'); } catch (e) { return bad('Invalid JSON body.'); }
   if (body.confirm !== true) return bad('confirm:true is required — the dashboard confirm sheet is the send gate.');
 
-  // LISTING GATE — fail closed. Only an explicit verified flag passes.
-  if (body.listingVerified !== true) {
-    return json(409, {
-      error: 'Listing status is not verified for this lead. The listed-first check must return a verified "not listed" before an offer letter can go out.',
-      code: 'listing_unverified',
-    });
-  }
-
+  // body.listingVerified / body.stampable are IGNORED (r13) — the
+  // offer gate below re-derives evidence server-side.
   const to = {
     address1: cleanStr(body.address1, 120), address2: cleanStr(body.address2, 60),
     city: cleanStr(body.city, 60), state: cleanStr(body.state, 2).toUpperCase(),
@@ -422,6 +419,44 @@ async function handle(event, deps = {}) {
     return json(409, { error: 'This LOI was already sent today for this property — duplicate refused.', code: 'duplicate_send' });
   }
 
+  // OFFER GATE — server-side stampable approved ARV evidence,
+  // re-derived now for the property address; offer must equal the
+  // server LAO. deps.verifyOffer is injectable for tests (server
+  // code only — the request body can never supply it).
+  let pricingEvidence = null;
+  {
+    const verify = deps.verifyOffer
+      || ((addr, amt, o) => require('./cc-offer-loi.js')
+        .verifyOfferServer(addr, amt, o, { geminiHandler: deps.geminiHandler }));
+    let gate = null;
+    try {
+      gate = await verify(propertyAddress, offerAmount,
+        { repairs: body.repairs, isLot: body.isLot === true });
+    } catch (e) { gate = null; }
+    if (!gate || !gate.ok) {
+      const code = (gate && gate.code) || 'comps_unavailable';
+      return json(409, {
+        error: 'No stampable approved ARV evidence for this property ('
+          + code + ((gate && gate.reason) ? ': ' + gate.reason : '')
+          + '). SCREEN/manual/import/stored numbers and client listing flags never authorize an offer letter. Nothing was mailed.',
+        code,
+      });
+    }
+    // gate.ok alone is NOT approval (Task C): complete fresh
+    // evidence matching this offer/address/lot/repairs, land
+    // anchors for lots — same authority as every other lane.
+    if (!require('./cc-offer-loi.js').evidenceComplete(gate.evidence, {
+      address: propertyAddress, offerAmount, isLot: body.isLot === true,
+      repairs: body.repairs != null ? body.repairs : undefined,
+    })) {
+      return json(409, {
+        error: 'Server approval evidence was incomplete, expired, or mismatched. Nothing was mailed.',
+        code: 'incomplete_evidence',
+      });
+    }
+    pricingEvidence = gate.evidence || null;
+  }
+
   let html;
   try {
     html = tpl.renderLoi({
@@ -464,6 +499,8 @@ async function handle(event, deps = {}) {
   const entry = {
     kind: 'loi', postgridId: created.id || `local-${idemKey}`,
     idemKey, contactId, propertyAddress, offerAmount,
+    pricingEvidence,
+    pricingProvenance: pricingEvidence ? pricingEvidence.provenance : null,
     costCents: env.loiPriceCents, month, date: dateStr,
     mode: env.mode, live: created.live === true,
     status: created.status || 'queued',

@@ -158,7 +158,7 @@ function subjectVerificationFor(subject) {
   const src = rec._factSource || 'canonical subject record (gate derived 0029)';
   const type = String(rec.propertyType || '');
   const cls = /manufactured|mobile|single ?wide|double ?wide/i.test(type) ? 'manufactured'
-    : /vacant|lot|land/i.test(type) || rec.isLot ? 'vacant' : /condo|townhouse/i.test(type) ? 'condo'
+    : /vacant/i.test(type) || rec.isLot ? 'vacant' : /condo|townhouse/i.test(type) ? 'condo'
     : ((rec.units != null && Number(rec.units) > 1) || /duplex|triplex|fourplex|multi|two.family|2.family/i.test(type)) ? 'multi-unit'
     : /single|detached|residential|sfr|house/i.test(type) ? 'single-family' : 'unknown';
   const fields = {}, conflicts = [], missing = [], assumed = [];
@@ -193,6 +193,111 @@ function subjectVerificationFor(subject) {
   else verdict = 'PASS';
   return { version: 'subject-verification-v1-dec20', verdict, reasons, fields, conflicts, missing, assumed,
     propertyClass: cls, retrievedAt: today, solidEligible: verdict === 'PASS' };
+}
+
+/* Dec 20 ROOT-CAUSE CORRECTION (Troy): a verified SALE is not a
+   qualified COMP. County deed anchors carry price/date/parcel but
+   often no specs, and the r5 spec-unproven pass-through let a
+   vacant lot, a 2025 new-build and a 5bd/1,375sqft sale select as
+   "verified sold (3)" for a 1956 2bd/1ba/888sqft SFR (2224 audit).
+   Qualification is now a hard gate in deterministicCompsInner:
+   type classes never mix, vacant never comps a house, new-build /
+   oversized sales are context only, and unknown subject/comp specs
+   can only ever be SCREEN — never qualified, never Approved.
+   Formulas/thresholds unchanged. */
+function propertyClassOf(rec) {
+  rec = rec || {};
+  const type = String(rec.propertyType || '').trim();
+  const code = type.replace(/[^0-9]/g, '');
+  if (rec.isLot === true || rec.vacant === true || /vacant/i.test(type) ||
+      (rec.sqft != null && Number(rec.sqft) === 0 && !(rec.beds > 0)) ||
+      (rec.buildings != null && Number(rec.buildings) === 0)) return 'vacant';
+  if (rec.manufactured === true || /manufactured|mobile|single ?wide|double ?wide/i.test(type)) return 'manufactured';
+  if (/condo|townhouse|co-?op/i.test(type)) return 'condo';
+  if ((rec.units != null && Number(rec.units) > 1) ||
+      /duplex|triplex|fourplex|multi|two[ -]?family|2[ -]?family/i.test(type)) return 'multi';
+  if (/single|sfr|detached|residential|house|ranch|bungalow/i.test(type)) return 'sfr';
+  /* Numeric assessor codes: IN DLGF 500 vacant / 510 SFR / 520+
+     multi; FL FDOR DOR_UC 000 vacant / 001 SFR / 002 mfg /
+     003+008 multi / 004+005 condo. */
+  if (/^\d+$/.test(type)) {
+    if (code === '500' || code === '0' || code === '000') return 'vacant';
+    if (code === '510' || code === '1' || code === '001') return 'sfr';
+    if (code === '2' || code === '002') return 'manufactured';
+    if (code === '4' || code === '004' || code === '5' || code === '005') return 'condo';
+    if (['520','530','540','550','3','003','8','008'].includes(code)) return 'multi';
+  }
+  return 'unknown';
+}
+/* r13 UNIVERSAL NON-SOLD GATE: every status/kind/source label is
+   normalized; any non-sold synonym anywhere fails closed, even
+   sold=true. Unknown explicit classification rejects; missing
+   classification is SCREEN only. */
+const NON_SOLD_RE = /\b(active|pending|contingent|listed|listing|for sale|coming soon|under contract|asking|ask price|list price|offer price|apprais\w*|assessed|assessment|tax value|bpo|broker (?:price )?opinion|market value|model value|current value|fair market|fmv|estimat\w*|avm|zestimate|valuation|opinion of value|unknown|unverified|manual|imported|stored|user[- ]entered)\b/i;
+function saleClassification(r) {
+  r = r || {};
+  const fields = [r.soldStatus, r.saleStatus, r.listingStatus, r.status,
+    r.valueKind, r.recordType, r.amountKind, r.kind, r.sourceKind,
+    r.priceKind, r.classification].filter(v => v != null && String(v).trim() !== '')
+    .map(v => String(v).trim().toLowerCase());
+  const joined = fields.join(' | ');
+  const nonSold = NON_SOLD_RE.test(joined) ||
+    /\b(appraised|estimated|asking|assessed|bpo|avm|zestimate)\b/i.test(String(r.source || ''));
+  const soldLabel = fields.some(f => /^(sold|closed|closed sale|sale closed|recorded sale|recorded|deed sale|arm'?s[- ]length sale)$/.test(f));
+  return { fields, joined, nonSold, soldLabel,
+    explicit: fields.length > 0 };
+}
+function trustedSaleSource(r) {
+  const src = String((r && r.source) || '').trim();
+  if (!src || AUDIT_GENERIC_SOURCES.test(src)) return false;
+  if (/^https?:\/\//i.test(String((r && r.sourceUrl) || ''))) return true;
+  return /\b(county|recorder|register of deeds|deed|assessor|property appraiser|appraiser record|mls|dlfg|dlgf|fdor|capture|ncpts|gis|parcel|cama|prc|title|closing|settlement|attom|realie|corelogic|public record|sales disclosure|sdf)\b/i.test(src);
+}
+function compQualification(subject, r) {
+  subject = subject || {}; r = r || {};
+  const sCls = propertyClassOf(subject), cCls = propertyClassOf(r);
+  const reject = [], screen = [];
+  if (cCls === 'vacant' && sCls !== 'vacant')
+    reject.push('vacant land — never a residential comparable for a house subject');
+  else if (sCls === 'vacant' && cCls !== 'vacant' && cCls !== 'unknown')
+    reject.push('improved sale (' + cCls + ') — not comparable to a vacant-land subject');
+  else if (sCls !== 'unknown' && cCls !== 'unknown' && sCls !== cCls)
+    reject.push('property type mismatch — comp ' + cCls + ' vs subject ' + sCls + ' (SFR/duplex/multi/land/manufactured/condo never mix)');
+  const sYr = num(subject.yearBuilt), cYr = num(r.yearBuilt != null ? r.yearBuilt : r.year_built);
+  if (sYr > 0 && cYr > 0 && cYr >= 2020 && cYr - sYr >= 40)
+    reject.push('new-build (' + cYr + ' vs subject ' + sYr + ') — not an equivalent direct comp, ceiling/context only');
+  if (subject.beds != null && r.beds != null && Math.abs(Number(r.beds) - Number(subject.beds)) >= 2)
+    reject.push('oversized bed count — comp ' + r.beds + 'bd vs subject ' + subject.beds + 'bd (flagged, not a direct comp)');
+  if (subject.sqft > 0 && r.sqft > 0 && Math.abs(r.sqft - subject.sqft) > 0.40 * subject.sqft)
+    reject.push('living area mismatch — comp ' + Number(r.sqft).toLocaleString() + 'sqft vs subject ' +
+      Number(subject.sqft).toLocaleString() + 'sqft (>40% diff, not a direct comp)');
+  if (r.distressed === true) reject.push('distressed/condition-flagged sale — context only, never a retail anchor');
+  if (sCls === 'unknown') screen.push('subject property type/specs unknown — qualification unproven, SCREEN only');
+  if (cCls === 'unknown') screen.push('comp property type not on record — type compatibility unproven, SCREEN only');
+  if (subject.beds == null || subject.baths == null || !(subject.sqft > 0))
+    screen.push('subject bed/bath/sqft incomplete — exact qualification unproven, SCREEN only');
+  if (r.beds == null || r.baths == null || !(r.sqft > 0))
+    screen.push('comp bed/bath/sqft not on record — size/bed/bath qualification unproven, SCREEN only');
+  /* Dec 20 P1 SOLD-ONLY (Phase 12 audit): qualification never
+     checked sold status — 3 active/pending spec-exact rows priced
+     ARV $105,000, qualified 3, stampable. ONLY a verified sold
+     transaction (actual sale price + sale date + identifiable
+     provenance, auditSaleEvidence) can qualify. Active/pending/
+     listed/appraised/estimated/AVM records are REJECTED outright
+     (never selected, never qualified ARV/MAO); unknown status or
+     incomplete provenance/date is SCREEN only, never qualified. */
+  const _cls = saleClassification(r);
+  if (_cls.nonSold) {
+    reject.push('not a verified sold transaction (' + (_cls.joined || 'non-sold source') +
+      ') — active/pending/appraised/assessed/BPO/market/model/estimated/unknown records never qualify or contribute to qualified ARV/MAO, sold=true does not override');
+  } else {
+    const _ev = auditSaleEvidence(r);
+    if (_ev.missing.length) screen.push('sale evidence incomplete (' + _ev.missing.join(', ') +
+      ') — only verified sold with actual price, sale date, trusted provenance and property match qualifies; SCREEN only');
+  }
+  const status = reject.length ? 'rejected' : (screen.length ? 'screen-only' : 'qualified');
+  return { status, qualified: status === 'qualified', subjectClass: sCls, compClass: cCls,
+    reasons: reject.concat(screen) };
 }
 
 function offerMath(arv, repairs) {
@@ -244,7 +349,9 @@ function cleanSale(r) {
     sourceUrl: /^https?:\/\//.test(String(r.sourceUrl || '')) ? String(r.sourceUrl).slice(0, 400) : '',
     /* 0033: sale-evidence fields survive ingest or verified can
        never be earned through the handler. Bounded, never invented. */
-    soldStatus: r.soldStatus || r.saleStatus || r.status ? String(r.soldStatus || r.saleStatus || r.status).slice(0, 40) : null,
+    soldStatus: r.soldStatus || r.saleStatus || r.listingStatus || r.status ? String(r.soldStatus || r.saleStatus || r.listingStatus || r.status).slice(0, 40) : null,
+    listingStatus: r.listingStatus ? String(r.listingStatus).slice(0, 40) : null,
+    apn: r.apn || r.parcel || null, parcel: r.parcel || r.apn || null,
     sold: r.sold === true,
     sourceRef: r.sourceRef || r.sourceRecordId || r.recordId || r.parcel || r.apn || r.mlsId || r.mlsNumber || r.deedRef
       ? String(r.sourceRef || r.sourceRecordId || r.recordId || r.parcel || r.apn || r.mlsId || r.mlsNumber || r.deedRef).slice(0, 160) : null,
@@ -270,8 +377,24 @@ function cleanSale(r) {
     conditionText: (r.conditionText || r.condition) ? String(r.conditionText || r.condition).slice(0, 80) : null,
     renovated: r.renovated === true ? true : (r.renovated === false ? false : null),
     units: num(r.units),
-    valueKind: (r.valueKind || r.recordType || r.amountKind)
-      ? String(r.valueKind || r.recordType || r.amountKind).slice(0, 40) : null,
+    buildings: num(r.buildings),
+    construction: r.construction ? String(r.construction).slice(0, 60) : null,
+    enrichment: r.enrichment && typeof r.enrichment === 'object'
+      ? { matched: r.enrichment.matched === true, method: r.enrichment.method || null,
+          source: r.enrichment.source ? String(r.enrichment.source).slice(0, 100) : null,
+          fieldsFilled: Array.isArray(r.enrichment.fieldsFilled) ? r.enrichment.fieldsFilled.slice(0, 16) : [] } : null,
+    enrichmentConflicts: Array.isArray(r.enrichmentConflicts) ? r.enrichmentConflicts.slice(0, 6) : null,
+    valueKind: (r.valueKind || r.recordType || r.amountKind || r.kind)
+      ? String(r.valueKind || r.recordType || r.amountKind || r.kind).slice(0, 40) : null,
+    /* r13 sold-only: classification fields saleClassification reads
+       must survive ingest — dropping them let a row labeled
+       appraisal/active/asking in classification/sourceKind/priceKind
+       re-enter as a verified sold comp (probe Dec 20). */
+    classification: r.classification ? String(r.classification).slice(0, 40) : null,
+    sourceKind: r.sourceKind ? String(r.sourceKind).slice(0, 40) : null,
+    priceKind: r.priceKind ? String(r.priceKind).slice(0, 40) : null,
+    recordType: r.recordType ? String(r.recordType).slice(0, 40) : null,
+    amountKind: r.amountKind ? String(r.amountKind).slice(0, 40) : null,
   };
 }
 
@@ -540,6 +663,7 @@ function guardRead(read, subjectAddress, sales, opts){
     const amt=Number(b.amount)||0;
     if(subjectAddress&&exactAddressMatch(b.address,subjectAddress)){dropped.push(b.address+' (subject itself — cannot anchor)');return;}
     const hit=fed.find(r=>streetKey(r.address)===streetKey(b.address));
+    if(saleClassification(b).nonSold||(hit&&saleClassification(hit).nonSold)){dropped.push(b.address+' (non-sold classification — cannot anchor)');return;}
     if(hit&&hit.distressed){dropped.push(b.address+' (distressed-context — cannot anchor)');return;}
     /* Round3 Hillside: excluded (not distressed-flagged) fed rows
        survived guardRead, then re-entered deterministic math via
@@ -554,7 +678,7 @@ function guardRead(read, subjectAddress, sales, opts){
       b.date=b.date||hit.date||null; b.beds=b.beds!=null?b.beds:hit.beds;
       b.baths=b.baths!=null?b.baths:hit.baths; b.sqft=b.sqft||hit.sqft||null;
       b.amount=hit.amount;
-      b.soldStatus=b.soldStatus||hit.soldStatus||hit.saleStatus||hit.status||null;
+      b.soldStatus=b.soldStatus||hit.soldStatus||hit.saleStatus||hit.listingStatus||hit.status||null; b.listingStatus=b.listingStatus||hit.listingStatus||null; b.valueKind=b.valueKind||hit.valueKind||hit.kind||null; b.classification=b.classification||hit.classification||null; b.sourceKind=b.sourceKind||hit.sourceKind||null; b.priceKind=b.priceKind||hit.priceKind||null; b.sold=hit.sold===true;
       b.source=b.source||hit.source||null; b.sourceUrl=b.sourceUrl||hit.sourceUrl||'';
       b.sourceRef=b.sourceRef||hit.sourceRef||hit.sourceRecordId||hit.recordId||hit.parcel||hit.apn||hit.mlsId||hit.deedRef||null;
       b.verified=auditSaleEvidence(b).verified?'fed-sale':'unverified-anchor';
@@ -998,7 +1122,7 @@ function normApn(v) {
   const a = String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   return /\d/.test(a) && a.length >= 5 ? a : '';
 }
-const ENGINE_VERSION = 'p0-6'; /* r7 live-fix: orphan pre-county freeze/cache/headline keys (2224 verified0 live) */ /* Dec18 round2: canonical result every surface; p0-3 same-day poison (Hillside $156,479 / 2224 $204,688 / PI $190k surface-local reads) orphaned */ /* Dec17 Garrie: canonical identity no surface facts, NC TRIM/Brook Haven */ /* Dec17 fresh: exhausted-credit cache invalidated */ /* P0 canonical identity version */
+const ENGINE_VERSION = 'p0-12'; /* r13 underwriting hardening: orphan pre-r13 freeze/cache/headline */ /* Dec20 P1 sold-only: orphan p0-10 freeze/cache (active/pending/appraised qualified) */ /* Dec20 enrichment: assessor characteristics joined APN-first; orphan p0-7 freeze/cache */ /* Dec20 root-cause qualification gate: orphan p0-6 freeze/cache (2224 vacant/new-build/5bd selected set) */ /* r7 live-fix: orphan pre-county freeze/cache/headline keys (2224 verified0 live) */ /* Dec18 round2: canonical result every surface; p0-3 same-day poison (Hillside $156,479 / 2224 $204,688 / PI $190k surface-local reads) orphaned */ /* Dec17 Garrie: canonical identity no surface facts, NC TRIM/Brook Haven */ /* Dec17 fresh: exhausted-credit cache invalidated */ /* P0 canonical identity version */
 const COUNTY_BY_CITY = { 'birmingham-al':'jefferson','jacksonville-fl':'duval','indianapolis-in':'marion',
   'kinston-nc':'lenoir','pantego-nc':'beaufort','greenville-nc':'pitt','washington-nc':'beaufort','waterbury-ct':'new-haven','aurora-nc':'beaufort','plantation-fl':'broward',
   'cleveland-oh':'cuyahoga','kansas-city-mo':'jackson','middletown-ct':'middlesex','fort-lauderdale-fl':'broward','ft-lauderdale-fl':'broward',
@@ -1071,6 +1195,16 @@ function compsCacheKeys(subject, now) {
   return keys;
 }
 const memCompsCache = new Map(); /* warm-lambda first-result hold: Blobs lag must not flip a repeat */
+function payloadAnchorsRevalidate(v) {
+  const anchors = (v && v.best3) || [];
+  if (anchors.some(a => saleClassification(a).nonSold)) return false;
+  if (v && v.stampable === true) {
+    if (!exact3EvidenceComplete(anchors, v.subject && v.subject.address)) return false;
+    const subj = v.subject || {};
+    if (anchors.filter(a => compQualification(subj, a).qualified).length < 3) return false;
+  }
+  return true;
+}
 function cachePayloadValid(v) {
   /* Round7: a withheld payload (arv null) is NEVER a valid same-day
      cache hit — it blocked Analyze/in-thread from the established
@@ -1091,6 +1225,7 @@ function cachePayloadValid(v) {
   if (amts.length && +v.arv < 0.5 * medianNum(amts)) return false;
   if ((v.best3 || []).some(a => a.adjustedAmount != null && +a.amount > 0 &&
       !(a.adjustedAmount >= 0.5 * a.amount && a.adjustedAmount <= 1.5 * a.amount))) return false;
+  if (!payloadAnchorsRevalidate(v)) return false; /* r13: cached approval requalifies or recomputes */
   return true;
 }
 /* 0031 canonical freeze: screen canonicals (Hall withheld->$60,400,
@@ -1120,6 +1255,7 @@ function freezePayloadValid(v) {
   if (amts.length && +v.arv < 0.5 * medianNum(amts)) return false;
   if ((v.best3 || []).some(a => a.adjustedAmount != null && +a.amount > 0 &&
       !(a.adjustedAmount >= 0.5 * a.amount && a.adjustedAmount <= 1.5 * a.amount))) return false;
+  if (!payloadAnchorsRevalidate(v)) return false; /* r13 freeze revalidation */
   return true;
 }
 async function canonicalFreezeGet(event, subject) {
@@ -1534,8 +1670,9 @@ function distinctAnchors(anchors, subjectAddr) {
   return out;
 }
 function exact3EvidenceComplete(anchors, subjectAddr) {
+  /* P1: actual sale date required — dateless anchor never stamps. */
   return Array.isArray(anchors) && anchors.length >= 3 &&
-    anchors.every(a => a && auditSaleEvidence(a).verified) &&
+    anchors.every(a => a && a.date && auditSaleEvidence(a).verified) &&
     verifiedSelectedDistinct(anchors, subjectAddr) >= 3;
 }
 function isTroyEditRecord(rec) {
@@ -1548,7 +1685,9 @@ function headlineTrusted(rec) {
      Thin/pool/close-match/appraised/prior records never headline,
      whatever source text they carry. */
   if (!rec || !(rec.arv > 0)) return false;
-  if (isTroyEditRecord(rec)) return true;
+  /* r13: manual/troy-edit label is an assertion, not sold evidence.
+     It locks only when its anchors re-pass verified-sold audit. */
+  if (isTroyEditRecord(rec)) return exact3EvidenceComplete(rec.anchors, rec.subjectAddress || rec.subject || null);
   const claimsExact = trustedProvenance(rec.provenance) || rec.exact3 === true ||
     /seeded exact|documented exact supersede/i.test(String(rec.source || ''));
   if (!claimsExact) return false;
@@ -1559,7 +1698,7 @@ function headlineTrusted(rec) {
    server-side. seed-exact3 is never a client claim — the 2224 seed
    stands only via the server seedHeadline path, Screen-labeled. */
 function provenanceClaimTrusted(provenance, anchors, subjectAddr) {
-  if (provenance === 'troy-edit') return true;
+  if (provenance === 'troy-edit') return exact3EvidenceComplete(anchors, subjectAddr);
   if (provenance === 'exact3' || provenance === 'documented-exact-supersede')
     return exact3EvidenceComplete(anchors, subjectAddr);
   return false;
@@ -1620,7 +1759,6 @@ function applyHeadlineLock(subject, det, established) {
   const seedEstablished = !!(established && seedEst &&
     Math.round(established.arv) === seedEst.arv);
   if (established && established.arv > 0 && !seedEstablished &&
-      !isTroyEditRecord(established) &&
       !exact3EvidenceComplete(established.anchors, subject && subject.address)) {
     det.historicalHeadline = historicalHeadline(established) || {
       arv: Math.round(established.arv), provenance: established.provenance || null,
@@ -1853,19 +1991,26 @@ function auditSaleEvidence(r) {
   else if (!/^\d+\s/.test(String(r.address).trim())) missing.push('property identity (no house number)'); /* Dec 20 30-state: MN "Oxford Street" verified */
   if (!(num(r.amount) > 0)) missing.push('reported sale price');
   const status = String(r.soldStatus || r.saleStatus || r.listingStatus || r.status || '').toLowerCase();
-  const sold = r.sold === true || /^(sold|closed|sale closed|recorded sale)$/.test(status);
-  if (!sold) missing.push('actual sold status');
+  const cls = saleClassification(r);
+  if (cls.nonSold) missing.push('non-sold classification (' + (cls.joined || 'source') + ')');
+  /* sold=true is a client assertion, never proof alone: it counts
+     only with explicit sold label OR trusted source+ref+date below,
+     and never against a conflicting non-sold label. */
+  const sold = !cls.nonSold && cls.soldLabel;
+  if (!sold && !(r.sold === true && !cls.explicit)) missing.push('actual sold status');
   const sourceName = r.source && !AUDIT_GENERIC_SOURCES.test(String(r.source).trim())
     ? String(r.source).trim() : null;
   const sourceRef = r.sourceRef || r.sourceRecordId || r.recordId || r.parcel || r.apn
     || r.mlsId || r.mlsNumber || r.deedRef || r.sourceUrl || null;
   if (!sourceName) missing.push('identifiable source name');
+  else if (!trustedSaleSource(r)) missing.push('trusted sale provenance (county/recorder/MLS/deed/title source)');
   if (!sourceRef) missing.push('source record/reference');
   let date = r.date ? String(r.date).slice(0, 10) : null;
+  if (!date) missing.push('actual sale date');
   if (date && !(Date.parse(date + 'T12:00:00Z') <= Date.now() + 864e5)) {
     missing.push('valid sale date (record date is future/invalid)'); date = null;
   }
-  return { verified: missing.length === 0, missing, soldStatus: sold ? 'sold' : (status || null),
+  return { verified: missing.length === 0, missing, soldStatus: (sold || (r.sold === true && !cls.explicit && missing.length === 0)) ? 'sold' : (status || null),
     sourceName, sourceRef: sourceRef ? String(sourceRef) : null, date };
 }
 
@@ -1890,10 +2035,10 @@ function compEvidenceClass(r) {
   const status = String(r.soldStatus || r.saleStatus || r.listingStatus || r.status || '').toLowerCase();
   const kind = String(r.valueKind || r.recordType || r.amountKind || r.kind || '').toLowerCase();
   const src = String(r.source || '').toLowerCase();
-  if (/^(active|pending|listed|for sale|forsale|coming soon)$/.test(status) || /listing|for-sale|active-listing/.test(kind))
+  const cls = saleClassification(r);
+  if (cls.nonSold && /(active|pending|contingent|listed|listing|for sale|asking|list price)/.test(cls.joined))
     return 'listing';
-  if (/estimate|zestimate|appraised|avm|valuation/.test(kind) || /estimate|zestimate|appraised/.test(status)
-      || /zestimate|automated valuation/.test(src)) return 'estimate';
+  if (cls.nonSold) return 'estimate';
   if (/seed/.test(kind) || /seed/.test(src)) return 'seed';
   return 'unverified';
 }
@@ -2341,7 +2486,12 @@ function ensureCanonicalAudit(payload, subject, pool, dropped) {
    but no surface can consume it as trusted exact3 provenance.
    Troy-edit stands distinguishable. */
 function downgradeServedProvenance(payload) {
-  if (!payload || payload.headlineProvenance === 'troy-edit') return payload;
+  if (!payload) return payload;
+  if (payload.stampable === true && !payloadAnchorsRevalidate(payload)) {
+    payload.stampable = false; payload.doNotStamp = true;
+    payload.headlineProvenance = 'downgraded-unverified-anchors';
+    payload.exact3EvidenceComplete = false; payload.headlineProvenanceDowngraded = true;
+  }
   /* 2224 seed Screen preserved: seed-exact3 on the actual seed
      subject at the golden ARV stands as a Screen label (evidence
      still incomplete, never verified/Approved). Any other house or
@@ -2352,7 +2502,7 @@ function downgradeServedProvenance(payload) {
     payload.exact3EvidenceComplete = false;
     return payload;
   }
-  if (['exact3', 'seed-exact3', 'documented-exact-supersede'].indexOf(payload.headlineProvenance) >= 0 &&
+  if (['exact3', 'seed-exact3', 'documented-exact-supersede', 'troy-edit'].indexOf(payload.headlineProvenance) >= 0 &&
       !exact3EvidenceComplete(payload.best3, payload.subject && payload.subject.address)) {
     payload.headlineProvenance = 'exact3-unverified-anchors';
     payload.exact3EvidenceComplete = false;
@@ -2384,14 +2534,17 @@ function deterministicCompsInner(subject, sales, priorArv) {
     /* r5: verified-but-distressed county sales ($13.5K on 2224,
        prior $110.9K) are context, never selected anchors. */
     if (priorArv > 0 && out.amount < 0.4 * priorArv) out = Object.assign({}, out, { excluded: true });
-    /* r5 type compatibility: manufactured subject never anchors on
-       site-built sales (Charlie $280K SFR vs 894sqft manufactured),
-       and vice versa, when both types are on record. */
-    const _subjMfg = /manufactured|mobile/i.test(String(subject.propertyType || ''));
-    const _compMfg = out.manufactured === true || /manufactured|mobile/i.test(String(out.propertyType || ''));
-    const _compTypeKnown = !!out.propertyType || out.manufactured != null;
-    if (_compTypeKnown && _subjMfg !== _compMfg && (subject.propertyType || _compMfg))
-      out = Object.assign({}, out, { excluded: true });
+    /* Dec 20 root-cause: hard qualification gate (supersedes the
+       r5 manufactured-only check). Rejected sales are context only
+       on every path — tier, exact, verified-rescue and widened —
+       because excluded rows never anchor. Screen-only rows may
+       bracket a SCREEN read but are labeled unqualified. */
+    const _qual = compQualification(subject, out);
+    out = Object.assign({}, out, { qualification: _qual,
+      compQuality: _qual.status, qualificationReasons: _qual.reasons });
+    if (_qual.status === 'rejected')
+      out = Object.assign({}, out, { excluded: true,
+        note: [out.note, 'REJECTED comp: ' + _qual.reasons.join('; ')].filter(Boolean).join(' — ') });
     return out;
   });
   /* Assumed 1 bath (beds known, baths alone missing) — shown assumed
@@ -2468,9 +2621,18 @@ function deterministicCompsInner(subject, sales, priorArv) {
     propertyType: r.propertyType || null, style: r.style || null,
     condition: r.conditionText || r.condition || null,
     renovated: r.renovated === true ? true : (r.renovated === false ? false : null),
-    units: num(r.units), valueKind: r.valueKind || r.recordType || r.amountKind || null,
+    units: num(r.units),
+    buildings: num(r.buildings),
+    construction: r.construction ? String(r.construction).slice(0, 60) : null,
+    enrichment: r.enrichment && typeof r.enrichment === 'object'
+      ? { matched: r.enrichment.matched === true, method: r.enrichment.method || null,
+          source: r.enrichment.source ? String(r.enrichment.source).slice(0, 100) : null,
+          fieldsFilled: Array.isArray(r.enrichment.fieldsFilled) ? r.enrichment.fieldsFilled.slice(0, 16) : [] } : null,
+    enrichmentConflicts: Array.isArray(r.enrichmentConflicts) ? r.enrichmentConflicts.slice(0, 6) : null, valueKind: r.valueKind || r.recordType || r.amountKind || null, classification: r.classification || null, sourceKind: r.sourceKind || null, priceKind: r.priceKind || null,
     pricePerSqft: (num(r.amount) > 0 && num(r.sqft) > 0) ? Math.round(num(r.amount) / num(r.sqft) * 100) / 100 : null,
     evidenceClass: compEvidenceClass(r), evidenceLabel: COMP_EVIDENCE_LABEL[compEvidenceClass(r)],
+    compQuality: (r.qualification || compQualification(subject, r)).status,
+    qualificationReasons: (r.qualification || compQualification(subject, r)).reasons,
     factorBreakdown: compFactorBreakdown(subject, r, ppsf || null),
     missingFactors: compMissingFactors(subject, r, ppsf || null),
     tier: t ? t.tier : null,
@@ -2612,6 +2774,12 @@ function deterministicCompsInner(subject, sales, priorArv) {
        and retail sales were the outliers. Retail-gap cluster now. */
     const wCluster = clusterRetail(dropLowOutliers(clusterPool))
       .slice().sort((a, b) => a.amount - b.amount);
+    /* Label honesty: verified ultra-widen reaches 120mo — a 2020 sale
+       must not read as inside a 60mo widen. */
+    const _wOldestMo = Math.max.apply(null, wCluster.slice(0, 3)
+      .map(r => r.date ? (now - Date.parse(r.date)) / (30.44 * 864e5) : 0).concat([0]));
+    const _wLabel = widenedPool.length ? '36mo/sqft \u00b150%'
+      : (_wOldestMo > 60 ? '120mo verified/any sqft/25mi' : '60mo/any sqft/25mi');
     if (wCluster.length) {
       const wBest = wCluster.slice(0, 3).map(r => { const ev = auditSaleEvidence(r); return { address: r.address, amount: Math.round(r.amount),
         date: r.date || null, beds: r.beds != null ? r.beds : null, baths: r.baths != null ? r.baths : null,
@@ -2625,22 +2793,29 @@ function deterministicCompsInner(subject, sales, priorArv) {
         propertyType: r.propertyType || null, style: r.style || null,
         condition: r.conditionText || r.condition || null,
         renovated: r.renovated === true ? true : (r.renovated === false ? false : null),
-        units: num(r.units), valueKind: r.valueKind || r.recordType || r.amountKind || null,
+        units: num(r.units),
+    buildings: num(r.buildings),
+    construction: r.construction ? String(r.construction).slice(0, 60) : null,
+    enrichment: r.enrichment && typeof r.enrichment === 'object'
+      ? { matched: r.enrichment.matched === true, method: r.enrichment.method || null,
+          source: r.enrichment.source ? String(r.enrichment.source).slice(0, 100) : null,
+          fieldsFilled: Array.isArray(r.enrichment.fieldsFilled) ? r.enrichment.fieldsFilled.slice(0, 16) : [] } : null,
+    enrichmentConflicts: Array.isArray(r.enrichmentConflicts) ? r.enrichmentConflicts.slice(0, 6) : null, valueKind: r.valueKind || r.recordType || r.amountKind || null, classification: r.classification || null, sourceKind: r.sourceKind || null, priceKind: r.priceKind || null,
         distance: r.distance != null ? r.distance : null,
         pricePerSqft: (num(r.amount) > 0 && num(r.sqft) > 0) ? Math.round(num(r.amount) / num(r.sqft) * 100) / 100 : null,
         evidenceClass: compEvidenceClass(r), evidenceLabel: COMP_EVIDENCE_LABEL[compEvidenceClass(r)],
         factorBreakdown: compFactorBreakdown(subject, r, ppsf || null),
         missingFactors: compMissingFactors(subject, r, ppsf || null),
         adjustedAmount: Math.round(r.amount), adjustmentNotes: [ev.verified ? 'widened close-match — raw verified price' : 'widened close-match — reported amount, sale unverified'], widenedTime: true, verified: ev.verified ? 'fed-sale' : 'unverified-anchor',
-        why: (ev.verified ? 'verified sold comp' : 'selected anchor — reported amount, sale unverified') + ' — WIDENED close-match (' + (widenedPool.length ? '36mo/sqft ±50%' : '60mo/any sqft/25mi') + '), LOW, hand-check' }; });
+        why: (ev.verified ? 'verified sold comp' : 'selected anchor — reported amount, sale unverified') + ' — WIDENED close-match (' + _wLabel + '), LOW, hand-check' }; });
       const amts = wBest.map(r => r.amount).sort((a, b) => a - b);
       return { deterministic: true, thin: true, closeMatchThin: true, widenedCloseMatch: true,
         noAnchor: false, doNotStamp: true, arv: priorArv > 0 ? Math.round(priorArv) : weightedP40(wBest, subject),
         arvLow: priorArv > 0 ? Math.round(priorArv) : amts[0],
         arvHigh: priorArv > 0 ? Math.round(priorArv) : amts[amts.length - 1], best3: wBest, anchorCount: wBest.length, priorArv: priorArv || null,
         confidence: 'low',
-        basis: 'widened close-match (' + (widenedPool.length ? '36mo/sqft ±50%' : '60mo/any sqft/25mi') + ') — ' + wBest.length + ' selected anchor(s) (sale verification per audit trail), LOW confidence, NOT stamped',
-        verify: [anchorVerifyLine(wBest), 'Widened close-match (' + (widenedPool.length ? '36mo, sqft ±50%' : '60mo, any sqft, 25mi') + ', bed/bath cluster) — LOW, NOT stamped; hand-check before offering. Legal/APN from free county GIS or honest NOT FOUND.'] };
+        basis: 'widened close-match (' + _wLabel + ') — ' + wBest.length + ' selected anchor(s) (sale verification per audit trail), LOW confidence, NOT stamped',
+        verify: [anchorVerifyLine(wBest), 'Widened close-match (' + _wLabel + ', bed/bath cluster) — LOW, NOT stamped; hand-check before offering. Legal/APN from free county GIS or honest NOT FOUND.'] };
     }
   }
   /* Close-match thin (Dec 17 Kinston): 1-2 verified anchors and no
@@ -2673,6 +2848,34 @@ function deterministicComps(subject, sales, priorArv) {
     subjE = Object.assign({}, subjE, { baths: 1, bathsAssumed: true });
   const poolE = (sales || []).filter(r => r && r.address && num(r.amount) > 0);
   det.selectionExplanation = compSelectionExplanation(subjE, det, poolE.length ? poolE : (det.best3 || []));
+  /* Dec 20 root-cause: sale-verified count and comp-qualified
+     count are different numbers and both ship. Neighborhood-first
+     expansion is disclosed (tier + farthest selected + widened
+     flags); subject identity conflict quarantines the read. */
+  const _sel = det.best3 || [];
+  det.qualifiedSelectedCount = _sel.filter(a =>
+    (a.compQuality || compQualification(subjE, a).status) === 'qualified').length;
+  det.screenOnlySelectedCount = _sel.filter(a =>
+    (a.compQuality || compQualification(subjE, a).status) === 'screen-only').length;
+  const _dists = _sel.map(a => num(a.distance)).filter(d => d != null);
+  det.expansionDisclosure = {
+    searchOrder: 'immediate neighborhood first (COMP_TIERS T0→T4); expansion only when qualified sales are insufficient',
+    tierLabel: det.tierLabel || null,
+    farthestSelectedMi: _dists.length ? Math.max.apply(null, _dists) : null,
+    widenedArea: _sel.some(a => a.widenedArea), widenedTime: _sel.some(a => a.widenedTime),
+    neighborhoodEvidence: _sel.map(a => a.subdivision || a.neighborhood || 'unknown — not on comp record'),
+  };
+  const _svQ = subjectVerificationFor(subjE);
+  det.subjectVerification = _svQ;
+  if (_svQ.verdict === 'QUARANTINE' || _svQ.verdict === 'INSUFFICIENT') {
+    det.doNotStamp = true; det.thin = true; det.confidence = 'low';
+    det.verify = (det.verify || []).concat(['Subject identity ' + _svQ.verdict +
+      ' — no Approved ARV on an unresolved subject; SCREEN/REVIEW only. ' + _svQ.reasons.join('; ')]);
+  }
+  if (det.qualifiedSelectedCount < 3) {
+    det.doNotStamp = true;
+    if (!det.thin && _sel.length >= 3) { det.thin = true; det.confidence = 'low'; }
+  }
   return det;
 }
 async function canonicalFromDealRoom(event, address) {
@@ -2732,7 +2935,7 @@ async function lockCachedPayload(event, subject, payload, opts, room) {
        anchors alone never validate a legacy held number. */
     if (!established && out.headlineHeld) {
       const seedC = seedHeadline(subject);
-      const holdTrusted = out.headlineProvenance === 'troy-edit' ||
+      const holdTrusted = (out.headlineProvenance === 'troy-edit' && exact3EvidenceComplete(out.best3, subject && subject.address)) ||
         !!(seedC && Math.round(out.arv || 0) === seedC.arv) ||
         ((out.headlineProvenance === 'exact3' || out.headlineProvenance === 'documented-exact-supersede') &&
           exact3EvidenceComplete(out.best3, subject && subject.address));
@@ -2854,8 +3057,7 @@ exports.handler = async (event) => {
      before any pricing/headline. */
   const clientAnchors = (Array.isArray(body.systemArvAnchors) ? body.systemArvAnchors.slice(0, 6) : [])
     .map(cleanSale).filter(Boolean);
-  const clientClaimTrusted = body.troyEdit === true ||
-    provenanceClaimTrusted(body.systemArvProvenance, clientAnchors, subject && subject.address);
+  const clientClaimTrusted = provenanceClaimTrusted(body.troyEdit === true ? 'troy-edit' : body.systemArvProvenance, clientAnchors, subject && subject.address); /* r13 troyEdit assertion alone never trusted */
   const opts = {
     repairs,
     askingPrice: num(body.askingPrice),
@@ -2902,7 +3104,8 @@ exports.handler = async (event) => {
   // DETERMINISTIC: fresh/force ignored — canonical deal-room facts/prior win; verified
   // anchors only; thin identical cached. No Gemini ARV/anchors.
   {
-    const troyEdit = body.troyEdit === true && opts.systemArv > 0;
+    const troyEdit = false; /* r13 manual override cannot bypass sold-only gate; recorded as rejectedPrior/manual reference only */
+    const manualEditClaim = body.troyEdit === true && num(body.systemArv) > 0;
     /* Legal lookup starts NOW, in parallel with grounding: NC OneMap
        takes 5-6s+ live and starting it after grounding aborted it
        against the function budget (Welverly NOT FOUND). */
@@ -3053,7 +3256,7 @@ exports.handler = async (event) => {
       det.groundingDiag = 'Gemini grounding: ' + (g.read ? ((g.read.best3 || []).length + ' anchor(s) returned') : 'no read');
       if (g.read) {
         groundingDropped = guardRead(g.read, subject.address, verified, { priorArv: opts.systemArv, subjectSqft: subject.sqft, subjectBeds: subject.beds, subjectBaths: subject.baths, requireVerified: true, allowWidenedArea: widened });
-        const anchors = (g.read.best3 || []).map(b => ({ address: b.address, amount: Number(b.amount), date: b.date, beds: b.beds, baths: b.baths, sqft: b.sqft, source: b.source || 'Gemini live search', sourceUrl: b.sourceUrl, widenedArea: !!b.widenedArea, widenedTime: !!b.widenedTime, excluded: b.excluded === true, distressed: b.distressed === true }));
+        const anchors = (g.read.best3 || []).map(b => ({ address: b.address, amount: Number(b.amount), date: b.date, beds: b.beds, baths: b.baths, sqft: b.sqft, source: b.source || 'Gemini live search', sourceUrl: b.sourceUrl, soldStatus: b.soldStatus || b.saleStatus || b.listingStatus || b.status || null, listingStatus: b.listingStatus || null, valueKind: b.valueKind || b.kind || null, classification: b.classification || null, sourceKind: b.sourceKind || null, priceKind: b.priceKind || null, sold: b.sold === true, sourceRef: b.sourceRef || b.sourceUrl || null, widenedArea: !!b.widenedArea, widenedTime: !!b.widenedTime, excluded: b.excluded === true, distressed: b.distressed === true }));
         const pooledAnchors = mergeAnchorPool([{ best3: await anchorPoolGet(event, subject) }, { best3: anchors }]);
         await anchorPoolSet(event, subject, pooledAnchors);
         const detG = deterministicComps(subject, verified.concat(pooledAnchors), opts.systemArv);
@@ -3167,25 +3370,23 @@ exports.handler = async (event) => {
        or Troy explicit edit. Thin/pool/close-match/appraised/prior
        NEVER headline, NEVER stamp. */
     const qHead = anchorSetQuality(subject, det);
-    const stampable = !!(det.arv > 0 && (troyEdit || (qHead.exact3 && !det.thin && !det.doNotStamp &&
+    /* Dec 20 P1 SOLD-ONLY: stampable requires evidence-complete
+       verified-sold anchors — unverified exact3 is SCREEN, never
+       stampable (Phase 12: stampable was true on unverified). */
+    const evidenceComplete = exact3EvidenceComplete(det.best3, subject && subject.address);
+    const stampable = !!(det.arv > 0 && ((evidenceComplete && qHead.exact3 && !det.thin && !det.doNotStamp &&
       !det.ownedFallback && !det.poolDerived && !det.poolAdjusted && !det.closeMatchThin)));
     det.stampable = stampable;
-    /* 0033: trusted exact3 headline provenance ONLY when all three
-       selected anchors pass auditSaleEvidence. Stampable math/gates
-       unchanged; unverified exact3 stays screen-labeled and never
-       overwrites an existing headline (no mass downgrade). */
-    const evidenceComplete = exact3EvidenceComplete(det.best3, subject && subject.address);
     det.exact3EvidenceComplete = evidenceComplete;
-    det.headlineProvenance = troyEdit ? 'troy-edit'
-      : stampable && evidenceComplete ? 'exact3'
-      : stampable ? 'exact3-unverified-anchors' : null;
+    det.headlineProvenance = stampable ? 'exact3' : null;
+    if (manualEditClaim) { det.manualEdit = { claimedArv: Math.round(num(body.systemArv)), actor: 'authenticated-session (identity not proven Troy)', evidence: 'none — manual assertion', stampable: false, label: 'MANUAL REFERENCE — not verified sold evidence, SCREEN only' }; det.verify = (det.verify || []).concat([det.manualEdit.label + ': $' + det.manualEdit.claimedArv.toLocaleString() + ' does not stamp or authorize offers without qualified verified-sold comps.']); }
     if (!stampable) det.doNotStamp = true;
-    if (stampable && (troyEdit || evidenceComplete)) {
+    if (stampable && evidenceComplete) {
       await headlineSet(event, subject, { arv: Math.round(det.arv), anchors: det.best3 || [],
         anchorCount: det.anchorCount != null ? det.anchorCount : (det.best3 || []).length,
         exact3: qHead.exact3 && evidenceComplete, widened: qHead.widened, stamped: true,
         provenance: det.headlineProvenance,
-        source: troyEdit ? 'Troy explicit edit' : det.supersededHeadline ? 'documented exact supersede' : 'exact3 deterministic anchors — verified sold evidence on file',
+        source: det.supersededHeadline ? 'documented exact supersede' : 'exact3 deterministic anchors — verified sold evidence on file',
         establishedAt: (headlineRec && headlineTrusted(headlineRec) && headlineRec.establishedAt) || Date.now(), updatedAt: Date.now() });
     }
     det.best3 = (det.best3 || []).map(a => Object.assign({}, a, { adjustedAmount: Math.round(a.adjustedAmount != null ? a.adjustedAmount : a.amount), adjustmentNotes: a.adjustmentNotes || [auditSaleEvidence(a).verified ? 'verified sold price' : 'reported amount — sale unverified'] }));
@@ -3213,6 +3414,15 @@ exports.handler = async (event) => {
       stampable: !!det.stampable, headlineProvenance: det.headlineProvenance || null,
       rejectedPriorArv: opts.rejectedPriorArv || null, llmNumeric: false,
       sharedCache: true, cached: false }, det);
+    /* Dec 20 root-cause: a held headline is a historical reference,
+       never presented as a verified ARV unless its anchors are
+       evidence-complete qualified comps. */
+    if (payload.headlineHeld || payload.historicalHeadline || payload.quarantineHold) {
+      payload.headlineReference = { arv: Math.round(payload.headlineArv || payload.arv || 0) || null,
+        verified: false,
+        label: 'UNVERIFIED REFERENCE — historical headline retained for record; not a verified ARV, SCREEN/REVIEW until qualified comps prove it' };
+      payload.verify = (payload.verify || []).concat([payload.headlineReference.label + '.']);
+    }
     payload.countyEvidence = countyEv ? { adapter: countyEv.adapter, county: countyEv.county, source: countyEv.source,
       verifiedAnchorCount: countyEv.verifiedAnchorCount, approvedPath: countyEv.approvedPath, status: countyEv.status,
       subjectFacts: countyEv.subjectFacts } : null;
@@ -3367,4 +3577,4 @@ exports.handler = async (event) => {
   return json(200, corsHeaders, payload);
 };
 
-exports._test = { verifiedSelectedDistinct, distinctAnchors, attachFactorBreakdowns, canonicalAuditTrail, auditSaleEvidence, compEvidenceClass, compFactorBreakdown, compMissingFactors, compMarketContext, compSelectionExplanation, COMP_EVIDENCE_LABEL, exact3EvidenceComplete, isTroyEditRecord, provenanceClaimTrusted, historicalHeadline, downgradeServedProvenance, ensureCanonicalAudit, auditAddrKey, subjectVerificationFor, priorVerifiedFacts, ENGINE_VERSION, cachePayloadValid, canonicalIdentity, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, canonicalFreezeKeys, canonicalFreezeGet, freezePayloadValid, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, parseCityState, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { propertyClassOf, compQualification, saleClassification, trustedSaleSource, payloadAnchorsRevalidate, freezePayloadValid, guardRead, verifiedSelectedDistinct, distinctAnchors, attachFactorBreakdowns, canonicalAuditTrail, auditSaleEvidence, compEvidenceClass, compFactorBreakdown, compMissingFactors, compMarketContext, compSelectionExplanation, COMP_EVIDENCE_LABEL, exact3EvidenceComplete, isTroyEditRecord, provenanceClaimTrusted, historicalHeadline, downgradeServedProvenance, ensureCanonicalAudit, auditAddrKey, subjectVerificationFor, priorVerifiedFacts, ENGINE_VERSION, cachePayloadValid, canonicalIdentity, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, canonicalFreezeKeys, canonicalFreezeGet, freezePayloadValid, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, parseCityState, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };

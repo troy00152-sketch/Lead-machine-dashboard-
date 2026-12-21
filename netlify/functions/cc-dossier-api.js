@@ -17,6 +17,13 @@
 //        generic stored event (hooks: underwriting/buyer/county).
 //   POST {action:'delete-event', address, id}  remove stored event.
 //
+// OFFER GATE (r13 E/F/G): headline numbers come ONLY from
+// underwriting events the SERVER verified at write time
+// (meta.serverEvidence: stampable exact3 approved ARV + listing
+// not-found, re-derived via cc-offer-loi). Client-posted
+// stampable/headlineProvenance claims, deal-room/manual/import/
+// stored ARV and client brief numbers are SCREEN/reference only —
+// never headline, never MAO/LAO derivation, never offerable.
 // Rules locked: sold comps only (brief never prices), $749 admin,
 // buyer copy never shows contract price (brief is internal-only and
 // still never prints contract price), $10-15K assignment floor is a
@@ -26,6 +33,7 @@
 
 const crypto = require('crypto');
 const lib = require('./cc-dossier-lib');
+const freshness = require('./cc-evidence-freshness');
 
 let blobs = null;
 try { blobs = require('@netlify/blobs'); } catch (e) { blobs = null; }
@@ -66,7 +74,7 @@ function isAdmin(event) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-const deps = { stores: {}, router: null, geminiAudio: null };
+const deps = { stores: {}, router: null, geminiAudio: null, verifyOffer: null, geminiHandler: null };
 function store(name, event) {
   if (deps.stores[name]) return deps.stores[name]();
   if (!blobs) throw new Error('The @netlify/blobs module is not installed.');
@@ -87,6 +95,33 @@ const money = (v) => {
   const n = Number(v);
   return v != null && v !== '' && isFinite(n) && n > 0 ? '$' + Math.round(n).toLocaleString() : null;
 };
+
+// r13: only a server-minted evidence record headlines. Shape is
+// cc-offer-loi's evidence (stampable exact3, evidence-complete,
+// >=3 anchors, listing not-found, provenance wrapper). A stored
+// event claiming stampable/exact3/troy-edit without this record —
+// or with numbers that do not match it — is SCREEN.
+// r13-C: headline evidence must also be FRESH (one MLS publication
+// cycle, 12h). Expired server evidence headlines nothing — numbers
+// ride as SCREEN with requalification required until re-derived.
+function serverEvidenceValid(ev, meta, nowMs) {
+  if (!ev || typeof ev !== 'object' || !meta) return false;
+  // One authority (Task C): cc-offer-loi evidenceComplete — fresh,
+  // trio match, isLot/repairs, land anchors for lots.
+  return require('./cc-offer-loi.js').evidenceComplete(ev, {
+    arv: meta.arv, mao: meta.mao, lao: meta.lao,
+    repairs: meta.repairs != null ? meta.repairs : undefined,
+    isLot: typeof meta.isLot === 'boolean' ? meta.isLot : undefined,
+    nowMs,
+  }) && ev.source === 'gemini-comps-server';
+}
+async function verifyServerOffer(address, offerAmount, opts) {
+  const verify = deps.verifyOffer
+    || ((addr, amt, o) => require('./cc-offer-loi.js')
+      .verifyOfferServer(addr, amt, o, { geminiHandler: deps.geminiHandler }));
+  try { return await verify(address, offerAmount, opts || {}); }
+  catch (e) { return { ok: false, code: 'comps_unavailable' }; }
+}
 
 // ---- read-through backfill ----
 function threadEvents(thread) {
@@ -131,7 +166,9 @@ async function dealRoomEvents(address, event, collect) {
       if (collect) {
         if (!collect.numbers) collect.numbers = {};
         if (d.askingPrice) collect.numbers.asking = d.askingPrice;
-        if (d.arv) { collect.numbers.arv = d.arv; collect.numbers.arvSource = 'Deal-room ARV (VICTORIA dispo package)'; }
+        // Deal-room ARV is stored/manual reference — SCREEN only,
+        // never headline/offerable without server evidence (r13).
+        if (d.arv) { collect.numbers.screenArv = d.arv; collect.numbers.screenArvSource = 'Deal-room ARV (stored reference — SCREEN, not approved)'; }
         if (d.estRepairs) { collect.numbers.repairs = d.estRepairs; collect.numbers.repairsSource = 'Verified deal repairs (deal room)'; }
       }
       const offers = await readJson(s, 'deal:' + id + ':offers');
@@ -226,23 +263,35 @@ async function mergedTimeline(address, phone, event) {
   all.sort((a, b) => (a.at || 0) - (b.at || 0));
   // numbers: deal-room + latest stored underwriting meta
   const numbers = Object.assign({}, collect.numbers || {});
-  const dealRoomArv = Number(numbers.arv) || 0;
   let comps = [];
   for (const e of all) {
     if (e.type === 'underwriting' && e.meta) {
-      if (e.meta.anchorCount != null && Number(e.meta.anchorCount) < 3) continue; // <3-anchor never headline/saved numbers
-      if (e.meta.stampable !== true && e.meta.headlineProvenance !== 'exact3' && e.meta.headlineProvenance !== 'troy-edit') continue; // P0 unprovenanced/thin/pool dossier never headline
-      // Conservative cross-check: an underwriting ARV >25% over the
-      // deal-room/prior verified ARV is flagged, never headline —
-      // MAO stays on the conservative prior until Troy approves.
-      if (e.meta.arv && dealRoomArv > 0 && (Number(e.meta.arv) > 1.25 * dealRoomArv || Number(e.meta.arv) < 0.9 * dealRoomArv)) { // poisoned low stamp ($88K vs $110K deal-room) never headline; deal-room wins
-        numbers.flaggedArv = Number(e.meta.arv);
-        numbers.flaggedArvSource = e.source || 'underwriting';
+      // r13: headline ONLY server-verified evidence events. Client
+      // stampable/exact3/troy-edit claims and legacy stored events
+      // without meta.serverEvidence are SCREEN — reference only.
+      if (!serverEvidenceValid(e.meta.serverEvidence, e.meta)) {
+        if (Number(e.meta.arv) > 0) {
+          const evFresh = freshness.approvalFreshness(
+            e.meta.serverEvidence && e.meta.serverEvidence.checkedAt);
+          numbers.screenArv = Number(e.meta.arv);
+          numbers.screenArvSource = evFresh.reason === 'expired'
+            ? 'Stored underwriting ARV (SCREEN — server evidence expired, revalidate before offering)'
+            : 'Stored underwriting ARV (SCREEN — no server evidence, not approved)';
+          if (evFresh.reason === 'expired') {
+            numbers.pricingEvidenceExpired = true;
+            numbers.pricingEvidenceExpiresAt = evFresh.expiresAt;
+            numbers.requalificationRequired = true;
+          }
+        }
         continue;
       }
       for (const f of ['arv', 'repairs', 'mao', 'lao', 'asking']) if (e.meta[f]) numbers[f] = e.meta[f];
-      if (e.meta.arv) numbers.arvSource = 'OLIVE sold-comps run (saved)';
-      if (e.meta.repairs) numbers.repairsSource = 'Verified repairs (OLIVE/voice approved)';
+      numbers.arvSource = 'Server-verified stampable exact3 ARV (approved)';
+      numbers.headlineProvenance = 'exact3';
+      numbers.stampable = true;
+      numbers.pricingEvidence = e.meta.serverEvidence;
+      numbers.pricingProvenance = e.meta.serverEvidence.provenance;
+      if (e.meta.repairs) numbers.repairsSource = 'Repairs input on verified run';
       if (Array.isArray(e.meta.comps) && e.meta.comps.length) comps = e.meta.comps;
       if (e.meta.range) numbers.range = e.meta.range;
       if (e.meta.confidence) numbers.confidence = e.meta.confidence;
@@ -254,7 +303,7 @@ async function mergedTimeline(address, phone, event) {
   // Sheet header blank): derive MAO/LAO from best verified ARV with
   // Troy tiers. Repairs: verified deal repairs win, else $30K
   // standard — source labeled, never invented comps.
-  if (Number(numbers.arv) > 0 && (!(Number(numbers.mao) > 0) || numbers.flaggedArv)) { // poisoned stamp repair on read: deal-room ARV math wins, no new comps stamped
+  if (Number(numbers.arv) > 0 && !(Number(numbers.mao) > 0)) { // approved ARV only — SCREEN ARV never derives MAO/LAO
     const repairs = Number(numbers.repairs) > 0 ? Number(numbers.repairs) : 30000;
     if (!(Number(numbers.repairs) > 0)) { numbers.repairs = repairs; numbers.repairsSource = 'Standard $30K repairs (not verified)'; }
     const r = recalc(numbers.arv, repairs);
@@ -267,7 +316,8 @@ async function mergedTimeline(address, phone, event) {
 function numbersLine(numbers) {
   const n = numbers || {};
   const parts = [];
-  if (money(n.arv)) parts.push('ARV ' + money(n.arv));
+  if (money(n.arv)) parts.push('ARV ' + money(n.arv) + ' (approved)');
+  else if (money(n.screenArv)) parts.push('Screen ARV ' + money(n.screenArv) + ' (not approved — do not offer)');
   if (money(n.repairs)) parts.push('repairs ' + money(n.repairs));
   if (money(n.mao)) parts.push('MAO ceiling ' + money(n.mao));
   if (money(n.lao)) parts.push('LAO opening ' + money(n.lao));
@@ -318,7 +368,10 @@ function parseBrief(text) {
 async function buildBrief(address, phone, numbers, event) {
   const tl = await mergedTimeline(address, phone, event);
   const events = tl.events;
-  numbers = Object.assign({}, tl.numbers || {}, Object.fromEntries(Object.entries(numbers || {}).filter(([, v]) => v != null && v !== '' && Number(v) > 0)));
+  // r13: client-supplied brief numbers are ignored — only the
+  // server-derived dossier numbers (approved ARV or labeled SCREEN)
+  // may be quoted. Manual/stored numbers never become verified here.
+  numbers = Object.assign({}, tl.numbers || {});
   const fallback = fallbackBrief(events, numbers);
   const router = deps.router || require('./cc-model-router');
   const dossierText = events.slice(-60).map((e) =>
@@ -415,8 +468,14 @@ async function voiceMemo(address, body, event) {
     extracted = parseVoiceJson(JSON.stringify({ transcript: body.transcript, property_condition_notes: body.transcript })) || { transcript: String(body.transcript).slice(0, 6000), updated_repair_estimate: null, repair_line_items: [], roof_age: '', hvac_age: '', property_condition_notes: '', access_instructions: '' };
   } else throw new Error('audioBase64 or transcript required');
   const tl = await mergedTimeline(address, body.phone || '', event);
-  const arv = Number(body.arv) > 0 ? Number(body.arv) : (tl.numbers && tl.numbers.arv);
-  const proposed = extracted.updated_repair_estimate ? recalc(arv, extracted.updated_repair_estimate) : null;
+  // r13: body.arv (client/manual) is ignored; recalc only off the
+  // approved ARV, and the evidence rides the proposal so approval
+  // can stamp a server-verified underwriting event.
+  const arv = tl.numbers && tl.numbers.arv;
+  const proposed = (extracted.updated_repair_estimate && Number(arv) > 0
+    && tl.numbers.pricingEvidence)
+    ? Object.assign(recalc(arv, extracted.updated_repair_estimate),
+      { serverEvidence: tl.numbers.pricingEvidence }) : null;
   const victoriaDraft = 'VICTORIA draft (not sent): ' + address + ' — ' + (extracted.property_condition_notes || 'condition update on file')
     + (extracted.roof_age ? ' Roof: ' + extracted.roof_age + '.' : '') + (extracted.hvac_age ? ' HVAC: ' + extracted.hvac_age + '.' : '')
     + ' As-is. Reply for photos and access.';
@@ -439,10 +498,32 @@ async function voiceDecide(address, body, event) {
   let underwriting = null;
   if (approve && ev.meta.proposed) {
     const p = ev.meta.proposed;
+    // Troy approving a repairs recalc does not mint ARV evidence:
+    // headline only when the proposal carries server evidence for
+    // the same ARV and MAO/LAO match the preserved tier formula.
+    const check = recalc(p.arv, p.repairs);
+    const evidenceOk = !!(check && check.mao === Math.round(Number(p.mao))
+      && check.lao === Math.round(Number(p.lao))
+      && p.serverEvidence && Math.round(Number(p.serverEvidence.arv)) === Math.round(Number(p.arv)));
+    const meta = { arv: p.arv, repairs: p.repairs, mao: p.mao, lao: p.lao };
+    if (evidenceOk) {
+      // Evidence LAO was at the original repairs; re-issue the
+      // record at the approved repairs with the same ARV evidence.
+      meta.serverEvidence = Object.assign({}, p.serverEvidence,
+        { mao: p.mao, lao: p.lao, repairs: p.repairs });
+      meta.stampable = true;
+      meta.headlineProvenance = 'exact3';
+      meta.anchorCount = p.serverEvidence.anchorCount;
+    } else {
+      meta.screenOnly = true;
+      meta.requalificationRequired = true;
+    }
     const saved = await lib.appendEvent(address, {
-      type: 'underwriting', source: 'olive', title: 'OLIVE recalc approved by Troy',
+      type: 'underwriting', source: 'olive',
+      title: evidenceOk ? 'OLIVE recalc approved by Troy (approved ARV)'
+        : 'OLIVE recalc approved by Troy (SCREEN ARV — not approved)',
       body: 'ARV ' + money(p.arv) + ' · repairs ' + money(p.repairs) + ' · MAO ' + money(p.mao) + ' · LAO ' + money(p.lao),
-      meta: { arv: p.arv, repairs: p.repairs, mao: p.mao, lao: p.lao },
+      meta,
     }, event);
     underwriting = saved.event;
   }
@@ -579,9 +660,39 @@ exports.handler = async (event) => {
       return ok({ ok: true, brief });
     }
     if (body.action === 'note' || body.action === 'event') {
-      const input = body.action === 'note'
-        ? { type: 'note', source: 'troy', title: 'Note', body: body.body }
-        : { type: body.type, source: body.source, title: body.title, body: body.body, meta: body.meta, at: body.at, id: body.id };
+      let input;
+      if (body.action === 'note') {
+        input = { type: 'note', source: 'troy', title: 'Note', body: body.body };
+      } else {
+        const meta = Object.assign({}, body.meta || {});
+        // r13: client verification claims are stripped on write —
+        // only this server path can mint them, after re-deriving
+        // stampable approved evidence for the exact numbers.
+        delete meta.serverEvidence;
+        delete meta.pricingEvidence;
+        delete meta.pricingProvenance;
+        meta.stampable = false;
+        meta.headlineProvenance = null;
+        if (body.type === 'underwriting' && Number(meta.arv) > 0 && Number(meta.lao) > 0) {
+          const gate = await verifyServerOffer(address, Number(meta.lao),
+            { repairs: meta.repairs, isLot: meta.isLot === true });
+          if (gate && gate.ok && Math.round(Number(gate.evidence.arv)) === Math.round(Number(meta.arv))
+              && Math.round(Number(gate.evidence.mao)) === Math.round(Number(meta.mao))) {
+            meta.serverEvidence = gate.evidence;
+            meta.stampable = true;
+            meta.headlineProvenance = 'exact3';
+            meta.anchorCount = gate.evidence.anchorCount;
+          } else {
+            meta.screenOnly = true;
+            meta.requalificationRequired = true;
+            meta.offerGateCode = (gate && gate.code) || 'comps_unavailable';
+          }
+        } else if (body.type === 'underwriting') {
+          meta.screenOnly = true;
+          meta.requalificationRequired = true;
+        }
+        input = { type: body.type, source: body.source, title: body.title, body: body.body, meta, at: body.at, id: body.id };
+      }
       const saved = await lib.appendEvent(address, input, event);
       let alert = null;
       if (!saved.deduped) {
@@ -679,6 +790,7 @@ exports._test = {
   setStore(name, fn) { deps.stores[name] = fn || null; },
   setRouter(r) { deps.router = r || null; },
   setGeminiAudio(fn) { deps.geminiAudio = fn || null; },
-  recalc, parseVoiceJson, voiceMemo, voiceDecide, sopAsk, sopRole, runCeoAudit,
-  reset() { deps.stores = {}; deps.router = null; deps.geminiAudio = null; },
+  setVerifyOffer(fn) { deps.verifyOffer = fn || null; },
+  recalc, parseVoiceJson, voiceMemo, voiceDecide, sopAsk, sopRole, runCeoAudit, serverEvidenceValid,
+  reset() { deps.stores = {}; deps.router = null; deps.geminiAudio = null; deps.verifyOffer = null; deps.geminiHandler = null; },
 };

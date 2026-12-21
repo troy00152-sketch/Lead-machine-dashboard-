@@ -800,7 +800,7 @@
       /* Cached payload for a different house never headlines this one
          (switching / poisoned shared key). */
       if (d.subject && d.subject.address && normAddr(d.subject.address) !== normAddr(addr)) return null;
-      if (d.engineVersion && d.engineVersion !== 'p0-5') return null; /* Dec18 round2: p0-3 surface-local poison never headlines */
+      if (d.engineVersion && d.engineVersion !== 'p0-12') return null; /* r13: pre-r13 shared-cache payloads orphaned; current server engine only */
       /* B2: stampable/exact3 label alone never locks — anchors are
          re-audited; legacy shared cache loads marked
          historical/unverified (provenance preserved, never upgraded). */

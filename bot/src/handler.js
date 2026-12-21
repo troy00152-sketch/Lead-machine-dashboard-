@@ -91,6 +91,59 @@ const { ensureLeadOpportunity } = require('./pipeline');
 const wf = require('./wordfilter');
 const { isMakeOfferAsk, loiAlreadySent, loiSentAmount, parseNamedAsk, counterDecision, buildLoiSms, buildCounterSms, buildLoiPointerSms } = require('./offer-loi');
 
+// r13-B lot LOI gate: offer numbers are sendable ONLY as complete
+// server-approved evidence — ok + stampable exact3 evidence-complete
+// + listing 'not-found' + evidence trio/isLot/repairs exactly
+// matching the numbers (lot => repairs $0) + same house number.
+// SCREEN, incomplete, forged, stored/cache, or mismatched numbers
+// can neither stamp nor send; there is no verified-on-file fallback.
+function approvedOfferNumbers(numbers, address, nowMsArg) {
+  if (!numbers || numbers.ok !== true) return false;
+  const ev = numbers.evidence || numbers.pricingEvidence;
+  if (!ev || typeof ev !== 'object') return false;
+  if (ev.approved !== true || ev.stampable !== true) return false;
+  if (numbers.stampable !== true && ev.stampable !== true) return false;
+  if (ev.headlineProvenance !== 'exact3' || ev.exact3EvidenceComplete !== true) return false;
+  if (!(Number(ev.anchorCount) >= 3)) return false;
+  if (ev.listingStatus !== 'not-found') return false;
+  if (!numbers.listing || numbers.listing.status !== 'not-found' || numbers.listing.listed === true) return false;
+  if (typeof numbers.isLot !== 'boolean' || typeof ev.isLot !== 'boolean') return false;
+  if (numbers.isLot !== ev.isLot) return false;
+  if (numbers.repairs == null || ev.repairs == null) return false;
+  if (!Number.isFinite(Number(numbers.repairs)) || Number(numbers.repairs) < 0) return false;
+  if (Math.round(Number(numbers.repairs)) !== Math.round(Number(ev.repairs))) return false;
+  if (numbers.isLot && Number(numbers.repairs) !== 0) return false;
+  for (const k of ['arv', 'mao', 'lao']) {
+    if (!(Number(numbers[k]) > 0)) return false;
+    if (Math.round(Number(numbers[k])) !== Math.round(Number(ev[k]))) return false;
+  }
+  if (!(numbers.lao <= numbers.mao && numbers.mao <= numbers.arv)) return false;
+  const prov = ev.provenance;
+  if (!prov || String(prov.source || '').trim().toLowerCase() !== 'gemini-comps-server') return false;
+  if (!String(prov.actor || '').trim()) return false;
+  // Freshness + land (Task C): expired/future evidence and lot
+  // evidence without minted verified sold-land anchors never send.
+  const nowMs = Number(nowMsArg) > 0 ? Number(nowMsArg) : Date.now();
+  const fresh = (t) => Number(t) > 0 && Number(t) <= nowMs && nowMs < Number(t) + 12 * 60 * 60 * 1000;
+  if (!fresh(prov.checkedAt) || !fresh(ev.checkedAt)) return false;
+  if (ev.isLot) {
+    const rows = Array.isArray(ev.landAnchors) ? ev.landAnchors : [];
+    const seen = new Set(); let n = 0;
+    for (const a of rows) {
+      if (!a || !(Number(a.amount) > 0) || !a.date || !String(a.source || '').trim()
+          || !String(a.sourceRef || '').trim() || Number(a.beds) > 0 || Number(a.baths) > 0) continue;
+      const k = String(a.address || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (!k || seen.has(k)) continue;
+      seen.add(k); n++;
+    }
+    if (n < 3 || ev.landEvidenceComplete !== true) return false;
+  }
+  const house = (a) => { const m = String(a || '').trim().match(/^(\d+)\b/); return m ? m[1] : ''; };
+  if (!house(ev.propertyAddress) || !house(address)) return false;
+  if (house(ev.propertyAddress) !== house(address)) return false;
+  return true;
+}
+
 // NO-RESCHEDULE acknowledgment (Oct 24, 6:12 PM, Troy): the bot ONLY
 // books. A booked seller's change request is acknowledged and the booking
 // is left exactly as it is — never moved, cancelled, or re-offered.
@@ -748,7 +801,7 @@ function createHandler(deps) {
         sealCategory = 'firm-price';
         sealSource = 'tag';
       } else {
-        const bpSeal = getBallpark(contact, config);
+        const bpSeal = getBallpark(contact, config, now().getTime());
         sealCategory = establishedPriceSeal(history, bpSeal ? bpSeal.mao : null, guardOpts());
         if (sealCategory) sealSource = 'history';
       }
@@ -778,7 +831,7 @@ function createHandler(deps) {
     // message of this unanswered burst ("5 million" then "That good for
     // you?") — check the whole burst, not just the triggering text.
     {
-      const bp65 = getBallpark(contact, config);
+      const bp65 = getBallpark(contact, config, now().getTime());
       const mao = bp65 ? bp65.mao : null;
       const burstBodies = [inboundText, ...inboundBurst(history)];
       // Guardrail toggles (Nov 27): each absurd branch is gated
@@ -841,7 +894,7 @@ function createHandler(deps) {
         // rule (guards.js) never claim too far apart with no MAO/LAO.
         // No numbers = neutral one walkaway, no distance claim.
         // Numbers on file and ask over MAO = too-far wording stands.
-        const bpFirm = getBallpark(contact, config);
+        const bpFirm = getBallpark(contact, config, now().getTime());
         const walkawayMsg = bpFirm
           ? "Totally understand — sounds like we're just too far apart right now. If things change, we're an easy call away."
           : "Totally understand — appreciate you letting me know. If things change, we're an easy call away.";
@@ -1052,7 +1105,7 @@ function createHandler(deps) {
     // rule on every path, deterministic or model. Without the marker the
     // seller gets the existing no-number behavior (strike flow /
     // deflection / Troy handoff), exactly as a contact with no prices.
-    const ballpark = getVerifiedPrice(contact, config) ? getBallpark(contact, config) : null;
+    const ballpark = getVerifiedPrice(contact, config, now().getTime()) ? getBallpark(contact, config, now().getTime()) : null;
 
     // 8.0 — MAKE-ME-AN-OFFER early start (Dec 12, 2026, Troy): exact
     // "make me an offer" variants run Gemini comps + the listing
@@ -1953,13 +2006,32 @@ function createHandler(deps) {
           return applySilenceWithDnd(evt.contactId, 'listed');
         }
       }
-      if (!numbers || !numbers.ok) {
-        const vp = getVerifiedPrice(contact, config);
-        if (vp) {
-          numbers = { ok: true, source: 'verified-on-file', arv: vp.arv, mao: vp.mao, lao: vp.lao, repairs: null, isLot: false, confidence: 'verified', listing: { status: 'verified-clear', listed: false } };
-        }
+      // r13-B: NO stored/cache fallback. SCREEN/incomplete numbers
+      // (ok:false, or ok:true without complete matching evidence)
+      // fall through to ack+qualify — never stamped, never sent.
+      if (numbers && numbers.ok && !approvedOfferNumbers(numbers, fullPropertyAddress, now().getTime())) {
+        log(`make-offer SCREEN/incomplete numbers refused for ${evt.contactId} code=${numbers.code || 'incomplete-evidence'} — no stamp, no LOI`);
+        numbers = null;
       }
       if (numbers && numbers.ok) {
+        // Stamp FIRST with the full evidence packet; the LOI sends
+        // only when the stamp verifies. A refused/failed stamp
+        // means no send (never send-then-discover-unapproved).
+        let stamp = null;
+        try {
+          if (typeof hl.stampPricing === 'function') {
+            stamp = await hl.stampPricing(evt.contactId, {
+              arv: numbers.arv, mao: numbers.mao, lao: numbers.lao,
+              address: fullPropertyAddress,
+              evidence: numbers.evidence || numbers.pricingEvidence,
+              isLot: numbers.isLot === true,
+              repairs: numbers.repairs,
+            });
+          }
+        } catch (e) { log(`pricing stamp failed (LOI withheld): ${e.message}`); }
+        if (!stamp || stamp.pricingVerified !== true) {
+          log(`make-offer stamp not verified for ${evt.contactId} refused=${(stamp && stamp.refused) || 'stamp-unavailable'} — LOI withheld, no number sent`);
+        } else {
         const loiText = buildLoiSms({
           firstName: contact.firstName || String(contact.name || '').split(/\s+/)[0] || '',
           address: fullPropertyAddress,
@@ -1973,14 +2045,6 @@ function createHandler(deps) {
           log(`send failed for ${evt.contactId}: ${e.message}`);
           return respond(200, 'send-failed');
         }
-        // Stamp ARV/MAO/LAO on the contact so a seller counter can be
-        // answered within MAO (step 8.654) and the panel shows the
-        // same numbers the LOI used. Best-effort: the send stands.
-        try {
-          if (typeof hl.stampPricing === 'function') {
-            await hl.stampPricing(evt.contactId, { arv: numbers.arv, mao: numbers.mao, lao: numbers.lao, address: fullPropertyAddress });
-          }
-        } catch (e) { log(`pricing stamp failed (LOI stands): ${e.message}`); }
         try { await hl.addTags(evt.contactId, ['loi-sent']); } catch (e) { log(`loi-sent tag failed: ${e.message}`); }
         try {
           if (deps && typeof deps.recordOffer === 'function') {
@@ -1997,12 +2061,13 @@ function createHandler(deps) {
         } catch (e) { log(`offer stamp failed (LOI stands): ${e.message}`); }
         log(`outcome=make-offer-loi action=make-offer-loi lao=${numbers.lao} mao=${numbers.mao} arv=${numbers.arv} source=${numbers.source} isLot=${!!numbers.isLot} repairs=${numbers.repairs} listing=${(numbers.listing && numbers.listing.status) || 'unknown'} confidence=${numbers.confidence} booked=false moved=false cancelled=false`);
         return respond(200, 'make-offer-loi');
+        }
       }
       log(`make-offer comps unavailable for ${evt.contactId} — falling through to ack+qualify, no number invented`);
     }
 
     if (isPriceAsk(inboundText)) {
-      const verifiedPrice = getVerifiedPrice(contact, config);
+      const verifiedPrice = getVerifiedPrice(contact, config, now().getTime());
       if (verifiedPrice) {
         const offerQ = formatOfferQuestion(slots, offerMax);
         const priceLine = `I can give you a straight number on it — we could do $${verifiedPrice.lao.toLocaleString('en-US')} cash for the place, as-is.`;
@@ -2080,8 +2145,14 @@ function createHandler(deps) {
     // triggers this (Dec 10 Suzanna rule stands).
     if (loiAlreadySent(history) && !isMakeOfferAsk(inboundText)) {
       const ask = parseNamedAsk(inboundText);
-      const bpCounter = getBallpark(contact, config);
-      const decision = ask ? counterDecision({ ask, mao: bpCounter && bpCounter.mao, lao: loiSentAmount(history) || (bpCounter && bpCounter.lao) }) : null;
+      // r13-B: counter ONLY within server-approved MAO. Stored/
+      // client/manual/cache trio (ballpark without evidence) = no
+      // counter number, however the contact was loaded.
+      const verifiedCounter = getVerifiedPrice(contact, config, now().getTime());
+      const bpCounter = verifiedCounter ? getBallpark(contact, config, now().getTime()) : null;
+      const decision = ask && verifiedCounter && bpCounter
+        ? counterDecision({ ask, mao: verifiedCounter.mao, lao: loiSentAmount(history) || verifiedCounter.lao })
+        : null;
       if (decision) {
         const counterText = buildCounterSms({ decision });
         try {

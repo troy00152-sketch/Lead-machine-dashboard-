@@ -19,6 +19,7 @@ try {
 const lib = require('./telnyx-lib');
 const appointmentsDefault = require('./cc-appointments');
 const slots = require('./cc-slots');
+const freshness = require('./cc-evidence-freshness');
 
 const CONV_STORE = 'cc-conversations';
 const ENROLL_STORE = 'cc-enrollments';
@@ -263,67 +264,113 @@ function priceFromContact(contact, fieldId, hints, directKeys) {
 }
 
 /**
- * Ballpark (spec): valid = finite number > 0.
- * Both MAO+LAO -> {mao, lao: min(lao, mao)};
- * MAO only -> {mao, lao: round(mao * 0.7)};
- * LAO only -> {mao: lao, lao}; neither -> null.
+ * Ballpark ONLY from complete server-approved pricing (r13-B).
+ * Stored/client/manual/cache MAO/LAO — and MAO-only/LAO-only
+ * derivations — never authorize a counter or a stated number.
+ * (Function declarations below are hoisted.)
  */
-function getBallpark(contact, config) {
-  if (!contact) return null;
-  const maoId = (config && config.maoFieldId) || MAO_FIELD_ID;
-  const laoId = (config && config.laoFieldId) || LAO_FIELD_ID;
-  const mao = priceFromContact(contact, maoId, ['mao'], ['mao', 'MAO']);
-  const lao = priceFromContact(contact, laoId, ['lao'], ['lao', 'LAO']);
-  if (mao != null && lao != null) return { mao, lao: Math.min(lao, mao) };
-  if (mao != null) return { mao, lao: Math.round(mao * 0.7) };
-  if (lao != null) return { mao: lao, lao };
-  return null;
+function getBallpark(contact, config, nowMs) {
+  const verified = getVerifiedPrice(contact, config, nowMs);
+  if (!verified) return null;
+  return { mao: verified.mao, lao: verified.lao };
 }
 
 const PRICED_VERIFIED_TAGS = ['priced-verified', 'listing-verified', 'listing verified'];
-const VERIFIED_FIELD_IDS = ['listing verified', 'listing_verified', 'listingVerified', 'listed status', 'listing status'];
-const VERIFIED_FIELD_VALUES = [
-  'true', 'yes', 'verified', 'not listed', 'not_listed', 'not-listed',
-  'clear', 'cleared', 'pass',
-];
 
-function contactListingVerified(contact, config) {
-  if (!contact) return false;
-  const tags = (contact.tags || []).map((t) => String(t).trim().toLowerCase());
-  if (PRICED_VERIFIED_TAGS.some((t) => tags.includes(t))) return true;
-  if (Array.isArray(contact.customFields)) {
-    let field = null;
-    if (config && config.pricedVerifiedFieldId) {
-      field = contact.customFields.find((cf) => cf.id === config.pricedVerifiedFieldId);
-    }
-    if (!field) {
-      field = contact.customFields.find((cf) => {
-        if (cf.id && VERIFIED_FIELD_IDS.some((id) => String(cf.id).toLowerCase() === id.toLowerCase())) return true;
-        const key = String(cf.key || cf.name || '').toLowerCase().replace(/_/g, ' ');
-        return key.includes('listing verified') || key.includes('priced verified')
-          || key.includes('listing status');
-      });
-    }
-    if (field) {
-      const raw = field.value !== undefined && field.value !== null && field.value !== ''
-        ? field.value : field.fieldValue;
-      if (raw !== undefined && raw !== null
-        && VERIFIED_FIELD_VALUES.includes(String(raw).trim().toLowerCase())) {
-        return true;
-      }
-    }
+// r13 E/F/G: manual/import/stored pricing is NEVER verified. A tag,
+// a marker custom field, or stored ARV/MAO/LAO numbers are assertions,
+// not evidence. A contact's price is verified ONLY when the record
+// carries server-stamped evidence-backed provenance (same shape as
+// cc-workflow-engine/cc-enroll-api r13-F: non-manual/import/stored
+// source + actor + evidence + checkedAt) with the verified/stampable
+// flags set by that stamp path — and, when a full pricingEvidence
+// record is present (cc-offer-loi stampable exact3), its numbers
+// must match the pricing trio exactly. SCREEN numbers stay visible
+// as screenPricing for internal display; they never reach the bot
+// as offerable customFields/tags.
+const UNTRUSTED_PRICING_SOURCES = ['manual', 'import', 'stored', 'legacy',
+  'unknown', 'dashboard', 'panel', 'csv', 'list-import'];
+// r13-C: provenance is evidence-backed only while FRESH — one
+// publication cycle of the governing MLS listing component (12h,
+// cc-evidence-freshness). Expired/future checkedAt = SCREEN until
+// re-derived server-side; numbers are kept, verification is not.
+function evidenceBackedProvenance(p, nowMs) {
+  if (!p || typeof p !== 'object') return false;
+  const source = String(p.source || '').trim().toLowerCase();
+  if (!source || UNTRUSTED_PRICING_SOURCES.includes(source)) return false;
+  if (!String(p.actor || '').trim()) return false;
+  const ev = p.evidence;
+  const hasEvidence = (typeof ev === 'string' && ev.trim())
+    || (ev && typeof ev === 'object' && Object.keys(ev).length > 0)
+    || String(p.evidenceRef || '').trim();
+  if (!hasEvidence) return false;
+  return freshness.approvalFresh(p.checkedAt, nowMs);
+}
+function houseNumberOf(addr) {
+  const m = String(addr || '').trim().match(/^(\d+)\b/);
+  return m ? m[1] : '';
+}
+// Complete server evidence only (r13-B): exact3 stampable +
+// listing not-found + explicit isLot/repairs (lot => $0) +
+// gemini-comps-server provenance + property address + trio match.
+// Supplied/stored/client evidence is a cross-check shape, never
+// authority by itself — stampPricing re-derives server-side.
+function pricingEvidenceMatches(ev, pricing, expected) {
+  if (!ev || typeof ev !== 'object') return false;
+  if (ev.approved !== true || ev.stampable !== true) return false;
+  if (ev.headlineProvenance !== 'exact3' || ev.exact3EvidenceComplete !== true) return false;
+  if (!(Number(ev.anchorCount) >= 3)) return false;
+  if (ev.listingStatus !== 'not-found') return false;
+  if (typeof ev.isLot !== 'boolean') return false;
+  if (ev.repairs == null || !Number.isFinite(Number(ev.repairs)) || Number(ev.repairs) < 0) return false;
+  if (ev.isLot && Number(ev.repairs) !== 0) return false;
+  if (ev.isLot && !require('./cc-offer-loi.js').landEvidenceComplete(ev)) return false;
+  if (!(Number(ev.checkedAt) > 0)) return false;
+  if (!ev.provenance || String(ev.provenance.source || '').trim().toLowerCase() !== 'gemini-comps-server') return false;
+  if (!freshness.approvalFresh(ev.checkedAt, expected && expected.nowMs)) return false;
+  if (!evidenceBackedProvenance(ev.provenance, expected && expected.nowMs)) return false;
+  if (!houseNumberOf(ev.propertyAddress)) return false;
+  for (const k of ['arv', 'mao', 'lao']) {
+    if (!(Number(pricing && pricing[k]) > 0)) return false;
+    if (Math.round(Number(ev[k])) !== Math.round(Number(pricing[k]))) return false;
   }
-  return false;
+  if (!(Number(pricing.lao) <= Number(pricing.mao) && Number(pricing.mao) <= Number(pricing.arv))) return false;
+  if (expected) {
+    if (typeof expected.isLot === 'boolean' && ev.isLot !== expected.isLot) return false;
+    if (expected.repairs != null && Math.round(Number(ev.repairs)) !== Math.round(Number(expected.repairs))) return false;
+    if (expected.address && houseNumberOf(expected.address)
+        && houseNumberOf(ev.propertyAddress) !== houseNumberOf(expected.address)) return false;
+  }
+  return true;
+}
+// rec = enrollment record. True only on evidence-backed stamp.
+function recordPricingVerified(rec, pricing, nowMs) {
+  if (!rec || rec.pricingVerified !== true || rec.listingVerified !== true) return false;
+  if (rec.pricingStampable !== true && rec.stampable !== true) return false;
+  if (!evidenceBackedProvenance(rec.pricingProvenance, nowMs)) return false;
+  // r13-B: provenance-only / stored / cache records are NOT verified.
+  if (!pricingEvidenceMatches(rec.pricingEvidence, pricing, { nowMs })) return false;
+  return true;
 }
 
-function getVerifiedPrice(contact, config) {
-  if (!contactListingVerified(contact, config)) return null;
-  const ballpark = getBallpark(contact, config);
-  if (!ballpark) return null;
-  const arvId = (config && config.arvFieldId) || ARV_FIELD_ID;
-  const arv = priceFromContact(contact, arvId, ['arv'], ['arv', 'ARV']);
-  if (arv == null) return null;
-  return { ...ballpark, arv };
+function contactPricing(contact, config) {
+  return {
+    arv: priceFromContact(contact, (config && config.arvFieldId) || ARV_FIELD_ID, ['arv'], ['arv', 'ARV']),
+    mao: priceFromContact(contact, (config && config.maoFieldId) || MAO_FIELD_ID, ['mao'], ['mao', 'MAO']),
+    lao: priceFromContact(contact, (config && config.laoFieldId) || LAO_FIELD_ID, ['lao'], ['lao', 'LAO']),
+  };
+}
+function contactListingVerified(contact, config, nowMs) {
+  if (!contact || contact.pricingVerified !== true) return false;
+  if (!evidenceBackedProvenance(contact.pricingProvenance, nowMs)) return false;
+  // No evidence record = no approval (stored trio/tag/cache bypass closed).
+  return pricingEvidenceMatches(contact.pricingEvidence, contactPricing(contact, config),
+    { address: contact.address1 || contact.address || '', nowMs });
+}
+function getVerifiedPrice(contact, config, nowMs) {
+  if (!contactListingVerified(contact, config, nowMs)) return null;
+  const pricing = contactPricing(contact, config);
+  return { mao: pricing.mao, lao: pricing.lao, arv: pricing.arv };
 }
 
 // ---- phone / key helpers ----
@@ -425,6 +472,8 @@ class CcClient {
     this._opportunities = o.opportunities || null;
     this._appointmentsApi = o.appointmentsApi || appointmentsDefault;
     this._sendSms = o.sendSms || null;
+    this._verifyOffer = o.verifyOffer || null; // tests only; prod re-derives via cc-offer-loi
+    this._geminiHandler = o.geminiHandler || null;
     this._nowOpt = o.now != null ? o.now : null;
     // Lambda event for the current invocation (Netlify Functions v1:
     // getStore() without connectLambda(event) has no context — reads
@@ -615,10 +664,20 @@ class CcClient {
         mao: pricingSrc.mao != null ? pricingSrc.mao : rec.mao != null ? rec.mao : null,
         lao: pricingSrc.lao != null ? pricingSrc.lao : rec.lao != null ? rec.lao : null,
       };
-      const trio = [[ARV_FIELD_ID, pricing.arv], [MAO_FIELD_ID, pricing.mao], [LAO_FIELD_ID, pricing.lao]];
-      for (const [fid, val] of trio) {
-        if (val != null && val !== '' && !customFields.some((f) => f.id === fid)) {
-          customFields.push({ id: fid, value: String(val) });
+      // r13: offerable trio + verified tags reach the bot ONLY on
+      // evidence-backed stamp. Manual/import/stored/SCREEN pricing
+      // is withheld from customFields (ballpark/counter/verified
+      // all read null) and rides as screenPricing for display.
+      const pricingVerified = recordPricingVerified(rec, pricing, this._now());
+      const evidenceFreshness = freshness.approvalFreshness(
+        (rec.pricingEvidence && rec.pricingEvidence.checkedAt)
+          || (rec.pricingProvenance && rec.pricingProvenance.checkedAt), this._now());
+      if (pricingVerified) {
+        const trio = [[ARV_FIELD_ID, pricing.arv], [MAO_FIELD_ID, pricing.mao], [LAO_FIELD_ID, pricing.lao]];
+        for (const [fid, val] of trio) {
+          if (val != null && val !== '' && !customFields.some((f) => f.id === fid)) {
+            customFields.push({ id: fid, value: String(val) });
+          }
         }
       }
       const name = rec.name || [rec.firstName, rec.lastName].filter(Boolean).join(' ') || '';
@@ -633,9 +692,21 @@ class CcClient {
         city: rec.city || '',
         state: rec.state || '',
         postalCode: rec.postalCode || rec.zip || '',
-        tags: Array.isArray(rec.tags) ? rec.tags.map((t) => String(t)) : [],
+        tags: (Array.isArray(rec.tags) ? rec.tags.map((t) => String(t)) : [])
+          .filter((t) => pricingVerified
+            || !PRICED_VERIFIED_TAGS.includes(t.trim().toLowerCase())),
         dnd: !!rec.dnd,
         customFields,
+        pricingVerified,
+        pricingProvenance: pricingVerified ? (rec.pricingProvenance || null) : null,
+        pricingEvidence: pricingVerified ? (rec.pricingEvidence || null) : null,
+        pricingIsLot: pricingVerified && rec.pricingEvidence ? rec.pricingEvidence.isLot === true : null,
+        pricingRepairs: pricingVerified && rec.pricingEvidence ? Number(rec.pricingEvidence.repairs) : null,
+        pricingEvidenceExpired: !pricingVerified && evidenceFreshness.reason === 'expired',
+        pricingEvidenceExpiresAt: evidenceFreshness.expiresAt,
+        screenPricing: pricingVerified ? null : pricing,
+        requalificationRequired: !pricingVerified
+          && (pricing.arv != null || pricing.mao != null || pricing.lao != null),
       };
       if (rec.phoneType) out.phoneType = rec.phoneType;
       return out;
@@ -653,9 +724,13 @@ class CcClient {
       city: thread.city || '',
       state: thread.state || '',
       postalCode: thread.postalCode || '',
-      tags: Array.isArray(thread.tags) ? thread.tags.map((t) => String(t)) : [],
+      // Thread-only contact has no pricing evidence: verified tags
+      // never ride (r13).
+      tags: (Array.isArray(thread.tags) ? thread.tags.map((t) => String(t)) : [])
+        .filter((t) => !PRICED_VERIFIED_TAGS.includes(t.trim().toLowerCase())),
       dnd: !!thread.dnd,
       customFields: [],
+      pricingVerified: false,
     };
     if (thread.phoneType) out.phoneType = thread.phoneType;
     return out;
@@ -696,6 +771,9 @@ class CcClient {
     const have = cur.map((t) => t.trim().toLowerCase());
     for (const t of tags || []) {
       const tag = String(t || '').trim();
+      // r13: verified pricing tags are minted ONLY by the
+      // evidence-backed stampPricing path, never by tagging.
+      if (PRICED_VERIFIED_TAGS.includes(tag.toLowerCase())) continue;
       if (tag && !have.includes(tag.toLowerCase())) {
         cur.push(tag);
         have.push(tag.toLowerCase());
@@ -708,27 +786,103 @@ class CcClient {
   }
 
   // Dec 12, 2026 (make-me-an-offer LOI): stamp the Gemini ARV/MAO/LAO
-  // the LOI used onto the enrollment pricing trio — the same fields
-  // getContact reads back as customFields — so a seller counter can
-  // be answered within MAO and the panel shows the LOI's numbers.
+  // the LOI used onto the enrollment pricing trio.
+  // r13-B lot/SCREEN gate: verification requires a COMPLETE supplied
+  // trio (stored values never fill gaps), an asserted address, and
+  // ALWAYS a fresh server re-derivation (cc-offer-loi verifyOffer)
+  // reproducing the exact trio + isLot + repairs. Supplied
+  // pricing.evidence (handler passes numbers.evidence/isLot/repairs)
+  // is only a cross-check against the re-derived evidence — forged,
+  // cached, client, manual, SCREEN or incomplete evidence can never
+  // stamp verified. Anything else saves as SCREEN display pricing:
+  // flags/tags/evidence cleared, requalification required.
   async stampPricing(contactId, pricing, event) {
     const key = keyOf(contactId);
     const { es, rec } = await this._ensureEnrollment(key, event);
     const assertedAddr = (pricing && (pricing.address || pricing.propertyAddress)) || '';
     if (!pricingAddressMatches(rec, assertedAddr)) {
-      return { id: key, pricing: rec.pricing || null, refused: 'property-mismatch' };
+      return { id: key, pricing: rec.pricing || null, pricingVerified: false,
+        refused: 'property-mismatch', screen: true };
     }
     if (assertedAddr) rec.pricingAddress = String(assertedAddr).slice(0, 200);
-    const cur = (rec.pricing && typeof rec.pricing === 'object') ? rec.pricing : {};
-    const next = { ...cur };
+    const supplied = {};
+    let complete = true;
     for (const k of ['arv', 'mao', 'lao']) {
       const v = pricing && Number(pricing[k]);
-      if (Number.isFinite(v) && v > 0) next[k] = Math.round(v);
+      if (Number.isFinite(v) && v > 0) supplied[k] = Math.round(v);
+      else complete = false;
     }
+    if (complete && !(supplied.lao <= supplied.mao && supplied.mao <= supplied.arv)) complete = false;
+    const isLot = pricing && pricing.isLot === true;
+    const repairs = pricing && pricing.repairs != null && Number.isFinite(Number(pricing.repairs))
+      ? Math.round(Number(pricing.repairs)) : null;
+    if (isLot && repairs !== 0) complete = false;
+    // Display pricing merges for the panel; `supplied` alone decides verification.
+    const cur = (rec.pricing && typeof rec.pricing === 'object') ? rec.pricing : {};
+    const next = { ...cur, ...supplied };
     rec.pricing = next;
+
+    let evidence = null;
+    if (complete && assertedAddr) {
+      try {
+        const verify = this._verifyOffer
+          || ((addr, amt, o) => require('./cc-offer-loi.js')
+            .verifyOfferServer(addr, amt, o, { geminiHandler: this._geminiHandler }));
+        const gate = await verify(assertedAddr, supplied.lao,
+          { repairs: repairs == null ? undefined : repairs, isLot, nowMs: this._now() });
+        const expected = { isLot, repairs, address: assertedAddr, nowMs: this._now() };
+        if (gate && gate.ok
+            && pricingEvidenceMatches(gate.evidence, supplied, expected)) {
+          const claimed = (pricing && (pricing.evidence || pricing.pricingEvidence)) || null;
+          // Claimed evidence, when handed over, must match the fresh
+          // server evidence exactly (trio/isLot/repairs/address).
+          if (!claimed || pricingEvidenceMatches(claimed, supplied, expected)) {
+            evidence = gate.evidence;
+          }
+        }
+      } catch (e) { evidence = null; }
+    }
+
+    if (evidence) {
+      rec.pricing = { ...supplied };
+      rec.pricingEvidence = evidence;
+      rec.pricingProvenance = evidence.provenance;
+      rec.pricingVerified = true;
+      rec.listingVerified = true;
+      rec.pricingStampable = true;
+      rec.stampable = true;
+      rec.pricingRequalificationRequired = false;
+      rec.requalificationRequired = false;
+      const tags = Array.isArray(rec.tags) ? rec.tags.map((t) => String(t)) : [];
+      if (!tags.some((t) => t.trim().toLowerCase() === 'priced-verified')) tags.push('priced-verified');
+      rec.tags = tags;
+      rec.updatedAt = this._now();
+      await writeJson(es, key, rec);
+      return { id: key, pricing: { ...supplied }, pricingVerified: true, pricingEvidence: evidence };
+    }
+
+    // SCREEN stamp: display numbers only, never verified, never sendable.
+    rec.pricingEvidence = null;
+    rec.pricingProvenance = {
+      source: 'stored', actor: 'cc-client-stampPricing',
+      evidence: null, checkedAt: null, recordedAt: this._now(),
+      assertedListingVerified: !!(pricing && pricing.listingVerified),
+    };
+    rec.pricingVerified = false;
+    rec.listingVerified = false;
+    rec.pricingStampable = false;
+    rec.stampable = false;
+    rec.pricingRequalificationRequired = true;
+    rec.requalificationRequired = true;
+    if (Array.isArray(rec.tags)) {
+      rec.tags = rec.tags.filter(
+        (t) => !PRICED_VERIFIED_TAGS.includes(String(t).trim().toLowerCase()));
+    }
     rec.updatedAt = this._now();
     await writeJson(es, key, rec);
-    return { id: key, pricing: next };
+    return { id: key, pricing: next, pricingVerified: false,
+      refused: complete ? 'unapproved-evidence' : 'incomplete-pricing',
+      screen: true, requalificationRequired: true };
   }
 
   // ---- conversations ----
@@ -1333,6 +1487,9 @@ module.exports = {
   getBallpark,
   getVerifiedPrice,
   contactListingVerified,
+  evidenceBackedProvenance,
+  pricingEvidenceMatches,
+  recordPricingVerified,
   PIPELINES,
   FIELD_IDS,
   ARV_FIELD_ID,

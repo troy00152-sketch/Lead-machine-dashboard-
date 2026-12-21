@@ -17,10 +17,14 @@
 //      everything, renders the template, logs a test entry — and NEVER
 //      calls Mailgun. Live sends additionally need MAILGUN_API_KEY set
 //      (Troy pastes it in Netlify himself) — without it live is a 503.
-//   2. LISTING GATE (listed-first HARD LOCK): every send must carry
-//      listingVerified === true. Anything else (false, missing,
-//      "unknown") is refused (409). An unverified listing status is
-//      never treated as cleared.
+//   2. OFFER GATE (r13 E/F/G, replaces the old listingVerified
+//      flag): the server re-derives stampable approved ARV evidence
+//      in-process (cc-offer-loi verifyOffer -> gemini-comps exact3
+//      evidence-complete + dedicated listing check 'not-found') and
+//      the offerAmount must equal the server LAO exactly. A client
+//      listingVerified/stampable flag, manual/import/stored numbers
+//      and SCREEN reads NEVER authorize a send. Listed, screen-only,
+//      listing-unverified and offer-mismatch are all refused.
 //   3. PRICING GATE: offerAmount must be a positive dollar figure. When
 //      contactId is given and HL_API_TOKEN is set, the CRM contact is
 //      loaded: a dnc-tagged or DND contact is never mailed, and the
@@ -71,8 +75,9 @@
 //     admin auth). Body: classic form fields or JSON event-data.
 //   POST { action:'send'|'send-batch', confirm:true, ... } -> single send
 //     or batch. Single: { toEmail, ownerName, propertyAddress,
-//     offerAmount, listingVerified, touch?, contactId?, letterDate?,
-//     suppressEmails?[] }. Batch: { sends:[...], lane?, suppressEmails?[] }.
+//     offerAmount, repairs?, isLot?, touch?, contactId?, letterDate?,
+//     suppressEmails?[] } (listingVerified is ignored — see gate 2).
+//     Batch: { sends:[...], lane?, suppressEmails?[] }.
 //     Returns the per-send results + a summary in the same shape as the
 //     old HighLevel run report (sends today, lane, warmup day/cap,
 //     replies/bounces/complaints are reported by the daily run, not here).
@@ -339,17 +344,17 @@ function getLogStore(event) {
 }
 async function listMonthSends(store, month) {
   if (!store) return [];
-  try {
-    const res = await store.list({ prefix: `sends/${month}/` });
-    const out = [];
-    for (const b of res.blobs || []) {
-      try {
-        const entry = await store.get(b.key, { type: 'json' });
-        if (entry) out.push(entry);
-      } catch (e) { /* one unreadable entry never blocks cap math */ }
-    }
-    return out;
-  } catch (e) { return []; }
+  // r13-B fail closed: a failed history read must never read as
+  // "no sends" (that would bypass dedupe/cap and duplicate on retry).
+  const res = await store.list({ prefix: `sends/${month}/` });
+  const out = [];
+  for (const b of res.blobs || []) {
+    let entry = null;
+    try { entry = await store.get(b.key, { type: 'json' }); }
+    catch (e) { if (!isNotFoundError(e)) throw e; }
+    if (entry) out.push(entry);
+  }
+  return out;
 }
 async function listLiveSends(store, month) {
   const all = await listMonthSends(store, month);
@@ -361,6 +366,156 @@ async function logSend(store, entry) {
     await store.setJSON(`sends/${entry.month}/${entry.idemKey}.json`, entry);
     return true;
   } catch (e) { return false; }
+}
+// ---- atomic reservation + cap claim (r13 Task B, concurrent batches) ----
+// Two batches (possibly two Lambda instances) can both pass the
+// in-memory claim, approval and a fresh-read "no existing entry"
+// check at the same time; get-then-set then sends twice. The claim
+// itself must be the atomic operation: Netlify Blobs setJSON with
+// onlyIfNew creates the idempotency entry iff the key is absent and
+// reports modified:false to every loser (verified against the
+// installed @netlify/blobs 11.1.12: conditional writes are flagged
+// blobs.atomic). Exactly one claim per send wins; losers never reach
+// Mailgun. A store that does not report the conditional result
+// (legacy test fakes) is verified by claimId read-back — production
+// Blobs always returns the WriteResult.
+async function reserveSend(store, entry) {
+  const key = `sends/${entry.month}/${entry.idemKey}.json`;
+  let r;
+  try {
+    r = await store.setJSON(key, entry, { onlyIfNew: true });
+  } catch (e) { return 'unavailable'; }
+  if (r && r.modified === false) return 'duplicate';
+  if (r && r.modified === true) return 'claimed';
+  try {
+    const cur = await store.get(key, { type: 'json' });
+    return cur && cur.claimId === entry.claimId ? 'claimed' : 'duplicate';
+  } catch (e) { return 'unavailable'; }
+}
+async function releaseReservation(store, entry) {
+  try {
+    if (store && store.delete) await store.delete(`sends/${entry.month}/${entry.idemKey}.json`);
+    return true;
+  } catch (e) { return false; }
+}
+// Daily-cap slot, claimed atomically per live send: a per-day
+// counter document mutated only by conditional writes (onlyIfNew to
+// create, onlyIfMatch etag CAS to increment), so concurrent batches
+// cannot both take the last slot. The counter is seeded from the
+// logged live history on first use that day (pre-counter sends
+// still count). Definite provider failure releases the slot;
+// unknown outcome keeps it (the email may have sent). Contention
+// exhaustion fails closed — nothing is emailed without a slot.
+async function readCapDoc(store, key) {
+  if (typeof store.getWithMetadata === 'function') {
+    const r = await store.getWithMetadata(key, { type: 'json' });
+    if (!r) return { doc: null, etag: '' };
+    return { doc: r.data && typeof r.data === 'object' ? r.data : null, etag: String(r.etag || '') };
+  }
+  const doc = await store.get(key, { type: 'json' });
+  return { doc: doc && typeof doc === 'object' ? doc : null, etag: '' };
+}
+async function claimCapSlot(store, { dateStr, effectiveCap, sentToday, idemKey, claimId }) {
+  const key = `caps/${dateStr}.json`;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    let meta;
+    try { meta = await readCapDoc(store, key); } catch (e) { return 'unavailable'; }
+    const doc = meta.doc;
+    if (!doc) {
+      if (sentToday >= effectiveCap) return 'cap';
+      const init = { date: dateStr, count: sentToday + 1, claims: { [idemKey]: claimId }, updatedAt: Date.now() };
+      let r;
+      try { r = await store.setJSON(key, init, { onlyIfNew: true }); } catch (e) { return 'unavailable'; }
+      if (r && r.modified === false) continue; // a concurrent batch created it — re-read
+      if (r && r.modified === true) return 'claimed';
+      try {
+        const cur = await store.get(key, { type: 'json' });
+        if (cur && cur.claims && cur.claims[idemKey] === claimId) return 'claimed';
+        continue;
+      } catch (e) { return 'unavailable'; }
+    }
+    const claims = doc.claims && typeof doc.claims === 'object' ? doc.claims : {};
+    const count = Number.isFinite(Number(doc.count)) ? Number(doc.count) : Object.keys(claims).length;
+    if (claims[idemKey] === claimId) return 'claimed';
+    if (claims[idemKey]) {
+      // Same send, earlier claim: reaching here means the earlier
+      // idempotency reservation was released after a definite
+      // not-sent, so the slot transfers without double-counting.
+      // (A kept reservation duplicate-blocks before this point.)
+      const next = { ...doc, count, claims: { ...claims, [idemKey]: claimId }, updatedAt: Date.now() };
+      const w = await writeCapDoc(store, key, next, meta.etag);
+      if (w === 'retry') continue;
+      return w;
+    }
+    if (count >= effectiveCap) return 'cap';
+    const next = { ...doc, count: count + 1, claims: { ...claims, [idemKey]: claimId }, updatedAt: Date.now() };
+    const w = await writeCapDoc(store, key, next, meta.etag);
+    if (w === 'retry') continue;
+    return w;
+  }
+  return 'unavailable';
+}
+async function writeCapDoc(store, key, doc, etag) {
+  let r;
+  try {
+    r = etag
+      ? await store.setJSON(key, doc, { onlyIfMatch: etag })
+      : await store.setJSON(key, doc);
+  } catch (e) { return 'unavailable'; }
+  if (r && r.modified === false) return 'retry';
+  return 'claimed';
+}
+async function releaseCapSlot(store, { dateStr, idemKey, claimId }) {
+  const key = `caps/${dateStr}.json`;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    let meta;
+    try { meta = await readCapDoc(store, key); } catch (e) { return false; }
+    const doc = meta.doc;
+    if (!doc || !doc.claims || doc.claims[idemKey] !== claimId) return true; // not ours / already released
+    const claims = { ...doc.claims };
+    delete claims[idemKey];
+    const count = Math.max(0, (Number.isFinite(Number(doc.count)) ? Number(doc.count) : 1) - 1);
+    const w = await writeCapDoc(store, key, { ...doc, count, claims, updatedAt: Date.now() }, meta.etag);
+    if (w === 'retry') continue;
+    return w === 'claimed';
+  }
+  return false;
+}
+// Expired/revoked approval never authorizes a send. evidenceComplete
+// (cc-offer-loi) already enforces the 12h freshness cycle on
+// checkedAt + provenance.checkedAt; this adds explicit revocation
+// markers and any stamped expiresAt, and is re-run immediately
+// before reservation so an approval that expires/revokes while a
+// batch queues cannot send on the earlier verdict.
+function approvalRevoked(ev) {
+  if (!ev || typeof ev !== 'object') return false;
+  if (ev.revoked === true || ev.approvalRevoked === true || ev.withdrawn === true) return true;
+  if (String(ev.status || '').toLowerCase() === 'revoked') return true;
+  const prov = ev.provenance || {};
+  return prov.revoked === true || String(prov.status || '').toLowerCase() === 'revoked';
+}
+function approvalExpired(ev, nowMs) {
+  if (!ev || typeof ev !== 'object') return false;
+  const now = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  for (const exp of [ev.expiresAt, ev.provenance && ev.provenance.expiresAt]) {
+    if (exp != null && !(Number(exp) > now)) return true;
+  }
+  const freshness = require('./cc-evidence-freshness.js');
+  return !freshness.approvalFresh(ev.checkedAt, now)
+    || !freshness.approvalFresh(ev.provenance && ev.provenance.checkedAt, now);
+}
+function approvalAuthorizes(ev, expected, nowMs) {
+  if (!ev || approvalRevoked(ev) || approvalExpired(ev, nowMs)) return false;
+  const now = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  return require('./cc-offer-loi.js').evidenceComplete(ev, { ...expected, nowMs: now });
+}
+function approvalBlockCode(ev, nowMs) {
+  if (approvalRevoked(ev)) return 'approval_revoked';
+  if (approvalExpired(ev, nowMs)) return 'approval_expired';
+  return 'incomplete_evidence';
+}
+function isNotFoundError(e) {
+  return /not found|no such key|404/i.test(String((e && e.message) || e || ''));
 }
 async function addSuppression(store, email, reason, source) {
   if (!store) return false;
@@ -374,10 +529,15 @@ async function addSuppression(store, email, reason, source) {
 }
 async function isStoreSuppressed(store, email) {
   if (!store) return false;
+  // Throws on store failure — caller fails closed, never mails blind.
+  // A missing key (null / not-found) is simply not suppressed.
   try {
     const entry = await store.get(`suppressions/${suppressionKey(email)}.json`, { type: 'json' });
     return !!entry;
-  } catch (e) { return false; }
+  } catch (e) {
+    if (isNotFoundError(e)) return false;
+    throw e;
+  }
 }
 function isSeedSuppressed(email) {
   return SEED_SUPPRESSIONS.includes(normEmail(email));
@@ -407,7 +567,7 @@ async function mailgunSend(env, { toEmail, ccEmail, subject, text, html, touch }
   const params = new URLSearchParams();
   params.append('from', `${tpl.SENDER_NAME} <${tpl.SENDER_EMAIL}>`);
   params.append('to', toEmail);
-  if (ccEmail) params.append('cc', ccEmail); // Dec 3, 2026 — auto-LOI: Troy is CC'd on every auto-sent LOI.
+  if (ccEmail) params.append('cc', ccEmail);
   params.append('subject', subject);
   params.append('text', text);
   params.append('html', html);
@@ -426,7 +586,9 @@ async function mailgunSend(env, { toEmail, ccEmail, subject, text, html, touch }
       const parsed = JSON.parse(res.text || '{}');
       detail = String(parsed.message || parsed.error || '').slice(0, 200);
     } catch (e) { /* fall through */ }
-    throw new Error(`Mailgun send failed (HTTP ${res.status})${detail ? `: ${detail}` : ''}.`);
+    const err = new Error(`Mailgun send failed (HTTP ${res.status})${detail ? `: ${detail}` : ''}.`);
+    err.definite = true; // provider answered: not sent, retry is safe
+    throw err;
   }
   let parsed = {};
   try { parsed = JSON.parse(res.text || '{}'); } catch (e) { parsed = {}; }
@@ -435,14 +597,12 @@ async function mailgunSend(env, { toEmail, ccEmail, subject, text, html, touch }
 
 // ---- one send (all gates; Mailgun call only in live mode) ----
 async function processSend(env, store, req, ctx) {
-  // req: { toEmail, ownerName, propertyAddress, offerAmount, listingVerified,
-  //   touch, contactId?, letterDate?, suppressEmails?[] }
+  // req: { toEmail, ownerName, propertyAddress, offerAmount, repairs?,
+  //   isLot?, touch, contactId?, letterDate?, suppressEmails?[] }
+  // req.listingVerified / req.stampable are IGNORED (r13): only
+  // server-derived stampable approved ARV evidence authorizes a send.
   const fail = (code, error) => ({ ok: false, code, error, toEmail: req.toEmail || '', propertyAddress: req.propertyAddress || '' });
 
-  // LISTING GATE — fail closed.
-  if (req.listingVerified !== true) {
-    return fail('listing_unverified', 'Listing status is not verified for this lead. The listed-first check must return a verified "not listed" before an LOI email can go out.');
-  }
   const toEmail = cleanStr(req.toEmail, 200);
   if (!validEmail(toEmail)) return fail('invalid_email', 'A valid recipient email address is required.');
   const ownerName = cleanStr(req.ownerName, 120);
@@ -454,9 +614,6 @@ async function processSend(env, store, req, ctx) {
     return fail('unpriced', 'offerAmount must be a positive dollar figure — unpriced leads never get an LOI email.');
   }
   const touch = Math.max(1, Math.round(Number(req.touch) || 1));
-  // CC (Dec 3, 2026 — auto-LOI): an optional CC address, validated like
-  // toEmail; an invalid value is ignored, never sent. Troy is CC'd on
-  // auto-sent LOIs so he sees every LOI the bot sends without waiting.
   const ccEmail = validEmail(req.ccEmail) ? normEmail(req.ccEmail) : null;
   const dateStr = ctx.dateStr;
 
@@ -464,13 +621,24 @@ async function processSend(env, store, req, ctx) {
   const extraSupp = Array.isArray(req.suppressEmails) ? req.suppressEmails : [];
   if (isSeedSuppressed(toEmail)) return fail('suppressed', 'This address is on the permanent suppression list (Nov 12 bounce / invalid) — never mailed.');
   if (extraSupp.some((e) => normEmail(e) === normEmail(toEmail))) return fail('suppressed', 'This address is on the caller-supplied suppression list — never mailed.');
-  if (await isStoreSuppressed(store, toEmail)) return fail('suppressed', 'This address is suppressed (bounce / complaint / unsubscribe) — never mailed.');
+  try {
+    if (await isStoreSuppressed(store, toEmail)) return fail('suppressed', 'This address is suppressed (bounce / complaint / unsubscribe) — never mailed.');
+  } catch (e) {
+    return fail('suppression_unavailable', 'Suppression check failed. Nothing was emailed.');
+  }
 
   // TOUCH ORDER / DEDUPE — live history only for touch order (test sends
   // never create history); the idempotency key is checked against EVERY
   // logged entry, test or live, so a test send can never double-send.
   const idemKeyEarly = idempotencyKey({ toEmail, propertyAddress, touch, dateStr });
-  if (ctx.hasIdemKey && ctx.hasIdemKey(idemKeyEarly)) {
+  // Claim before approval/send: a duplicate later in the same batch
+  // is refused even if this attempt fails approval or times out —
+  // a batch can never retry its own failed item into a send.
+  if (ctx.claimIdemKey) {
+    if (!ctx.claimIdemKey(idemKeyEarly)) {
+      return fail('duplicate_send', `This LOI email (${propertyAddress}, touch ${touch}) was already sent today — duplicate refused.`);
+    }
+  } else if (ctx.hasIdemKey && ctx.hasIdemKey(idemKeyEarly)) {
     return fail('duplicate_send', `This LOI email (${propertyAddress}, touch ${touch}) was already sent today — duplicate refused.`);
   }
   const maxTouch = ctx.maxTouchFor(normEmail(toEmail), normProperty(propertyAddress));
@@ -509,6 +677,68 @@ async function processSend(env, store, req, ctx) {
     return fail('daily_cap_reached', `Daily email cap reached (${ctx.effectiveCap}/day: warmup day ${ctx.warmupDay} cap ${ctx.warmupCap}, plan cap ${ctx.planDailyCap}). This send is refused, not queued.`);
   }
 
+  // OFFER GATE — server-side stampable approved ARV evidence,
+  // re-derived now; offer must equal the server LAO. Fail closed:
+  // listed / SCREEN / listing-unverified / mismatch never send.
+  // ctx.verifyOffer is injectable for tests (server code only — the
+  // request body can never supply it).
+  let pricingEvidence = null;
+  {
+    if (ctx.deadlineAt && Date.now() > ctx.deadlineAt) {
+      return fail('batch_timeout', 'Batch deadline passed before approval. Nothing was emailed.');
+    }
+    const verify = ctx.verifyOffer
+      || ((addr, amt, o) => require('./cc-offer-loi.js')
+        .verifyOfferServer(addr, amt, o, { geminiHandler: ctx.geminiHandler }));
+    let gate = null;
+    let timedOut = false;
+    try {
+      const verifyPromise = Promise.resolve()
+        .then(() => verify(propertyAddress, offerAmount,
+          { repairs: req.repairs, isLot: req.isLot === true }));
+      verifyPromise.catch(() => {}); // late failure after timeout is discarded
+      const timeoutMs = Math.max(10, Number(ctx.verifyTimeoutMs) || 20000);
+      let timer = null;
+      const raced = await Promise.race([
+        verifyPromise,
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve('__timeout__'), timeoutMs);
+          if (timer.unref) timer.unref();
+        }),
+      ]);
+      if (timer) clearTimeout(timer);
+      if (raced === '__timeout__') timedOut = true;
+      else gate = raced;
+    } catch (e) { gate = null; }
+    if (timedOut) {
+      // Never send after a timeout: a late approval is discarded.
+      return fail('approval_timeout',
+        'Server approval timed out. Nothing was emailed; any late approval is discarded.');
+    }
+    if (ctx.deadlineAt && Date.now() > ctx.deadlineAt) {
+      return fail('batch_timeout', 'Batch deadline passed during approval. Nothing was emailed.');
+    }
+    if (!gate || !gate.ok) {
+      const code = (gate && gate.code) || 'comps_unavailable';
+      return fail(code === 'listed' ? 'listed' : code,
+        'No stampable approved ARV evidence for this property ('
+        + code + ((gate && gate.reason) ? ': ' + gate.reason : '')
+        + '). SCREEN/manual/import/stored numbers and client listing flags never authorize an LOI email. Nothing was emailed.');
+    }
+    // gate.ok alone is NOT approval: evidence must be complete and
+    // match this offer/address/lot/repairs exactly.
+    const ev = gate.evidence || null;
+    const evidenceComplete = approvalAuthorizes(ev, {
+      address: propertyAddress, offerAmount, isLot: req.isLot === true,
+      repairs: req.repairs != null ? req.repairs : undefined,
+    }, ctx.nowMs ? ctx.nowMs() : undefined);
+    if (!evidenceComplete) {
+      return fail(approvalBlockCode(ev, ctx.nowMs ? ctx.nowMs() : undefined),
+        'Server approval evidence was incomplete, expired, revoked or mismatched. Nothing was emailed.');
+    }
+    pricingEvidence = ev;
+  }
+
   // RENDER — throws on a missing variable; a broken render never sends.
   let rendered;
   try {
@@ -523,33 +753,102 @@ async function processSend(env, store, req, ctx) {
   }
 
   const idemKey = idemKeyEarly;
+  if (ctx.deadlineAt && Date.now() > ctx.deadlineAt) {
+    return fail('batch_timeout', 'Batch deadline passed before send. Nothing was emailed.');
+  }
+  if (env.mode === 'live' && !env.mailgunKey) {
+    return fail('mailgun_key_missing', 'MAILGUN_API_KEY is not set in Netlify. Live sends need Troy to paste the key (site leadmachineapp.com, Production) — see the audit. Nothing was emailed.');
+  }
+  if (env.mode === 'live' && !store) {
+    return fail('store_unavailable', 'Send log store unavailable — live send refused (duplicate protection). Nothing was emailed.');
+  }
+  // Re-verify approval at send initiation: an approval that expired
+  // or was revoked after the gate verdict (batch queueing, slow
+  // render) cannot authorize this send.
+  if (!approvalAuthorizes(pricingEvidence, {
+    address: propertyAddress, offerAmount, isLot: req.isLot === true,
+    repairs: req.repairs != null ? req.repairs : undefined,
+  }, ctx.nowMs ? ctx.nowMs() : undefined)) {
+    return fail(approvalBlockCode(pricingEvidence, ctx.nowMs ? ctx.nowMs() : undefined),
+      'Server approval expired or was revoked before send. Nothing was emailed; re-derive approval.');
+  }
+  const entry = {
+    kind: 'loi-email', idemKey, mailgunId: null,
+    claimId: crypto.randomBytes(16).toString('hex'), claimedAt: Date.now(),
+    toEmail: normEmail(toEmail), ccEmail, ownerName, propertyAddress, offerAmount, touch,
+    contactId: contactId || '', contactVerified,
+    pricingEvidence,
+    pricingProvenance: pricingEvidence ? pricingEvidence.provenance : null,
+    subject: rendered.subject,
+    date: dateStr, month: ctx.month, mode: env.mode,
+    testOnly: env.mode !== 'live',
+    status: env.mode === 'live' ? 'send-pending' : 'test-rendered',
+  };
+  // Reservation BEFORE Mailgun (r13-B + Task B): the idempotency
+  // entry is claimed atomically (onlyIfNew), so concurrent batches
+  // produce exactly one claim per send and a timeout/crash/retry
+  // after this point can never duplicate the send.
+  if (store) {
+    const claim = await reserveSend(store, entry);
+    if (claim === 'duplicate') {
+      return fail('duplicate_send', `This LOI email (${propertyAddress}, touch ${touch}) was already sent or is in flight — duplicate refused.`);
+    }
+    if (claim !== 'claimed') {
+      return fail('store_unavailable', 'Send log reservation failed. Nothing was emailed.');
+    }
+    // Live daily-cap slot, claimed atomically after the reservation:
+    // concurrent batches cannot both take the last slot. Losing the
+    // cap race releases the reservation (nothing was emailed, a
+    // later-day retry is a fresh claim).
+    if (env.mode === 'live') {
+      const slot = await claimCapSlot(store, {
+        dateStr, effectiveCap: ctx.effectiveCap, sentToday: ctx.sentToday,
+        idemKey, claimId: entry.claimId,
+      });
+      if (slot !== 'claimed') {
+        await releaseReservation(store, entry);
+        if (ctx.releaseIdemKey) ctx.releaseIdemKey(idemKey);
+        if (slot === 'cap') {
+          return fail('daily_cap_reached', `Daily email cap reached (${ctx.effectiveCap}/day: warmup day ${ctx.warmupDay} cap ${ctx.warmupCap}, plan cap ${ctx.planDailyCap}). This send is refused, not queued.`);
+        }
+        return fail('store_unavailable', 'Daily cap claim failed. Nothing was emailed.');
+      }
+    }
+  }
+  if (ctx.noteIdemKey) ctx.noteIdemKey(idemKey);
+
   let mailgunId = null;
   if (env.mode === 'live') {
-    if (!env.mailgunKey) {
-      return fail('mailgun_key_missing', 'MAILGUN_API_KEY is not set in Netlify. Live sends need Troy to paste the key (site leadmachineapp.com, Production) — see the audit. Nothing was emailed.');
-    }
     try {
       const created = await mailgunSend(env, {
         toEmail, ccEmail, subject: rendered.subject, text: rendered.text, html: rendered.html, touch,
       }, ctx.postImpl);
       mailgunId = created.id || null;
     } catch (e) {
-      return fail('mailgun_failed', e.message);
+      if (e && e.definite) {
+        // Provider answered not-sent: release reservation + cap slot,
+        // retry safe. A failed release stays conservative (retry
+        // reads duplicate / slot stays counted), never a resend.
+        await releaseReservation(store, entry);
+        if (store) await releaseCapSlot(store, { dateStr, idemKey, claimId: entry.claimId });
+        if (ctx.releaseIdemKey) ctx.releaseIdemKey(idemKey);
+        return fail('mailgun_failed', e.message);
+      }
+      // Timeout/network: outcome unknown — keep the reservation so a
+      // retry can never duplicate a possibly-delivered email.
+      entry.status = 'send-unknown';
+      await logSend(store, entry);
+      ctx.sentThisCall += 1;
+      return fail('mailgun_unknown',
+        'Mailgun outcome unknown (timeout/network). Reservation kept — retry will read duplicate, never re-send. ' + e.message);
     }
   }
 
-  const entry = {
-    kind: 'loi-email', idemKey, mailgunId,
-    toEmail: normEmail(toEmail), ccEmail: ccEmail || null, ownerName, propertyAddress, offerAmount, touch,
-    contactId: contactId || '', contactVerified,
-    subject: rendered.subject,
-    date: dateStr, month: ctx.month, mode: env.mode,
-    testOnly: env.mode !== 'live',
-    status: env.mode === 'live' ? 'sent' : 'test-rendered',
-  };
-  await logSend(store, entry);
-  if (ctx.noteIdemKey) ctx.noteIdemKey(idemKey);
+  entry.mailgunId = mailgunId;
+  entry.status = env.mode === 'live' ? 'sent' : 'test-rendered';
+  const logged = store ? await logSend(store, entry) : true;
   ctx.sentThisCall += 1;
+  if (!logged) entry.logWarning = 'final log write failed; reservation retained for duplicate protection';
 
   // Tag the CRM contact so the HL side can see the send (best-effort only;
   // a tag failure never fails the send).
@@ -624,7 +923,12 @@ async function handle(event, deps = {}) {
   if (!isAdmin(event)) return unauth();
 
   // Live send history drives the warmup day + caps (test sends never count).
-  const allMonthSends = await listMonthSends(store, month);
+  let allMonthSends;
+  try {
+    allMonthSends = await listMonthSends(store, month);
+  } catch (e) {
+    return unavailable('Send log unavailable — dedupe/cap cannot be verified. Nothing was emailed.');
+  }
   const liveSends = allMonthSends.filter((s) => s.mode === 'live');
   // Warmup counts send DAYS across all months in the log is overkill for
   // one month of history — count distinct live-send dates in this month's
@@ -666,12 +970,25 @@ async function handle(event, deps = {}) {
     });
   }
 
+  const seenIdem = new Set(allMonthSends.map((s) => s.idemKey));
+  const batchTimeoutMs = Math.max(10, Number(deps.batchTimeoutMs)
+    || Number(process.env.EMAIL_LOI_BATCH_TIMEOUT_MS) || 55000);
   const ctx = {
     dateStr, month, warmupDay, warmupCap, planDailyCap: env.planDailyCap,
     effectiveCap, sentToday, sentThisCall: 0,
+    deadlineAt: Date.now() + batchTimeoutMs,
+    verifyTimeoutMs: Math.max(10, Number(deps.verifyTimeoutMs) || 20000),
     getImpl: deps.getImpl, postImpl: deps.postImpl,
     hlGetContact: deps.hlGetContact, hlAddTags: deps.hlAddTags,
+    verifyOffer: deps.verifyOffer, geminiHandler: deps.geminiHandler,
+    nowMs: typeof deps.nowMs === 'function' ? deps.nowMs : null,
     hasIdemKey: (key) => seenIdem.has(key),
+    claimIdemKey: (key) => {
+      if (seenIdem.has(key)) return false;
+      seenIdem.add(key);
+      return true;
+    },
+    releaseIdemKey: (key) => seenIdem.delete(key),
     noteIdemKey: (key) => seenIdem.add(key),
     maxTouchFor: (email, property) => {
       let max = 0;
@@ -684,30 +1001,54 @@ async function handle(event, deps = {}) {
       return max;
     },
   };
-  const seenIdem = new Set(allMonthSends.map((s) => s.idemKey));
   const suppressEmails = Array.isArray(body.suppressEmails) ? body.suppressEmails : [];
 
   const results = [];
-  for (const s of sends) {
+  let notAttempted = 0;
+  for (let i = 0; i < sends.length; i++) {
+    const s = sends[i];
+    // Batch deadline: never START a send after it. Remaining items
+    // are reported not_attempted (partial batch), never silently
+    // dropped and never sent late.
+    if (Date.now() > ctx.deadlineAt) {
+      for (let j = i; j < sends.length; j++) {
+        notAttempted++;
+        results.push({ ok: false, code: 'not_attempted',
+          error: 'Batch deadline passed before this send was attempted. Nothing was emailed for this item.',
+          toEmail: sends[j].toEmail || '', propertyAddress: sends[j].propertyAddress || '' });
+      }
+      break;
+    }
     const res = await processSend(env, store, { ...s, suppressEmails }, ctx);
     results.push(res);
   }
 
   const sent = results.filter((r) => r.ok);
   const blocked = results.filter((r) => !r.ok);
+  // Unknown-outcome sends may have delivered: they count toward
+  // sendsToday/cap, are reported separately from clean blocks, and
+  // are never blindly resent (reservation kept). sendsRequested
+  // always equals sent + blocked (notAttempted is a blocked subset).
+  const unknown = blocked.filter((r) => r.code === 'mailgun_unknown');
   return ok({
     mode: env.mode, testMode: env.mode !== 'live',
     lane: body.lane || null,
     warmupDay, warmupCap, planDailyCap: env.planDailyCap, effectiveCap,
     sendsRequested: sends.length,
-    sendsToday: sentToday + sent.length,
+    partial: blocked.length > 0 && sent.length > 0,
+    notAttempted,
+    unknown: unknown.length,
+    sendsToday: sentToday + sent.length + unknown.length,
     sent: sent.map((r) => ({ toEmail: r.toEmail, propertyAddress: r.propertyAddress, offerAmount: r.offerAmount, touch: r.touch, mailgunId: r.mailgunId || null, testOnly: r.testOnly, contactVerified: r.contactVerified })),
     blocked: blocked.map((r) => ({ toEmail: r.toEmail, propertyAddress: r.propertyAddress, code: r.code, error: r.error })),
     summary: {
       sends: sent.length, blocked: blocked.length,
-      note: env.mode === 'live'
+      unknown: unknown.length, notAttempted,
+      note: (env.mode === 'live'
         ? `${sent.length} LOI email(s) sent via Mailgun from ${tpl.SENDER_EMAIL}.`
-        : `TEST MODE — ${sent.length} LOI email(s) rendered and validated, nothing sent via Mailgun.`,
+        : `TEST MODE — ${sent.length} LOI email(s) rendered and validated, nothing sent via Mailgun.`)
+        + (unknown.length ? ` ${unknown.length} send(s) outcome UNKNOWN — reservation kept, do not resend; verify with Mailgun.` : '')
+        + (notAttempted ? ` ${notAttempted} send(s) not attempted (batch deadline).` : ''),
     },
   });
 }
@@ -723,4 +1064,5 @@ exports._test = {
   handle, readEnv, validEmail, normEmail, normProperty, idempotencyKey,
   suppressionKey, contactOptedOut, crmFieldNumber, verifyWebhookSignature,
   SEED_SUPPRESSIONS, processSend, mailgunSend,
+  reserveSend, claimCapSlot, releaseCapSlot, approvalAuthorizes, approvalRevoked, approvalExpired,
 };

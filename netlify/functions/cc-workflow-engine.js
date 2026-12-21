@@ -84,6 +84,7 @@ try {
 }
 
 const lib = require('./telnyx-lib');
+const freshness = require('./cc-evidence-freshness');
 const libClient = require('./lib-client');
 const cfg = require('./cc-workflows-config');
 // Workflow definitions resolve through cc-workflows-store: builder
@@ -777,6 +778,88 @@ function isSealedRecord(rec) {
 function listingVerifiedOf(c, lt) {
   return c.listingVerified === true || lt.includes('listing-verified') || lt.includes('priced-verified');
 }
+// r13-F: manual/import/stored pricing is NEVER auto-verified. A bare
+// listingVerified flag or priced/listing-verified tag (imported, typed,
+// or carried from a stored record) is an assertion, not evidence.
+// Verification requires evidence-backed provenance: a non-manual/
+// import/stored source + actor + evidence + checkedAt, stamped only
+// through stampPricing's evidence path (requalification). Until then
+// pricing is saved for reference with verified/stampable false and
+// requalificationRequired true; actor/evidence audit fields survive.
+const VERIFIED_PRICING_TAGS = ['listing-verified', 'priced-verified', 'listing verified'];
+const UNTRUSTED_PRICING_SOURCES = ['manual', 'import', 'stored', 'legacy', 'unknown', 'dashboard', 'panel', 'csv', 'list-import'];
+function auditStr(v, max) { const s = String(v == null ? '' : v).trim(); return s ? s.slice(0, max || 500) : null; }
+function auditEvidence(v) {
+  if (typeof v === 'string') return auditStr(v, 1000);
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const out = {};
+  for (const k of ['ref', 'id', 'url', 'source', 'summary', 'result', 'status', 'address', 'checkedAt', 'at']) {
+    const val = v[k];
+    if (typeof val === 'string' && val.trim()) out[k] = val.trim().slice(0, 500);
+    else if (typeof val === 'number' && Number.isFinite(val)) out[k] = val;
+    else if (typeof val === 'boolean') out[k] = val;
+  }
+  return Object.keys(out).length ? out : null;
+}
+function pricingProvenanceOf(src, effectiveSource, assertedVerified) {
+  const o = src && typeof src === 'object' ? src : {};
+  const p = (o.pricingProvenance && typeof o.pricingProvenance === 'object' && o.pricingProvenance)
+    || (o.provenance && typeof o.provenance === 'object' && o.provenance) || o;
+  const claimed = auditStr(p.source || p.pricingSource || o.pricingSource, 80);
+  const out = {
+    source: effectiveSource || claimed || 'unknown',
+    actor: auditStr(p.actor || p.pricingActor || o.pricingActor || o.actor, 200),
+    evidence: auditEvidence(p.evidence != null ? p.evidence : (p.pricingEvidence != null ? p.pricingEvidence : o.pricingEvidence)),
+    checkedAt: Number.isFinite(Number(p.checkedAt)) && Number(p.checkedAt) > 0 ? Number(p.checkedAt) : null,
+    // r13-C: expiry derived from checkedAt (one MLS cycle), never
+    // caller-claimed — a forged expiresAt cannot extend validity.
+    expiresAt: freshness.expiresAtFor(p.checkedAt, freshness.GOVERNING_COMPONENT),
+    recordedAt: Date.now(),
+  };
+  if (claimed && claimed.toLowerCase() !== String(out.source).toLowerCase()) out.claimedSource = claimed;
+  const ref = auditStr(p.evidenceRef || p.ref || o.evidenceRef, 500);
+  if (ref) out.evidenceRef = ref;
+  if (assertedVerified || p.assertedListingVerified === true || o.assertedListingVerified === true) out.assertedListingVerified = true;
+  return out;
+}
+// r13-C: evidence-backed only while FRESH (one publication cycle
+// of the governing MLS listing component, 12h). Expired stored
+// pricing revalidates to unverified + requalification-required.
+function evidenceBackedProvenance(p, nowMs) {
+  if (!p || typeof p !== 'object') return false;
+  const source = String(p.source || '').trim().toLowerCase();
+  if (!source || UNTRUSTED_PRICING_SOURCES.includes(source)) return false;
+  if (!auditStr(p.actor, 200)) return false;
+  if (!auditEvidence(p.evidence) && !auditStr(p.evidenceRef, 500)) return false;
+  return freshness.approvalFresh(p.checkedAt, nowMs);
+}
+function stripVerifiedPricingTags(rec) {
+  if (Array.isArray(rec.tags)) rec.tags = rec.tags.filter((t) => !VERIFIED_PRICING_TAGS.includes(String(t).trim().toLowerCase()));
+}
+function markPricingUnverified(rec, provenance) {
+  rec.pricingProvenance = provenance;
+  rec.pricingVerified = false;
+  rec.listingVerified = false;
+  rec.pricingStampable = false;
+  rec.stampable = false;
+  rec.pricingRequalificationRequired = true;
+  rec.requalificationRequired = true;
+  stripVerifiedPricingTags(rec);
+  return rec;
+}
+// Stored record keeps verification ONLY with evidence-backed provenance;
+// pricing/flags/tags alone downgrade to requalification-required.
+function revalidateStoredPricing(rec) {
+  if (!Object.keys(extractPricing(rec)).length) return rec;
+  if (rec.listingVerified === true && rec.pricingVerified === true && evidenceBackedProvenance(rec.pricingProvenance)) {
+    rec.pricingStampable = true; rec.stampable = true;
+    rec.pricingRequalificationRequired = false; rec.requalificationRequired = false;
+    return rec;
+  }
+  const prior = pricingProvenanceOf(rec, 'stored', listingVerifiedOf(rec, lowerTags(rec.tags)));
+  if (rec.pricingProvenance && typeof rec.pricingProvenance === 'object') prior.priorProvenance = rec.pricingProvenance;
+  return markPricingUnverified(rec, prior);
+}
 
 // Contact facts the Contacts page renders (Nov 28, 2026): the enroll
 // record is the Contacts-table source (cc-enroll-api.js normalizeContact
@@ -872,7 +955,10 @@ async function enroll(contact, event) {
 
   // Pricing + identity stamping inputs (see helpers above).
   const newPricing = extractPricing(c);
-  const listingVerified = listingVerifiedOf(c, lt);
+  const listingVerifiedAsserted = listingVerifiedOf(c, lt);
+  // Imported verified tags are assertions: never carry them (downstream
+  // readers treat the tag itself as verified).
+  const importTags = tags.filter((t) => !VERIFIED_PRICING_TAGS.includes(String(t).trim().toLowerCase()));
   const dndInput = c.dnd === true || lt.includes('dnc');
 
   const s = enrollStore(event);
@@ -914,7 +1000,7 @@ async function enroll(contact, event) {
       // absent fields keep existing), keep stage/path/enrolledAt and
       // every other existing field (sentAt, messageId, seal stamps…).
       const merged = { ...existing };
-      merged.tags = unionTags(existing.tags, tags);
+      merged.tags = unionTags(existing.tags, importTags);
       const mergedPricing = { ...extractPricing(existing), ...newPricing };
       if (Object.keys(mergedPricing).length) merged.pricing = mergedPricing;
       else delete merged.pricing;
@@ -922,7 +1008,12 @@ async function enroll(contact, event) {
       // win, matching the pricing merge; absent fields keep existing.
       const mergedFacts = contactFactsOf(c);
       for (const k of ['email', 'state', 'postalCode']) if (mergedFacts[k] != null) merged[k] = mergedFacts[k];
-      if (listingVerified || existing.listingVerified === true) merged.listingVerified = true;
+      // New imported pricing (or a verified assertion riding it) voids
+      // any prior verification; no new pricing revalidates stored
+      // evidence instead of trusting stored flags/tags.
+      if (Object.keys(newPricing).length || listingVerifiedAsserted) {
+        markPricingUnverified(merged, pricingProvenanceOf(c, 'import', listingVerifiedAsserted));
+      } else revalidateStoredPricing(merged);
       if (c.phoneType != null && c.phoneType !== '') merged.phoneType = c.phoneType;
       if (c.legalDescription != null && String(c.legalDescription).trim() !== '') merged.legalDescription = String(c.legalDescription);
       if (dndInput) merged.dnd = true;
@@ -957,7 +1048,7 @@ async function enroll(contact, event) {
     address1: String(c.address1 || c.address || ''),
     city: String(c.city || ''),
     market: workflow.id,
-    tags,
+    tags: importTags,
     path,
     stage: 'queued',
     enrolledAt: Date.now(),
@@ -967,7 +1058,9 @@ async function enroll(contact, event) {
     lastAttemptAt: null,
   };
   if (Object.keys(newPricing).length) rec.pricing = newPricing;
-  if (listingVerified) rec.listingVerified = true;
+  if (Object.keys(newPricing).length || listingVerifiedAsserted) {
+    markPricingUnverified(rec, pricingProvenanceOf(c, 'import', listingVerifiedAsserted));
+  }
   // Contact facts (Nov 28, 2026): persist email/state/zip on the fresh
   // record — the Contacts page reads them from here.
   const freshFacts = contactFactsOf(c);
@@ -989,7 +1082,16 @@ async function enroll(contact, event) {
   if (terminalExisting) {
     if (!Object.keys(newPricing).length) {
       const keptPricing = extractPricing(terminalExisting);
-      if (Object.keys(keptPricing).length) rec.pricing = keptPricing;
+      if (Object.keys(keptPricing).length) {
+        rec.pricing = keptPricing;
+        // Stored pricing carried into a fresh enrollment must
+        // requalify — prior actor/evidence audit is preserved, the
+        // verified/stampable state is not.
+        const prior = pricingProvenanceOf(terminalExisting, 'stored',
+          listingVerifiedOf(terminalExisting, lowerTags(terminalExisting.tags)));
+        if (terminalExisting.pricingProvenance) prior.priorProvenance = terminalExisting.pricingProvenance;
+        markPricingUnverified(rec, prior);
+      }
     }
     if (rec.legalDescription == null && terminalExisting.legalDescription != null && String(terminalExisting.legalDescription).trim() !== '') {
       rec.legalDescription = String(terminalExisting.legalDescription);
@@ -2339,7 +2441,11 @@ function pricingAddressMatches(rec, asserted) {
 // stampPricing(phoneOrKey, pricing, event?, opts?) -> {ok:true,
 // enrollment} | {ok:false, reason}. Merges normalized pricing fields
 // onto an existing enrollment without wiping anything else;
-// opts.listingVerified stamps the listing-verified flag.
+// opts.listingVerified stamps ONLY with evidence-backed provenance
+// (opts.provenance: non-manual/import/stored source + actor + evidence
+// + checkedAt) and an asserted matching property address — the
+// requalification path. Anything else saves pricing unverified,
+// non-stampable, requalification-required, audit fields preserved.
 async function stampPricing(phoneOrKey, pricing, event, opts) {
   let key;
   try {
@@ -2357,7 +2463,25 @@ async function stampPricing(phoneOrKey, pricing, event, opts) {
   if (assertedAddr) rec.pricingAddress = String(assertedAddr).slice(0, 200);
   const mergedPricing = { ...extractPricing(rec), ...normalizePricingFields(pricing) };
   if (Object.keys(mergedPricing).length) rec.pricing = mergedPricing;
-  if (opts && opts.listingVerified) rec.listingVerified = true;
+  const provSrc = (opts && (opts.provenance || opts.pricingProvenance)) || pricing || {};
+  const provenance = pricingProvenanceOf(provSrc, null, !!(opts && opts.listingVerified));
+  if (!provenance.source || provenance.source === 'unknown') provenance.source = 'manual';
+  const requalified = !!(opts && opts.listingVerified) && !!assertedAddr
+    && Object.keys(mergedPricing).length > 0 && evidenceBackedProvenance(provenance);
+  if (requalified) {
+    rec.pricingProvenance = provenance;
+    rec.pricingVerified = true;
+    rec.listingVerified = true;
+    rec.pricingStampable = true;
+    rec.stampable = true;
+    rec.pricingRequalificationRequired = false;
+    rec.requalificationRequired = false;
+  } else if (Object.keys(mergedPricing).length || (opts && opts.listingVerified)) {
+    // Preserve prior audit when this write carries none of its own.
+    if (!provenance.actor && rec.pricingProvenance) provenance.actor = rec.pricingProvenance.actor || null;
+    if (!provenance.evidence && rec.pricingProvenance) provenance.evidence = rec.pricingProvenance.evidence || null;
+    markPricingUnverified(rec, provenance);
+  }
   rec.updatedAt = Date.now();
   await saveEnrollment(s, rec);
   return { ok: true, enrollment: rec };
@@ -2413,6 +2537,10 @@ module.exports._test = {
   },
   followUpDueAt,
   propertyKeyOf,
+  pricingProvenanceOf,
+  evidenceBackedProvenance,
+  markPricingUnverified,
+  revalidateStoredPricing,
   reset() {
     deps.enrollStoreFactory = null;
     deps.convStoreFactory = null;

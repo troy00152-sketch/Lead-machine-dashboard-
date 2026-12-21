@@ -378,15 +378,143 @@ function cleanViewCount(v) {
 function photoUrl(id, pid) {
   return `/.netlify/functions/deals-api?action=photo&id=${encodeURIComponent(id)}&photoId=${encodeURIComponent(pid)}`;
 }
+// r13-F: deal-room pricing is manual/import/stored by construction —
+// it is never verified, listingVerified, or stampable, and always
+// needs requalification before any verified use. Actor/evidence audit
+// fields are preserved across create/ensure/update and on stored reads.
+const DEAL_PRICING_FIELDS = ['arv', 'askingPrice', 'estRepairs', 'mao'];
+function dealPricingProvenanceOf(body, prior) {
+  const b = body && typeof body === 'object' ? body : {};
+  const src = (b.pricingProvenance && typeof b.pricingProvenance === 'object' && b.pricingProvenance)
+    || (b.provenance && typeof b.provenance === 'object' && b.provenance) || {};
+  const claimed = String(src.source || b.pricingSource || '').trim().slice(0, 80);
+  const source = claimed.toLowerCase() === 'import' ? 'import' : 'manual';
+  let evidence = src.evidence != null ? src.evidence : (b.evidence != null ? b.evidence : b.pricingEvidence);
+  if (evidence == null && prior) evidence = prior.evidence;
+  if (typeof evidence === 'string') evidence = evidence.trim().slice(0, 1000) || null;
+  else if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence)) evidence = null;
+  else {
+    const clean = {};
+    for (const k of ['ref', 'id', 'url', 'source', 'summary', 'result', 'status', 'address', 'checkedAt', 'at']) {
+      const v = evidence[k];
+      if (typeof v === 'string' && v.trim()) clean[k] = v.trim().slice(0, 500);
+      else if (typeof v === 'number' && Number.isFinite(v)) clean[k] = v;
+      else if (typeof v === 'boolean') clean[k] = v;
+    }
+    evidence = Object.keys(clean).length ? clean : null;
+  }
+  const out = {
+    source,
+    actor: String(src.actor || b.actor || b.pricingActor || (prior && prior.actor) || '').trim().slice(0, 200) || null,
+    evidence,
+    evidenceRef: String(src.evidenceRef || b.evidenceRef || (prior && prior.evidenceRef) || '').trim().slice(0, 500) || null,
+    checkedAt: null,
+    recordedAt: Date.now(),
+  };
+  if (claimed && claimed.toLowerCase() !== source) out.claimedSource = claimed;
+  if (b.listingVerified === true || b.pricingVerified === true || src.assertedListingVerified === true) out.assertedListingVerified = true;
+  return out;
+}
+function markDealPricingUnverified(d, body) {
+  const prior = d.pricingProvenance && typeof d.pricingProvenance === 'object' ? d.pricingProvenance : null;
+  d.pricingProvenance = dealPricingProvenanceOf(body, prior);
+  if (prior && (prior.actor || prior.evidence || prior.evidenceRef)) d.pricingProvenance.priorProvenance = prior;
+  const hasPricing = DEAL_PRICING_FIELDS.some((f) => d[f] != null);
+  d.pricingVerified = false;
+  d.listingVerified = false;
+  d.pricingStampable = false;
+  d.stampable = false;
+  d.pricingRequalificationRequired = hasPricing;
+  d.requalificationRequired = hasPricing;
+  return d;
+}
+// Buyer-facing ARV authority (Task C): the room serves an ARV only
+// when server evidence re-derived through cc-offer-loi verifyOffer
+// is complete + fresh + matches this address/ARV (land anchors for
+// lots). Manual/stored/client ARV stays admin-side SCREEN; the
+// public payload withholds it. deps.verifyOffer is test-only.
+const dealsDeps = { verifyOffer: null, geminiHandler: null };
+function dealArvApproved(d) {
+  if (!d || !(Number(d.arv) > 0)) return false;
+  return require('./cc-offer-loi.js').evidenceComplete(d.pricingEvidence, {
+    address: d.address, arv: Math.round(Number(d.arv)),
+    isLot: d.isLot === true ? true : undefined,
+  });
+}
+async function refreshDealEvidence(d, body) {
+  if (!d || !(Number(d.arv) > 0)) { if (d) delete d.pricingEvidence; return d; }
+  if (dealArvApproved(d)) return d; // fresh matching evidence already minted
+  const verify = dealsDeps.verifyOffer
+    || ((addr, amt, o) => require('./cc-offer-loi.js')
+      .verifyOfferServer(addr, amt, o, { geminiHandler: dealsDeps.geminiHandler }));
+  let gate = null;
+  try {
+    gate = await verify(d.address, null, {
+      matchArv: Math.round(Number(d.arv)),
+      repairs: d.estRepairs != null ? d.estRepairs : undefined,
+      isLot: (body && body.isLot === true) || d.isLot === true,
+    });
+  } catch (e) { gate = null; }
+  if (gate && gate.ok && require('./cc-offer-loi.js').evidenceComplete(gate.evidence, {
+    address: d.address, arv: Math.round(Number(d.arv)),
+  })) {
+    d.pricingEvidence = gate.evidence;
+    d.isLot = gate.evidence.isLot === true;
+    d.pricingVerified = true; d.listingVerified = true;
+    d.pricingStampable = true; d.stampable = true;
+    d.pricingRequalificationRequired = false; d.requalificationRequired = false;
+    d.pricingProvenance = gate.evidence.provenance;
+  } else {
+    delete d.pricingEvidence;
+    d.pricingVerified = false; d.listingVerified = false;
+    d.pricingStampable = false; d.stampable = false;
+    d.pricingRequalificationRequired = true; d.requalificationRequired = true;
+  }
+  return d;
+}
+// Stored deal read: flags/tags/pricing alone never present verified;
+// provenance audit is surfaced (synthesized as 'stored' when absent).
+function dealPricingAuditOf(d) {
+  const hasPricing = DEAL_PRICING_FIELDS.some((f) => d && d[f] != null);
+  let provenance = d && d.pricingProvenance && typeof d.pricingProvenance === 'object' ? d.pricingProvenance : null;
+  if (!provenance && hasPricing) {
+    provenance = {
+      source: 'stored',
+      actor: String((d && (d.pricingActor || d.actor)) || '').trim().slice(0, 200) || null,
+      evidence: (d && (d.pricingEvidence != null ? d.pricingEvidence : d.evidence)) || null,
+      evidenceRef: String((d && d.evidenceRef) || '').trim().slice(0, 500) || null,
+      checkedAt: null, recordedAt: null,
+      ...((d && (d.listingVerified === true || d.pricingVerified === true)) ? { assertedListingVerified: true } : {}),
+    };
+  }
+  const approved = dealArvApproved(d);
+  return {
+    pricingVerified: approved, listingVerified: approved,
+    pricingStampable: approved, stampable: approved,
+    pricingRequalificationRequired: hasPricing && !approved,
+    requalificationRequired: hasPricing && !approved,
+    pricingProvenance: approved ? d.pricingEvidence.provenance : provenance,
+    ...(approved ? { pricingEvidence: d.pricingEvidence } : {}),
+  };
+}
 function publicDeal(d) {
   // NEVER include mao — this shape is served to buyers.
+  // ARV only on complete fresh server evidence (Task C); manual/
+  // stored/screen ARV and comp-summary ARV claims are withheld.
+  const approved = dealArvApproved(d);
+  const summary = String(d.compSummary || '');
+  const summarySafe = approved || !/\barv\b|after[- ]repair|\bmao\b|\blao\b/i.test(summary);
   return {
     id: d.id,
     address: d.address,
-    arv: d.arv,
+    arv: approved ? d.arv : null,
+    arvGate: approved ? 'approved' : 'screen-arv-withheld',
+    isLot: d.isLot === true,
     askingPrice: d.askingPrice,
-    estRepairs: d.estRepairs,
-    compSummary: d.compSummary,
+    estRepairs: d.isLot === true ? 0 : d.estRepairs,
+    compSummary: summarySafe ? d.compSummary : null,
+    pricingVerified: approved,
+    listingVerified: approved,
     photos: (d.photos || []).map((p) => ({
       id: p.id,
       caption: p.caption || '',
@@ -483,6 +611,7 @@ async function adminList(s) {
       arv: d.arv,
       askingPrice: d.askingPrice,
       estRepairs: d.estRepairs,
+      ...dealPricingAuditOf(d),
       roomToken: d.roomToken,
       viewCount: d.viewCount || 0,
       offerCount: Array.isArray(offers) ? offers.length : 0,
@@ -515,6 +644,9 @@ async function adminCreate(s, body) {
     createdAt: now,
     updatedAt: now,
   };
+  deal.isLot = body.isLot === true;
+  markDealPricingUnverified(deal, body);
+  await refreshDealEvidence(deal, body);
   await writeJson(s, dealKey(id), deal);
   await writeJson(s, roomKey(roomToken), { id });
   await writeJson(s, offersKey(id), []);
@@ -528,7 +660,7 @@ async function adminGet(s, id) {
   const d = await readJson(s, dealKey(id), null);
   if (!d) return notFound('Deal not found.');
   const offers = await readJson(s, offersKey(id), []);
-  const full = Object.assign({}, d, {
+  const full = Object.assign({}, d, dealPricingAuditOf(d), {
     photos: (d.photos || []).map((p) =>
       Object.assign({}, p, { url: photoUrl(d.id, p.id) })
     ),
@@ -574,10 +706,14 @@ async function adminEnsureRoom(s, body, event) {
     if (!d) return notFound('Deal room could not be created.');
   }
   let changed = false;
+  let pricingChanged = false;
   for (const f of ['arv', 'askingPrice', 'estRepairs', 'mao']) {
     const v = cleanNum(body[f]);
-    if (v != null) { d[f] = v; changed = true; }
+    if (v != null) { if (d[f] !== v) pricingChanged = true; d[f] = v; changed = true; }
   }
+  if (body.isLot !== undefined) d.isLot = body.isLot === true;
+  if (pricingChanged) markDealPricingUnverified(d, body);
+  if (Number(d.arv) > 0 && !dealArvApproved(d)) { await refreshDealEvidence(d, body); changed = true; }
   if (body.compSummary !== undefined) {
     const cs = cleanStr(body.compSummary, 2000);
     if (cs) { d.compSummary = cs; changed = true; }
@@ -622,9 +758,17 @@ async function adminUpdate(s, body) {
     if (!a) return bad('Address cannot be empty.');
     d.address = a;
   }
+  let pricingChanged = false;
   for (const f of ['arv', 'askingPrice', 'estRepairs', 'mao']) {
-    if (body[f] !== undefined) d[f] = cleanNum(body[f]);
+    if (body[f] !== undefined) {
+      const v = cleanNum(body[f]);
+      if (d[f] !== v) pricingChanged = true;
+      d[f] = v;
+    }
   }
+  if (body.isLot !== undefined) d.isLot = body.isLot === true;
+  if (pricingChanged) markDealPricingUnverified(d, body);
+  if (Number(d.arv) > 0 && !dealArvApproved(d)) await refreshDealEvidence(d, body);
   if (body.compSummary !== undefined) d.compSummary = cleanStr(body.compSummary, 2000);
   // Troy controls the badge: exact count when provided (blank = keep).
   if (body.viewCount !== undefined) {
@@ -1077,4 +1221,12 @@ exports._test = {
   photoUrl,
   cleanStr,
   cleanNum,
+  adminCreate,
+  adminGet,
+  publicDeal,
+  dealArvApproved,
+  refreshDealEvidence,
+  setVerifyOffer(fn) { dealsDeps.verifyOffer = fn || null; },
+  dealPricingAuditOf,
+  markDealPricingUnverified,
 };
