@@ -691,7 +691,7 @@ async function evidenceFor(query, fetchFn, event) {
   const _cacheKey = 'ev1:' + String((query && (query.address || ((query.street||'') + ',' + (query.city||'') + ',' + (query.state||'') + ' ' + (query.zip||'')))) || '')
     .toLowerCase().replace(/[^a-z0-9]+/g, '-');
   let _store = null;
-  try { if (event && !fetchFn) _store = require('@netlify/blobs').getStore({ name: 'cc-county-evidence-cache', siteID: event.siteID, token: event.token }); } catch (e) {}
+  try { if (event && !fetchFn) { const _b = require('@netlify/blobs'); if (_b.connectLambda) _b.connectLambda(event); _store = _b.getStore('cc-county-evidence-cache'); } } catch (e) {} /* r7: event.siteID/token never exist — cache silently never worked live */
   if (_store) { try { const c = await _store.get(_cacheKey, { type: 'json' });
     if (c && c.verifiedAnchorCount >= 3 && Date.now() - (c._cachedAt || 0) < 7 * 864e5) return c; } catch (e) {} }
   const _result = await evidenceForUncached(query, fetchFn);

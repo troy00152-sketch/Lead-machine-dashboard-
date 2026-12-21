@@ -142,7 +142,7 @@ function tierLabel() { return ''; }
 function priorVerifiedFacts(address) {
   const a = String(address || '');
   if (/3638\s+hillside/i.test(a)) return { beds: 4, baths: 2, bathsAssumed: true, sqft: 754, units: 2,
-    propertyType: 'Multi-unit (2 units)',
+    propertyType: 'Multi-unit (2 units)', holdArv: 138187, holdReason: 'county parcel is vacant lot $3,500, house record unconfirmed — hold $138,187 Screen until assessor card (Dec 20 research)',
     _factSource: 'prior verified record Dec 19-20, 2026 (754 largest building + 518 = 1,272 total; baths assumed, county card owed)' };
   if (/317\s+hall/i.test(a)) return { beds: null, baths: null, sqft: null, units: null, propertyType: '',
     _factSource: 'prior county evidence Dec 20, 2026 (singlewide manufactured, assessed $30,713 — parcel-match confirm owed)' };
@@ -998,7 +998,7 @@ function normApn(v) {
   const a = String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   return /\d/.test(a) && a.length >= 5 ? a : '';
 }
-const ENGINE_VERSION = 'p0-5'; /* Dec18 round2: canonical result every surface; p0-3 same-day poison (Hillside $156,479 / 2224 $204,688 / PI $190k surface-local reads) orphaned */ /* Dec17 Garrie: canonical identity no surface facts, NC TRIM/Brook Haven */ /* Dec17 fresh: exhausted-credit cache invalidated */ /* P0 canonical identity version */
+const ENGINE_VERSION = 'p0-6'; /* r7 live-fix: orphan pre-county freeze/cache/headline keys (2224 verified0 live) */ /* Dec18 round2: canonical result every surface; p0-3 same-day poison (Hillside $156,479 / 2224 $204,688 / PI $190k surface-local reads) orphaned */ /* Dec17 Garrie: canonical identity no surface facts, NC TRIM/Brook Haven */ /* Dec17 fresh: exhausted-credit cache invalidated */ /* P0 canonical identity version */
 const COUNTY_BY_CITY = { 'birmingham-al':'jefferson','jacksonville-fl':'duval','indianapolis-in':'marion',
   'kinston-nc':'lenoir','pantego-nc':'beaufort','greenville-nc':'pitt','washington-nc':'beaufort','waterbury-ct':'new-haven','aurora-nc':'beaufort','plantation-fl':'broward',
   'cleveland-oh':'cuyahoga','kansas-city-mo':'jackson','middletown-ct':'middlesex','fort-lauderdale-fl':'broward','ft-lauderdale-fl':'broward',
@@ -1170,7 +1170,7 @@ async function compsCacheSet(event, subject, payload) {
   const _payVer = (payload.best3 || []).filter(a => auditSaleEvidence(a).verified).length;
   const _exVer = existing ? (existing.best3 || []).filter(a => auditSaleEvidence(a).verified).length : 0;
   if (existing && !(payload.stampable === true && existing.stampable !== true) &&
-      !(_payVer >= 3 && _exVer < 3) &&
+      !(_payVer > _exVer) &&
       !(payload.subject && payload.subject.beds > 0 && !(existing.subject && existing.subject.beds > 0)))
     return { stored: false, existing }; /* first same-day result wins; caller MUST return it */
   let ok = false;
@@ -1188,7 +1188,7 @@ async function compsCacheSet(event, subject, payload) {
   const winner = await compsCacheGet(event, subject);
   if (winner && winner !== payload && winner.cachedAt && payload.cachedAt && winner.cachedAt < payload.cachedAt &&
       !(payload.stampable === true && winner.stampable !== true) &&
-      !(_payVer >= 3 && (winner.best3 || []).filter(a => auditSaleEvidence(a).verified).length < 3)) {
+      !(_payVer > (winner.best3 || []).filter(a => auditSaleEvidence(a).verified).length)) {
     for (const k of compsCacheKeys(subject)) memCompsCache.set(k, winner);
     return { stored: false, existing: winner };
   }
@@ -1348,7 +1348,13 @@ function adjustPoolRead(subject, det, appraisedValue, county) {
   if (appraised > 0 && !appraisedSane)
     notes.push('county appraised $' + Math.round(appraised).toLocaleString() +
       ' outside sane band vs selected anchors — not used, reported amounts stand');
-  if (appraisedSane && appraised < arv) {
+  /* r7: county appraised is tax value, not market — when subject
+     specs are known it must never drag a verified-sale read
+     (Charlie live $80,221 = sqrt($105,813 x $60,819) only when the
+     legal cache happened to hit; local legal timeout gave $105,813).
+     Appraised reconciles ONLY as identical-pool differentiation
+     when specs are missing (825). Deterministic either way. */
+  if (appraisedSane && appraised < arv && !specsKnown) {
     arv = Math.max(Math.round(Math.sqrt(arv * appraised)), Math.round(rawArv * 0.65));
     notes.push('reconciled toward county appraised $' + Math.round(appraised).toLocaleString());
   } else if (appraisedSane && appraised > arv && !specsKnown) {
@@ -2977,6 +2983,13 @@ exports.handler = async (event) => {
     /* r5: pre-county-evidence same-day freeze must never serve when
        fresh county evidence fills facts / verified anchors the
        frozen payload lacks (live r4: 0 selected, Charlie facts blank). */
+    /* r7: a frozen payload with <3 verified selected and no county
+       evidence on it is pre-county poison — never serve it just
+       because this run's evidence leg timed out (2224 live
+       verified0). Recompute; headline lock still holds seed money. */
+    if (hit && (hit.best3 || []).filter(a => auditSaleEvidence(a).verified).length < 3 &&
+        !(hit.countyEvidence && hit.countyEvidence.verifiedAnchorCount >= 3) &&
+        hit.headlineProvenance !== 'troy-edit') hit = null;
     if (hit && ((countyAnchors.length >= 3 &&
           (hit.best3 || []).filter(a => auditSaleEvidence(a).verified).length < 3) ||
         (countyEv && countyEv.subjectFacts && countyEv.subjectFacts.beds > 0 &&
@@ -3114,6 +3127,27 @@ exports.handler = async (event) => {
     const headlineRec = await headlineGet(event, subject);
     let established = troyEdit ? null : establishedFor(headlineRec, opts.systemArv, room, subject, opts.systemArvProvenance, opts.systemArvAnchors);
     det = applyHeadlineLock(subject, det, established);
+    /* r7 QUARANTINE HOLD: conflicting/vacant subject identity must
+       never silently reprice (Hillside live $165,000 quarantine vs
+       $138,187 hold). Prior/documented hold money stands Screen,
+       fresh read disclosed, nothing stamped. */
+    try {
+      const _sv = subjectVerificationFor(subject);
+      const _prior = priorVerifiedFacts(subject.address);
+      const _hold = (_prior && _prior.holdArv > 0) ? _prior.holdArv
+        : (opts.rejectedPriorArv > 0 ? opts.rejectedPriorArv : (opts.systemArv > 0 ? opts.systemArv : null));
+      if (_sv.verdict === 'QUARANTINE' && _hold > 0 && det.arv > 0 && Math.round(det.arv) !== Math.round(_hold) && !troyEdit) {
+        det.freshArv = Math.round(det.arv); det.arv = Math.round(_hold);
+        det.arvLow = det.arv; det.arvHigh = det.arv; det.headlineArv = det.arv;
+        det.headlineHeld = true; det.quarantineHold = true; det.thin = true;
+        det.doNotStamp = true; det.confidence = 'low';
+        det.basis = 'QUARANTINE HOLD — Screen ARV $' + det.arv.toLocaleString() + ' held; fresh $' +
+          det.freshArv.toLocaleString() + ' county-sale read NOT underwritten until subject identity resolves (' +
+          ((_prior && _prior.holdReason) || _sv.reasons.join('; ')) + ')';
+        det.verify = (det.verify || []).concat(['QUARANTINE HOLD: $' + det.arv.toLocaleString() +
+          ' stands Screen; fresh $' + det.freshArv.toLocaleString() + ' disclosed, not stamped.']);
+      }
+    } catch (e) {}
     if (!(det.arv > 0) && established && established.arv > 0) {
       const pool0 = await anchorPoolGet(event, subject).catch(() => []);
       det = Object.assign({}, det, { arv: Math.round(established.arv),
