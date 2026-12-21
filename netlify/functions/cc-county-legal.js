@@ -127,7 +127,13 @@ const DIR_ABBR = { NORTH: 'N', SOUTH: 'S', EAST: 'E', WEST: 'W',
 const SUFFIXES = { ST: 'ST', STREET: 'ST', AVE: 'AVE', AVENUE: 'AVE', RD: 'RD', ROAD: 'RD',
   DR: 'DR', DRIVE: 'DR', LN: 'LN', LANE: 'LN', PL: 'PL', PLACE: 'PL', CT: 'CT', COURT: 'CT',
   BLVD: 'BLVD', BOULEVARD: 'BLVD', HWY: 'HWY', HIGHWAY: 'HWY', CIR: 'CIR', CIRCLE: 'CIR',
-  TER: 'TER', TERRACE: 'TER', TRL: 'TRL', TRAIL: 'TRL', WAY: 'WAY', PKWY: 'PKWY', PARKWAY: 'PKWY' };
+  TER: 'TER', TERRACE: 'TER', TRL: 'TRL', TRAIL: 'TRL', WAY: 'WAY', PKWY: 'PKWY', PARKWAY: 'PKWY',
+  /* Dec 20 30-state screen run: CT assessor writes LA for Lane
+     (208 BURGUNDY HILL LA) — exactMatch rejected the real parcel,
+     0 facts/anchors. Assessor suffix aliases only. */
+  LA: 'LN', SQ: 'SQ', SQUARE: 'SQ', ALY: 'ALY', ALLEY: 'ALY', XING: 'XING', CROSSING: 'XING',
+  LNDG: 'LNDG', LANDING: 'LNDG', PLZ: 'PLZ', PLAZA: 'PLZ', RDG: 'RDG', RIDGE: 'RDG',
+  TRCE: 'TRCE', TRACE: 'TRCE', HOLW: 'HOLW', HOLLOW: 'HOLW', PT: 'PT', POINT: 'PT', CV: 'CV', COVE: 'CV' };
 /* Parse house number + directional + ALL street-name tokens + suffix.
    "7122 2nd Ave S" -> 7122 / dir S / [2ND] / AVE
    "2224 W 44th St" -> 2224 / dir W / [44TH] / ST
