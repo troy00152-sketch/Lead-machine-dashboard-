@@ -8,9 +8,13 @@
 // Telnyx webhooks) — ElevenLabs posts with no dashboard cookie.
 //
 // What it does, ~1s after hangup:
-//   * verifies the ElevenLabs HMAC signature when the secret is set
-//     (same posture as the Telnyx webhooks: unset secret = process
-//     unverified + warn; set secret + bad signature = 401).
+//   * verifies the ElevenLabs HMAC signature, FAIL CLOSED (Dec 21,
+//     2026, Troy r21 gate): unset ELEVENLABS_WEBHOOK_SECRET = 503,
+//     bad/missing signature = 401, zero processing either way. Sam
+//     post-call is DISABLED until the secret is set in Netlify AND
+//     matches the ElevenLabs webhook — same posture as cc-sam-init
+//     and cc-sam-tools. External ElevenLabs surface is unproven
+//     (connector not connected Dec 21); do not claim Sam works.
 //   * appends Sam's handoff note (summary + rating + booking, if any)
 //     to the matching Conversations thread — matched by the user_id
 //     set at initiation (the thread key), falling back to the caller
@@ -371,7 +375,8 @@ exports.handler = async (event) => {
     return respond(401, { error: 'invalid signature' });
   }
   if (sigState === 'no-secret') {
-    console.warn('[cc-sam-webhook] ELEVENLABS_WEBHOOK_SECRET unset — processing unverified (pre-launch posture)');
+    console.error('[cc-sam-webhook] ELEVENLABS_WEBHOOK_SECRET unset — refusing (fail closed, Sam post-call disabled)');
+    return respond(503, { error: 'Sam webhook is not configured (ELEVENLABS_WEBHOOK_SECRET missing)' });
   }
   let body = {};
   try {

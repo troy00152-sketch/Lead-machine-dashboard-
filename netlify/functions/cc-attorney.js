@@ -34,7 +34,7 @@ const STATES={
   {label:'Connecticut Judicial Branch opinions',url:'https://www.jud.ct.gov/external/supapp/'}],
   topics:['Real estate licensing','Assignment restrictions','Seller disclosure','Earnest money','Advertising rules']},
  AL:{name:'Alabama',sources:[
-  {label:'Code of Alabama (official Legislature)',url:'https://law.justia.com/codes/alabama/'},
+  {label:'Code of Alabama (Justia mirror — NOT official; confirm on official Legislature/AREC source)',url:'https://law.justia.com/codes/alabama/'},
   {label:'Alabama Real Estate Commission',url:'https://arec.alabama.gov/'}],
   topics:['Act 2023-201 wholesaling disclosures (Troy verbatim language in CC templates)','Assignment restrictions','Licensing']},
 };
@@ -66,10 +66,13 @@ const REST=[
 ['VA','Virginia','https://law.lis.virginia.gov/vacode'],['WA','Washington','https://app.leg.wa.gov/rcw/'],
 ['WV','West Virginia','https://www.wvlegislature.gov/WVCODE/code.cfm'],['WI','Wisconsin','https://docs.legis.wisconsin.gov/statutes/statutes'],
 ['WY','Wyoming','https://www.wyoleg.gov/statutes']];
-for(const [code,name,url] of REST){if(!STATES[code])STATES[code]={name,verified:false,
+for(const [code,name,url] of REST){if(!STATES[code])STATES[code]={name,verified:false,detailedSources:false,attorneyApproved:false,
  sources:[{label:name+' statutes / legislature (official)',url}],
  topics:['RESEARCH-COMPLETE citations on file — attorney sign-off required before verified/approved label. Licensed '+name+' attorney confirms before relying. Never cross-apply another state.','Assignment restrictions','Real estate licensing','Seller disclosure duties','Earnest money / escrow','Advertising / equitable interest']};}
-for(const k of ['FL','IN','OH','CT','AL'])STATES[k].verified=true;
+// Dec 21 2026 labeling gate: FL/IN/OH/CT/AL have DETAILED SOURCES only.
+// No state/topic/template is attorney-verified/approved until a licensed
+// attorney approval is recorded in the registry (currently 0).
+for(const k of ['FL','IN','OH','CT','AL']){STATES[k].verified=false;STATES[k].detailedSources=true;STATES[k].attorneyApproved=false;}
 const COMPLIANCE=['Marketing property vs equitable interest — never market a property you do not own/contract','Assignment restrictions in the underlying contract','Required seller/buyer disclosures for the property state','Licensing requirements — wholesaling activity vs brokerage','Double closing rules + closing disclosure','Earnest money amount, holder, deadline, refund terms','Seller + buyer contract completeness (legal description, price, dates)','Advertising rules — no misleading ownership claims','Consumer protection / solicitation rules','State-specific transaction requirements — never cross-apply another state'];
 const SECTIONS12=['Legal Command Dashboard','Ask Legal AI','Contract Analyzer','Contract Generator','National Law Research','Wholesaling Compliance','Legal Risk Center','Legal Updates','Attorney Review Center','Legal Document Vault','Legal Reports','System Settings'];
 const STRUCTURES=['Assignment of purchase contract','Double closing','Marketing equitable interest','Cash purchase / resale','Seller finance / subject-to (attorney review)'];
@@ -204,16 +207,74 @@ function researchDb(){
   const prior=new Set(VERIFIED_RULES.map(r=>r.state+'|'+r.topic));
   return RESEARCH_ROWS.map(r=>({...r,lastChecked:r.accessedDate,lastVerified:null,
     priorVerifiedDec19:prior.has(r.state+'|'+r.topic),
+    attorneyApproved:false,approvalStatus:'NOT attorney-approved',
     attorneyReviewStatus:'Attorney sign-off required before verified/approved label'}));
+}
+// Structural validation only — passing this NEVER approves law. It catches
+// missing/duplicate rows and surfaces source-quality warnings (unknown
+// effective dates, non-https URLs) an attorney must resolve.
+function validateResearchRows(rows){
+  const errors=[];const list=Array.isArray(rows)?rows:[];
+  const keys=new Set();let effectiveDateUnknown=0,nonHttpsSourceUrls=0;
+  const allowed=new Set(['RESEARCH-COMPLETE','RESEARCH-COMPLETE-NO-SPECIFIC-LAW-FOUND','GAP-UNRESOLVED']);
+  for(const r of list){
+    const key=r.state+'|'+r.topic;
+    if(keys.has(key))errors.push('duplicate row '+key);keys.add(key);
+    if(!STATES[r.state])errors.push('unknown state '+key);
+    if(!RESEARCH_TOPICS.includes(r.topic))errors.push('unknown topic '+key);
+    if(!allowed.has(r.researchStatus))errors.push('bad researchStatus '+key+': '+r.researchStatus);
+    if(!r.citation||!r.summary||!r.accessedDate)errors.push('missing citation/summary/accessedDate '+key);
+    if(!/^https?:\/\//.test(r.sourceUrl||''))errors.push('missing/invalid sourceUrl '+key);
+    if(r.attorneyApproved!==false||r.approvalStatus!=='NOT attorney-approved')
+      errors.push('row must stay NOT attorney-approved until registry sign-off '+key);
+    if(!r.effectiveDate||!/^\d{4}-\d{2}-\d{2}/.test(String(r.effectiveDate)))effectiveDateUnknown++;
+    if(/^http:\/\//.test(r.sourceUrl||''))nonHttpsSourceUrls++;
+  }
+  if(list.length!==550)errors.push('expected 550 rows, got '+list.length);
+  return {errors,warnings:{effectiveDateUnknown,nonHttpsSourceUrls},
+    rows:list.length,uniqueKeys:keys.size};
+}
+// An approval counts ONLY as a complete registry record for a known
+// template + state + version, and only while it is the NEWEST record for
+// that template+state+version (a later rejection revokes it). This still
+// does not verify the attorney's license — that check is human/out-of-band.
+function validateApprovalRecord(b){
+  const r=b||{};const state=String(r.state||'').toUpperCase();
+  if(!TEMPLATES.some(t=>t.name===r.template))return {ok:false,error:'Unknown template — approval must name an existing registry template exactly.'};
+  if(!STATES[state])return {ok:false,error:'Valid property state is required for an attorney approval.'};
+  if(!String(r.version||'').trim())return {ok:false,error:'Template version is required — approval covers one exact version, not a template in general.'};
+  if(!String(r.attorneyReviewer||'').trim())return {ok:false,error:'Attorney reviewer name is required.'};
+  const juris=String(r.attorneyJurisdiction||'');
+  if(!juris.trim()||!(new RegExp('\\b'+state+'\\b','i').test(juris)||juris.toLowerCase().includes(STATES[state].name.toLowerCase())))
+    return {ok:false,error:'Attorney jurisdiction must match the approval state ('+state+' / '+STATES[state].name+').'};
+  if(!['Attorney approved','Attorney rejected'].includes(r.approvalStatus))
+    return {ok:false,error:'Decision must be Attorney approved or Attorney rejected.'};
+  return {ok:true};
+}
+function countAttorneyApprovedTemplates(registry){
+  const latest=new Map();
+  for(const r of (registry||[])){ // registry is newest-first (unshift)
+    const key=[r.template,String(r.state||'').toUpperCase(),r.version||''].join('|');
+    if(!latest.has(key))latest.set(key,r);
+  }
+  let n=0;for(const r of latest.values())
+    if(r.approvalStatus==='Attorney approved'&&validateApprovalRecord(r).ok)n++;
+  return n;
+}
+function gapTopicsFor(state){
+  return researchDb().filter(r=>r.state===state&&r.researchStatus==='GAP-UNRESOLVED').map(r=>r.topic);
 }
 function qcCounts(docs,registry){
   const db=researchDb();const verified=db.filter(r=>r.priorVerifiedDec19);
   const researchComplete=db.filter(r=>r.researchStatus.startsWith('RESEARCH-COMPLETE'));
   const gapUnresolved=db.filter(r=>r.researchStatus==='GAP-UNRESOLVED');
   const cutoff=Date.now()-180*864e5;
+  const validation=validateResearchRows(db);
   return {statesSelectable:Object.keys(STATES).length,
-    statesVerifiedDetail:Object.keys(STATES).filter(k=>STATES[k].verified).length,
-    topicsTotal:db.length,verifiedTopics:verified.length,
+    statesVerifiedDetail:0,statesAttorneyApproved:0,
+    statesDetailedSources:Object.keys(STATES).filter(k=>STATES[k].detailedSources).length,
+    topicsTotal:db.length,verifiedTopics:0,attorneyVerifiedTopics:0,
+    priorAgentCheckedDec19Topics:verified.length,researchValidation:validation,
     researchComplete:researchComplete.length,
     researchCompleteSpecific:db.filter(r=>r.researchStatus==='RESEARCH-COMPLETE').length,
     researchCompleteNoSpecificLaw:db.filter(r=>r.researchStatus==='RESEARCH-COMPLETE-NO-SPECIFIC-LAW-FOUND').length,
@@ -223,7 +284,7 @@ function qcCounts(docs,registry){
     sourcesChecked:new Set(db.map(r=>r.sourceUrl)).size,
     outdatedSources:db.filter(r=>!r.lastChecked||new Date(r.lastChecked).getTime()<cutoff).length,
     templatesTotal:TEMPLATES.length,
-    attorneyApprovedTemplates:(registry||[]).filter(r=>r.approvalStatus==='Attorney approved').length,
+    attorneyApprovedTemplates:countAttorneyApprovedTemplates(registry),
     documentsProcessed:(docs||[]).filter(d=>d.extractionStatus==='extracted').length,
     documentsFailedExtraction:(docs||[]).filter(d=>d.extractionStatus==='failed').length,
     documentsInVault:(docs||[]).length};
@@ -258,7 +319,9 @@ function dealRisk(deal){
   const add=(risk,issue,why)=>{flags.push({risk,issue,why});score+=risk==='HIGH'?3:risk==='MEDIUM'?2:1;};
   const st=String(d.state||'').toUpperCase();
   if(!STATES[st])add('HIGH','Property state unknown','Legal rules are state-specific; no risk opinion without jurisdiction.');
-  else if(!STATES[st].verified)add('MEDIUM',STATES[st].name+' research-complete, attorney sign-off required','Licensed '+STATES[st].name+' attorney review required before verified/approved reliance; never cross-apply.');
+  else{add('MEDIUM','No attorney-approved template/research for '+STATES[st].name,'Research-complete is not attorney-verified/approved (0 approved). Licensed '+STATES[st].name+' attorney sign-off required before verified/approved reliance; never cross-apply.');
+    const gaps=gapTopicsFor(st);
+    if(gaps.length)add('HIGH',STATES[st].name+' GAP-UNRESOLVED topics: '+gaps.join(', '),'Official primary text not retrieved for these topics — do not rely until retrieved and attorney-reviewed.');}
   if(!d.address)add('MEDIUM','No property address on deal record','Cannot tie documents/legal description to the property.');
   if(!d.seller)add('MEDIUM','Seller not identified','Authority to sell / signatures cannot be verified.');
   if(d.stage==='under-contract'||d.underContract){
@@ -311,12 +374,14 @@ exports.handler=async(event)=>{
   if(!ccAuth.isAdmin(event))return json(401,{error:'Not signed in.'});
   const q=event.queryStringParameters||{};const action=q.action||'home';const now=new Date().toISOString();
   try{
-    if(action==='home')return json(200,{disclaimer:DISCLAIMER,states:Object.keys(STATES),compliance:COMPLIANCE,templates:TEMPLATES,
-      sections:SECTIONS12,structures:STRUCTURES,verifiedStates:Object.keys(STATES).filter(k=>STATES[k].verified),stateCount:Object.keys(STATES).length,updates:[{title:'No live law-monitoring feed configured',detail:'No paid feed activated. Check official state sources in National Law Research; changes flag templates for attorney review — never silently rewrite approved templates.',attorneyReview:true}],qcCounts:qcCounts([],[]),researchTopics:RESEARCH_TOPICS,qc:{verified:['All 50 states selectable','544 research-complete topics with official citations (attorney sign-off still required)','FL/IN/OH/CT/AL detailed official sources','Contract scan exact-language flags','No auto-sign / no auto-send'],failed:[],unresolved:['544/550 topics RESEARCH-COMPLETE from official sources Dec 20 2026 — attorney sign-off required before verified/approved label','6 GAP-UNRESOLVED topics (NH purchase/earnest/contract, NM consumer protection, OK advertising/consumer protection)','No attorney approvals recorded in registry yet — AI drafts stay separate, 0 attorney-approved templates','Automatic scheduled law monitoring not configured — manual official-source check in Legal Updates']}});
+    if(action==='home'){let homeReg={records:[]},registryUnavailable=false;
+      try{homeReg=(await readJson(makeStore(event),'registry'))||{records:[]};}catch(e){registryUnavailable=true;}
+      return json(200,{registryUnavailable,disclaimer:DISCLAIMER,states:Object.keys(STATES),compliance:COMPLIANCE,templates:TEMPLATES,
+      sections:SECTIONS12,structures:STRUCTURES,verifiedStates:[],detailedSourceStates:Object.keys(STATES).filter(k=>STATES[k].detailedSources),attorneyApprovedStates:[],stateCount:Object.keys(STATES).length,updates:[{title:'No live law-monitoring feed configured',detail:'No paid feed activated. Check official state sources in National Law Research; changes flag templates for attorney review — never silently rewrite approved templates.',attorneyReview:true}],qcCounts:qcCounts([],homeReg.records),researchTopics:RESEARCH_TOPICS,qc:{verified:['All 50 states selectable','544 research-complete topics with official citations (attorney sign-off still required)','FL/IN/OH/CT/AL detailed sources (NOT attorney-approved)','0 attorney-verified topics / 0 attorney-approved templates','Contract scan exact-language flags','No auto-sign / no auto-send'],failed:[],unresolved:['544/550 topics RESEARCH-COMPLETE from official sources Dec 20 2026 — attorney sign-off required before verified/approved label','6 GAP-UNRESOLVED topics (NH purchase/earnest/contract, NM consumer protection, OK advertising/consumer protection)','No attorney approvals recorded in registry yet — AI drafts stay separate, 0 attorney-approved templates','Automatic scheduled law monitoring not configured — manual official-source check in Legal Updates']}});}
     if(action==='research'){const st=STATES[String(q.state||'').toUpperCase()];
       if(!st)return json(400,{error:'Pick a state (all 50 available). Never cross-apply another state.'});
       return json(200,{state:q.state.toUpperCase(),name:st.name,sources:st.sources,topics:st.topics,rules:researchDb().filter(r=>r.state===q.state.toUpperCase()),dateChecked:now.slice(0,10),disclaimer:DISCLAIMER,
-        verified:!!st.verified,note:'RESEARCH-COMPLETE rows cite official '+st.name+' sources (accessed 2026-12-20) — attorney sign-off required before verified/approved label; GAP-UNRESOLVED rows are honest gaps. Licensed '+st.name+' attorney review required; never cross-apply another state.'});}
+        verified:false,attorneyApproved:false,detailedSources:!!st.detailedSources,gapTopics:gapTopicsFor(q.state.toUpperCase()),note:'RESEARCH-COMPLETE rows cite official '+st.name+' sources (accessed 2026-12-20) — attorney sign-off required before verified/approved label; GAP-UNRESOLVED rows are honest gaps. Licensed '+st.name+' attorney review required; never cross-apply another state.'});}
     if(action==='review'&&event.httpMethod==='POST'){const b=JSON.parse(event.body||'{}');
       return json(200,reviewContract(b.text,b.state,b.docType));}
     if(action==='ask'&&event.httpMethod==='POST'){const b=JSON.parse(event.body||'{}');
@@ -325,13 +390,19 @@ exports.handler=async(event)=>{
       const sys=('Research rows for '+STATES[st].name+' are RESEARCH-COMPLETE with official citations but NOT attorney-verified/approved — say so, never state a rule as settled/approved law, direct to cited official source + licensed attorney sign-off. GAP-UNRESOLVED topics: say unresolved. ')+'You are a real-estate legal RESEARCH assistant inside Command Center. You are NOT a licensed attorney. No legal advice, no outcome guarantees. Jurisdiction: '+STATES[st].name+' ONLY — never apply another state law. Never fabricate statutes, cases, or citations. If unsure, say UNVERIFIED and point to official sources: '+STATES[st].sources.map(s=>s.label+' '+s.url).join('; ')+'. Flag when a licensed '+STATES[st].name+' attorney is required. Wholesaling/assignments/double closings context.';
       const r=await router.complete({job:'dashboard-assist',maxTokens:900,messages:[{role:'system',content:sys},{role:'user',content:String(b.question||'').slice(0,4000)}]});
       const text=r&&r.ok?(r.text||r.content||''):null;
-      return json(200,{answer:text||'AI engine did not return an answer — treat as UNVERIFIED, use official sources below.',unverified:!text,
-        jurisdiction:STATES[st].name,state:st,verified:!!STATES[st].verified,dateChecked:now.slice(0,10),sources:STATES[st].sources,disclaimer:DISCLAIMER,classification:'RESEARCH-COMPLETE citations on file — AI answer UNVERIFIED, attorney sign-off required before verified/approved label',rules:researchDb().filter(r=>r.state===st),uncertainty:'Research-complete is not attorney-verified. Specific conclusions require reading the cited official source + licensed attorney sign-off.',nextSteps:['Read the official source linked','Confirm effective date','Licensed '+STATES[st].name+' attorney review before relying/signing/sending'],attorneyReviewRecommended:true});}
+      return json(200,{answer:text||'AI engine did not return an answer — treat as UNVERIFIED, use official sources below.',unverified:true,attorneyApproved:false,gapTopics:gapTopicsFor(st),
+        jurisdiction:STATES[st].name,state:st,verified:false,detailedSources:!!STATES[st].detailedSources,dateChecked:now.slice(0,10),sources:STATES[st].sources,disclaimer:DISCLAIMER,classification:'RESEARCH-COMPLETE citations on file — AI answer UNVERIFIED, attorney sign-off required before verified/approved label',rules:researchDb().filter(r=>r.state===st),uncertainty:'Research-complete is not attorney-verified. Specific conclusions require reading the cited official source + licensed attorney sign-off.',nextSteps:['Read the official source linked','Confirm effective date','Licensed '+STATES[st].name+' attorney review before relying/signing/sending'],attorneyReviewRecommended:true});}
     if(action==='compliance'){const st=STATES[String(q.state||'').toUpperCase()];if(!st)return json(400,{error:'Pick a state — compliance is state-specific.'});
-      return json(200,{state:q.state.toUpperCase(),name:st.name,verified:!!st.verified,structure:q.structure||STRUCTURES[0],checklist:COMPLIANCE.concat(['Attorney sign-off required before verified/approved label — research-complete '+st.name+' citations in National Law Research; licensed attorney review before proceeding']),sources:st.sources,dateChecked:now.slice(0,10),disclaimer:DISCLAIMER});}
-    if(action==='generate'&&event.httpMethod==='POST'){const b=JSON.parse(event.body||'{}');const t=TEMPLATES.find(x=>x.name===b.template)||TEMPLATES[0];
-      return json(200,{draft:'DRAFT — NOT ATTORNEY-APPROVED\nTemplate: '+t.name+'\nState: '+(b.state||'REQUIRED')+'\nStatus: '+t.status+'\nAttorney approval: NOT attorney-approved unless a licensed attorney records approval in Attorney Review Center.\nRequired fields / deal notes:\n'+String(b.fields||'').slice(0,4000)+'\n\nGenerate the operative document only from the existing Command Center template'+(t.where?' at '+t.where:'')+'. Do not auto-sign, execute, or send.',template:t,disclaimer:DISCLAIMER});}
-    const s=makeStore(event);
+      return json(200,{state:q.state.toUpperCase(),name:st.name,verified:false,attorneyApproved:false,detailedSources:!!st.detailedSources,gapTopics:gapTopicsFor(q.state.toUpperCase()),structure:q.structure||STRUCTURES[0],checklist:COMPLIANCE.concat(['Attorney sign-off required before verified/approved label — research-complete '+st.name+' citations in National Law Research; licensed attorney review before proceeding']),sources:st.sources,dateChecked:now.slice(0,10),disclaimer:DISCLAIMER});}
+    if(action==='generate'&&event.httpMethod==='POST'){const b=JSON.parse(event.body||'{}');
+      const gst=String(b.state||'').toUpperCase();
+      if(!STATES[gst])return json(400,{error:'Valid property state required — drafts are state-specific, never cross-applied.'});
+      const t=TEMPLATES.find(x=>x.name===b.template);
+      if(!t)return json(400,{error:'Unknown template — no silent fallback. Pick an existing registry template.'});
+      if(t.kind==='missing')return json(400,{error:'ATTORNEY REVIEW REQUIRED — no attorney-reviewed template on file for: '+t.name+'. Nothing generated; do not invent clauses.'});
+      const gaps=gapTopicsFor(gst);
+      return json(200,{draft:'DRAFT — NOT ATTORNEY-APPROVED\nTemplate: '+t.name+'\nState: '+gst+'\nStatus: '+t.status+'\nAttorney approval: NOT attorney-approved (0 approved) unless a licensed '+STATES[gst].name+' attorney records approval for this exact template+state+version in Attorney Review Center.'+(gaps.length?'\nGAP-UNRESOLVED topics for '+gst+': '+gaps.join(', ')+' — official text not retrieved, do not rely.':'')+'\nRequired fields / deal notes:\n'+String(b.fields||'').slice(0,4000)+'\n\nGenerate the operative document only from the existing Command Center template'+(t.where?' at '+t.where:'')+'. Do not auto-sign, execute, or send.',template:t,state:gst,attorneyApproved:false,gapTopics:gaps,disclaimer:DISCLAIMER});}
+    const s={get:(...a)=>makeStore(event).get(...a),setJSON:(...a)=>makeStore(event).setJSON(...a)};
 
     if(action==='qc'){const idx=(await readJson(s,'index'))||{docs:[]};const reg=(await readJson(s,'registry'))||{records:[]};
       return json(200,{qcCounts:qcCounts(idx.docs,reg.records),disclaimer:DISCLAIMER});}
@@ -339,11 +410,11 @@ exports.handler=async(event)=>{
       return json(200,{templates:TEMPLATES,records:reg.records,disclaimer:DISCLAIMER,
         note:'AI-generated drafts are separate from attorney-approved templates. Approval exists only when a licensed attorney record is entered here — never invented.'});}
     if(action==='record-approval'&&event.httpMethod==='POST'){const b=JSON.parse(event.body||'{}');
-      if(!b.template||!b.attorneyReviewer||!b.attorneyJurisdiction||!['Attorney approved','Attorney rejected'].includes(b.approvalStatus))
-        return json(400,{error:'Template, attorney reviewer, jurisdiction, and approved/rejected decision are all required — approvals are never invented.'});
+      const gate=validateApprovalRecord(b);
+      if(!gate.ok)return json(400,{error:gate.error+' — approvals are never invented.'});
       const reg=(await readJson(s,'registry'))||{records:[]};
       const rec={template:String(b.template).slice(0,160),state:String(b.state||'').toUpperCase().slice(0,2)||null,
-        version:String(b.version||'').slice(0,40)||null,attorneyReviewer:String(b.attorneyReviewer).slice(0,120),
+        version:String(b.version).slice(0,40),attorneyReviewer:String(b.attorneyReviewer).slice(0,120),
         attorneyJurisdiction:String(b.attorneyJurisdiction).slice(0,80),approvalStatus:b.approvalStatus,
         approvalDate:now.slice(0,10),lastReviewDate:now.slice(0,10),effectiveDate:b.effectiveDate||null,
         changeHistory:[{at:now,change:'Attorney decision recorded by Troy/admin entry'}]};
@@ -364,6 +435,13 @@ exports.handler=async(event)=>{
       return json(200,{audit:(idx.audit||[]).slice(0,100),disclaimer:DISCLAIMER});}
     if(action==='library'){const idx=(await readJson(s,'index'))||{docs:[]};return json(200,{docs:idx.docs,disclaimer:DISCLAIMER});}
     if(action==='save-doc'&&event.httpMethod==='POST'){const b=JSON.parse(event.body||'{}');
+      // Escalation notes never count as approval; registry record-approval is
+      // the only approval path. Relabel so the queue cannot read as approved.
+      if(/attorney escalation/i.test(String(b.type||''))&&/attorney (approved|rejected)/i.test(String(b.reviewStatus||''))){
+        if(!STATES[String(b.state||'').toUpperCase()]||!String(b.text||'').trim())
+          return json(400,{error:'Attorney decision note requires the property state and attorney name/jurisdiction text. It still does not count as registry approval.'});
+        b.reviewStatus='Escalation note: '+b.reviewStatus+' (NOT registry approval — record via Attorney Review Center registry)';
+      }
       const idx=(await readJson(s,'index'))||{docs:[]};
       const doc={id:'doc'+Date.now().toString(36),property:String(b.property||'').slice(0,200),type:String(b.type||'Contract').slice(0,80),
         state:String(b.state||'').toUpperCase().slice(0,2),uploadedAt:now,reviewStatus:b.reviewStatus||'Not reviewed',
@@ -375,4 +453,4 @@ exports.handler=async(event)=>{
     return json(400,{error:'unknown action'});
   }catch(e){return json(500,{error:'AI Attorney module: '+e.message});}
 };
-module.exports={reviewContract,detectDocType,DOC_TYPES,STATES,COMPLIANCE,TEMPLATES,SECTIONS12,STRUCTURES,DISCLAIMER,researchDb,qcCounts,advancedReview,extractEntities,dealRisk,RESEARCH_TOPICS,VERIFIED_RULES,handler:exports.handler};
+module.exports={reviewContract,detectDocType,DOC_TYPES,STATES,COMPLIANCE,TEMPLATES,SECTIONS12,STRUCTURES,DISCLAIMER,researchDb,qcCounts,validateResearchRows,validateApprovalRecord,countAttorneyApprovedTemplates,gapTopicsFor,advancedReview,extractEntities,dealRisk,RESEARCH_TOPICS,VERIFIED_RULES,handler:exports.handler};

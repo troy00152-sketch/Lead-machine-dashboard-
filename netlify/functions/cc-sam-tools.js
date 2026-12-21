@@ -26,6 +26,16 @@
 //     slots, at least 3h apart, inside the next 3 days) comes from the
 //     stored Conversation AI config (cc-bot-config.js) and fails open
 //     to those defaults — see handleCheckSlots.
+//   * EXPLICIT SELLING INTENT (Dec 21, 2026 fail-safe): booking
+//     requires selling_intent affirmed by the agent (the caller
+//     explicitly said they want to sell / discuss selling), no
+//     opt-out signal, and no stored STOP/DND seal on the number.
+//     Slot + name + phone + address alone never books — a
+//     contractor/repair caller with a free slot used to book.
+//     DEPLOY GATE: the ElevenLabs book_appointment tool schema +
+//     Sam prompt must send selling_intent (and the opt-out
+//     instruction) before this ships, or Sam cannot book at all;
+//     that surface is external and was not live-tested locally.
 //   * every booking writes to the cc-appointments store (the same
 //     store the calendar page reads) AND to the HighLevel Seller
 //     Calls calendar (cc-appointments syncs HL on every create —
@@ -38,6 +48,7 @@
 const slots = require('./cc-slots');
 const appointments = require('./cc-appointments');
 const botConfigMod = require('./cc-bot-config');
+const samStore = require('./cc-sam-store');
 
 // Booking rules come from the stored Conversation AI config
 // (cc-bot-config.js) — the same rule the screen shows — and fail open
@@ -155,6 +166,59 @@ async function handleCheckSlots(params, event, botConfig) {
   };
 }
 
+function truthy(v) {
+  return v === true || (typeof v === 'string' && /^(true|yes|y|confirmed|selling|sell)$/i.test(v.trim()));
+}
+function falsy(v) {
+  return v === false || (typeof v === 'string' && /^(false|no|n|none|not[_ -]?selling)$/i.test(v.trim()));
+}
+/* Returns a blocked-result object, or null when booking may proceed.
+   Opt-out beats intent; a stored seal beats both. A DND lookup that
+   throws blocks the booking (fail closed) — the appointment store
+   would fail the write anyway, and STOP/DND is never gambled. */
+async function bookingGate(params, phone, event) {
+  const optOut =
+    truthy(params.opt_out) || truthy(params.opted_out) ||
+    truthy(params.do_not_call) || truthy(params.do_not_contact) || truthy(params.dnc) ||
+    /opt(ed)?[ _-]?out|do not (call|contact)|not (for sale|selling)|contractor|repair/i
+      .test(String(params.intent || params.caller_type || params.caller_intent || ''));
+  if (optOut) {
+    return { booked: false, error: 'opted_out',
+      result: 'Do not book: the caller opted out or is not selling. End politely and do not call again.' };
+  }
+  const intent =
+    truthy(params.selling_intent) || truthy(params.explicit_selling_intent) ||
+    truthy(params.seller_intent_confirmed) ||
+    /^(selling|sell|wants? to sell)$/i.test(String(params.intent || '').trim());
+  const intentDenied =
+    falsy(params.selling_intent) || falsy(params.explicit_selling_intent) ||
+    falsy(params.seller_intent_confirmed);
+  if (!intent || intentDenied) {
+    return { booked: false, error: 'no_selling_intent',
+      result: 'Do not book yet: confirm the caller explicitly wants to sell or discuss selling the property, then retry with selling_intent set to true.' };
+  }
+  try {
+    const key = samStore.phoneKey(params.thread_key || params.threadKey || phone || '');
+    if (key) {
+      const thread = await samStore.loadThread(key, event);
+      const enr = await samStore.loadEnrollment(key, event);
+      const sealed = [thread, enr].filter(Boolean).some((r) =>
+        r.dnd === true || !!r.sealedAt ||
+        (Array.isArray(r.tags) && r.tags.includes('dnc')) ||
+        !!(r.dndChannels && r.dndChannels.call));
+      if (sealed) {
+        return { booked: false, error: 'opted_out',
+          result: 'Do not book: this number is on do-not-contact. End politely and do not call again.' };
+      }
+    }
+  } catch (e) {
+    console.error('[cc-sam-tools] DND check failed — refusing booking:', (e && e.message) || e);
+    return { booked: false, error: 'dnd_check_failed',
+      result: 'Booking is unavailable right now. Apologize and offer a callback from the team instead of booking.' };
+  }
+  return null;
+}
+
 async function handleBookAppointment(params, event, botConfig) {
   const date = parseDate(params.date);
   const time = parseTime(params.time);
@@ -166,6 +230,8 @@ async function handleBookAppointment(params, event, botConfig) {
   if (!name || !phone || !address) {
     return { booked: false, error: 'missing_details', result: 'I need the seller name, callback number, and property address before I can book.' };
   }
+  const gate = await bookingGate(params, phone, event);
+  if (gate) return gate;
   const startMs = slots.zonedTimeToUtc({ year: date.year, month: date.month, day: date.day, hour: time.hour, minute: time.minute });
   const endMs = startMs + SLOT_MINUTES * 60 * 1000;
   // Server-side freeness check: the slot must be in today's free
@@ -262,4 +328,5 @@ exports._test = {
   parseTime,
   handleCheckSlots,
   handleBookAppointment,
+  bookingGate,
 };

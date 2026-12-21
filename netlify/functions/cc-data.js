@@ -1254,11 +1254,13 @@ function applyCrmScore(lead, contact, s) {
   lead.scoreLabel = s.label;
   lead.scoreParts = s.parts;
   lead.scoreSource = s.source;
-  // Written comp values from the contact (null when never comped).
-  // The page falls back to these when the live lookup returns nothing.
-  lead.arv = (contact && contact.arv) || null;
-  lead.mao = (contact && contact.mao) || null;
-  lead.lao = (contact && contact.lao) || null;
+  // Containment (Area2, Dec 21): HL custom-field trio carries no
+  // evidence/freshness/listing proof, so it is never served as
+  // underwriting. Approved trio reaches pages only via the gated
+  // pipeline board / fresh server valuationApproved payload.
+  lead.arv = null;
+  lead.mao = null;
+  lead.lao = null;
   lead.stackCount = s.stackCount;
   lead.listSignals = s.listSignals;
   lead.warnings = s.warnings;
