@@ -857,6 +857,70 @@
                ' read is screen-only context, NOT stamped',
              source: 'deterministic anchors (headline lock) — sale verification per audit trail' };
   }
+  /* FRONTEND CONTAINMENT (local, no deploy): ARV/MAO/LAO render ONLY on
+     a fresh server-approved flag for this address + ARV. Client math,
+     seed/headline locks, saved edits, cached/reconciled reads and
+     restore NEVER approve. In-memory only; formulas untouched. */
+  var piApprovedState = null; /* {addr, arv} | null */
+  var piPendingApproved = null; /* r15: fresh server flag awaiting listing leg */
+  var piListingState = null; /* r15: {addr, li} last resolved listing leg */
+  var PI_UNAPPROVED_HOLD = 'Valuation not approved \u2014 ARV/MAO/LAO withheld until server approval and listing check.';
+  function piPayloadApproved(d) {
+    return !!(d && (d.valuationApproved === true || d.serverApproved === true || d.underwritingApproved === true));
+  }
+  /* r15 LISTING GATE: approved trio displays ONLY after the listing
+     check resolves not-found for this address. Active/pending/
+     contingent/listed (flag or status) blocks outright; checking/
+     not-checked/missing withholds (pending stash, never display).
+     Formulas untouched. */
+  function piListingBlocked(li) {
+    if (!li || typeof li !== 'object') return false;
+    if (li.listed === true || li.pass === true) return true;
+    var blocked = ['active', 'pending', 'contingent', 'listed', 'for sale', 'for-sale',
+      'forsale', 'under contract', 'under-contract', 'coming soon', 'coming-soon', 'sold'];
+    return [li.status, li.listingStatus].some(function (v) {
+      return blocked.indexOf(String(v || '').trim().toLowerCase()) >= 0; });
+  }
+  function piListingResolved(li) {
+    return !!(li && li.listed !== true && li.status === 'not-found' && !piListingBlocked(li));
+  }
+  function piSetApproved(addr, d, fromCache, listingOpt) {
+    piApprovedState = null; piPendingApproved = null;
+    if (fromCache || (d && d.cached === true) || !piPayloadApproved(d) || !(+d.arv > 0) || !addr) return false; /* server-cached never approves (r14) */
+    var li = listingOpt || (d && d.listing) || null;
+    if (piListingBlocked(li)) return false; /* known listed: no stash, no display */
+    var rec = { addr: String(addr), arv: Math.round(+d.arv) };
+    if (piListingResolved(li)) { piApprovedState = rec; piListingState = { addr: rec.addr, li: li }; }
+    else piPendingApproved = rec; /* listing leg still running: trio withheld */
+    return !!piApprovedState;
+  }
+  function piApplyListing(addr, li) {
+    if (!addr) return false;
+    piListingState = { addr: String(addr), li: li || null };
+    if (piListingResolved(li)) {
+      if (piPendingApproved && normAddr(piPendingApproved.addr) === normAddr(addr)) {
+        piApprovedState = piPendingApproved; piPendingApproved = null;
+      }
+    } else { /* blocked / not-checked / unresolved: approval dies, stash dropped */
+      if (piApprovedState && normAddr(piApprovedState.addr) === normAddr(addr)) piApprovedState = null;
+      if (piPendingApproved && normAddr(piPendingApproved.addr) === normAddr(addr)) piPendingApproved = null;
+    }
+    return piValuationApproved(addr);
+  }
+  function piClearApproved() { piApprovedState = null; piPendingApproved = null; piListingState = null; }
+  function piValuationApproved(addr, arv) {
+    if (!piApprovedState) return false;
+    if (piListingState && addr && normAddr(piListingState.addr) === normAddr(addr)
+        && !piListingResolved(piListingState.li)) return false; /* listing leg turned/blocked */
+    if (addr && normAddr(piApprovedState.addr) !== normAddr(addr)) return false;
+    if (arv != null && +arv > 0 && Math.round(+arv) !== piApprovedState.arv) return false;
+    return true;
+  }
+  function piScrubValuationText(t, addr) {
+    var str = String(t == null ? '' : t);
+    if (piValuationApproved(addr || (piApprovedState && piApprovedState.addr))) return str;
+    return str.replace(/\$[\d,]+(?:\.\d+)?\s*[kK]?\b/g, '[withheld]');
+  }
   var TRACE_ROUTE = 'Trace route: PropertyReach Core 60K free trace only \u2014 no other skip-trace source.';
   var PI = { tier: tier, TRACE_ROUTE: TRACE_ROUTE, EXPANSION_TIERS: EXPANSION_TIERS, math: math, legal: legal, rank: rank, arvRange: arvRange,
              selectAnchors: selectAnchors, evaluate: evaluate, evaluateGemini: evaluateGemini, reconcile: reconcile,
@@ -868,6 +932,11 @@
              auditSaleEvidence: auditSaleEvidence, anchorsEvidenceComplete: anchorsEvidenceComplete, verifiedSelectedDistinct: verifiedSelectedDistinct,
              recordLockEligible: recordLockEligible, servedProvenance: servedProvenance,
              isDistressed: isDistressed, normAddr: normAddr, editKey: editKey,
+             piPayloadApproved: piPayloadApproved, piSetApproved: piSetApproved,
+             piListingBlocked: piListingBlocked, piListingResolved: piListingResolved,
+             piApplyListing: piApplyListing,
+             piClearApproved: piClearApproved, piValuationApproved: piValuationApproved,
+             piScrubValuationText: piScrubValuationText, PI_UNAPPROVED_HOLD: PI_UNAPPROVED_HOLD,
              saveEdit: saveEdit, loadEdit: loadEdit };
   g.PropertyIntelligence = PI;
   if (typeof module !== 'undefined') module.exports = PI;
@@ -884,27 +953,35 @@
     var arv = +arvEl.value || 0, rep = repEl.value === '' ? 30000 : (+repEl.value || 0);
     var m = math(arv, rep), st = g.__pi || {}, r = st.range || {};
     var el = q('piMath');
-    if (el) el.innerHTML = 'ARV Low ' + money(r.low) + ' · <b>Estimated ' + money(arv) + '</b> · High ' + money(r.high) +
-      '<br>Repairs ' + money(rep) + ' · <b>MAO ' + money(m.mao) + '</b> (' + (m.tier * 100) + '% tier) · <b>LAO ' +
-      money(m.lao) + '</b> · Spread ' + money(m.spread) +
-      (st.edited ? '<br><small>Your edited ARV/repairs — saved, restored on reload.</small>' : '');
+    var _approved = piValuationApproved(st.addr, arv || null);
+    if (el) el.innerHTML = _approved
+      ? 'ARV Low ' + money(r.low) + ' · <b>Estimated ' + money(arv) + '</b> · High ' + money(r.high) +
+        '<br>Repairs ' + money(rep) + ' · <b>MAO ' + money(m.mao) + '</b> (' + (m.tier * 100) + '% tier) · <b>LAO ' +
+        money(m.lao) + '</b> · Spread ' + money(m.spread) +
+        (st.edited ? '<br><small>Your edited ARV/repairs — saved, restored on reload.</small>' : '')
+      : '<b style="color:#ffcc66">⛔ ' + PI_UNAPPROVED_HOLD + '</b>';
     if (userEdit && st.addr && store()) {
       st.edited = true;
-      saveEdit(store(), st.addr, { arv: arv || null, repairs: rep, range: r,
+      saveEdit(store(), st.addr, { arv: _approved ? (arv || null) : null, repairs: rep, range: _approved ? r : {},
         confidence: st.confidence || null, fields: st.fields || null });
       try { store().setItem('ccPropertyIntelligenceLastV1', editKey(st.addr)); } catch (e) {}
     }
   };
 
   var piRunSeq = 0;
-  g.__piBumpSeq = function () { piRunSeq++; }; /* comps house switch kills in-flight PI */
+  g.__piBumpSeq = function () { piRunSeq++; piClearApproved(); }; /* comps house switch kills in-flight PI + approval */
   g.piAnalyze = async function () {
     var runId = ++piRunSeq; /* stale run never overwrites newer */
     var fields = { street: q('piStreet').value, city: q('piCity').value, state: q('piState').value,
                    zip: q('piZip').value, county: q('piCounty') ? q('piCounty').value : '' };
     var addr = [fields.street, fields.city, fields.state, fields.zip].filter(Boolean).join(', ');
     var out = q('piOut');
-    if (!addr) { out.innerHTML = 'Enter an address.'; return; }
+    piClearApproved(); /* every Analyze must re-earn approval from a fresh server payload */
+    if (!String(fields.street || '').trim() || !String(fields.city || '').trim() || !/^[A-Za-z]{2}$/.test(String(fields.state || '').trim())) {
+      out.innerHTML = 'Add street, city and state to search (ZIP optional) — e.g. 2224 W 44th St, Jacksonville, FL.';
+      if (q('piArv')) q('piArv').value = '';
+      return;
+    }
     out.innerHTML = 'Analyzing — property, legal, exact sold comps…';
     try {
       var _ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
@@ -984,7 +1061,8 @@
             if (!p.county && gdRaw.subject.county) p.county = gdRaw.subject.county;
             if (!p.owner1 && gdRaw.subject.owner) p.owner1 = gdRaw.subject.owner;
           }
-          gdRawSaved = gdRaw; gev = evaluateGemini(gdRaw, p);
+          gdRawSaved = gdRaw; piSetApproved(addr, gdRaw, false); /* fresh fetch only — cached/restored never */
+          gev = evaluateGemini(gdRaw, p);
           if (runId !== piRunSeq) return;
           /* CANONICAL (Dec 18 round2): server result is the one
              ARV/MAO/LAO every surface shows. Local Realie evaluate/
@@ -1015,6 +1093,8 @@
       }
       try { var lr = await fetch('/.netlify/functions/gemini-comps',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:'listing',subject:{address:addr}})});
         var ld = await lr.json().catch(function(){return null;}); listingSaved = ld && ld.listing; } catch(eL) {}
+      if (runId !== piRunSeq) return;
+      piApplyListing(addr, listingSaved || { status: 'not-checked', listed: false }); /* r15: trio only on not-found; active/pending/contingent/listed/not-checked withholds */
       /* Free county GIS legal/APN (Jefferson/Marion/Duval/Beaufort):
          exact county legal or NOT FOUND, source shown. Never invented,
          never overwrites a real legal with a NOT FOUND. */
@@ -1039,7 +1119,7 @@
         ? +saved.arv : null;
       /* Withheld means withheld: a saved edited ARV never fills a
          fresh withheld read (stale bad value resurrection). */
-      q('piArv').value = ev.range.est || '';
+      q('piArv').value = piValuationApproved(addr, ev.range.est) ? (ev.range.est || '') : '';
       if (supersededEdit && store())
         saveEdit(store(), addr, { arv: null, repairs: repairs, range: ev.range,
           confidence: ev.confidence || null, fields: fields });
@@ -1048,7 +1128,7 @@
       var lg = legal(p);
       var droppedHtml = ev.dropped.length
         ? '<p><small>Excluded from ARV: ' + ev.dropped.slice(0, 8).map(function (x) {
-            return esc(x.address) + ' ' + money(x.amount) + ' (' + esc(x.reason) + ')'; }).join(' · ') + (ev.dropped.length > 8 ? ' · +' + (ev.dropped.length - 8) + ' more excluded' : '') + '</small></p>' : '';
+            return esc(x.address) + ' ' + money(x.amount) + ' (' + esc(piScrubValuationText(x.reason, addr)) + ')'; }).join(' · ') + (ev.dropped.length > 8 ? ' · +' + (ev.dropped.length - 8) + ' more excluded' : '') + '</small></p>' : '';
       out.innerHTML = (feedNote ? '<p style="color:#e6a200;font-weight:700">' + feedNote + '</p>' : '') + '<h3>Property Overview</h3><p>' + esc(p.address || addr) + '<br>Owner: ' +
         esc(p.owner1 || 'NOT FOUND') + ' · Mailing: ' + esc(p.mailingAddress || 'NOT FOUND') +
         ' · APN: ' + esc(p.apn || 'NOT FOUND') + ' · County: ' + esc(p.county || ({'indianapolis-in':'Marion County, IN','jacksonville-fl':'Duval County, FL','birmingham-al':'Jefferson County, AL','washington-nc':'Beaufort County, NC','aurora-nc':'Beaufort County, NC','plantation-fl':'Broward County, FL','waterbury-ct':'New Haven County, CT','cleveland-oh':'Cuyahoga County, OH','kansas-city-mo':'Jackson County, MO','middletown-ct':'Middlesex County, CT','greenville-nc':'Pitt County, NC','kinston-nc':'Lenoir County, NC'}[String(fields.city||'').trim().toLowerCase().replace(/[^a-z]+/g,'-') + '-' + String(fields.state||'').trim().toLowerCase()] || '—')) +
@@ -1069,11 +1149,15 @@
           : '<p>No exact sold anchor even at widest search \u2014 ARV withheld, manual review. Active listings, non-exact and distressed sales never substituted.</p>')) +
         droppedHtml +
         '<h3>Underwriting</h3><div id="piMath"></div><p><small>Confidence: ' + esc(ev.confidence) + ' — ' +
-        esc(ev.confidenceText) +
-        (supersededEdit ? '; fresh analysis superseded saved edited ARV $' + supersededEdit.toLocaleString() : '') +
-        '<br>Source: ' + esc(ev.source) + '</small></p>' +
+        esc(piScrubValuationText(ev.confidenceText, addr)) +
+        (supersededEdit && piValuationApproved(addr) ? '; fresh analysis superseded saved edited ARV $' + supersededEdit.toLocaleString() : '') +
+        '<br>Source: ' + esc(piScrubValuationText(ev.source, addr)) + '</small></p>' +
         '<h3>Listing Check</h3><p>' + esc(listingSaved ? (listingSaved.listed ? ('LISTED — PASS · $'+Number(listingSaved.price||0).toLocaleString()+(listingSaved.mls?' · MLS#'+listingSaved.mls:'')+(listingSaved.source?' · '+listingSaved.source:'')) : (listingSaved.label || 'No exact-address listing found')) : 'Listing not checked — hand-check before offering') + '</p>' +
-        '<h3>Gemini Second Read</h3><p>' + esc(gdRawSaved && gdRawSaved.status==='ok' ? ((gdRawSaved.geminiUsed||gdRawSaved.model ? 'Gemini-found anchors, owned weighted-p40 math' : 'Owned deterministic read (Gemini not used this run)') + ' · ARV ' + money(gdRawSaved.arv) + ' · MAO ' + money(gdRawSaved.mao) + ' · LAO ' + money(gdRawSaved.lao) + (gdRawSaved.basis ? ' · Basis: '+gdRawSaved.basis : '')) : 'Gemini second read unavailable — owned numbers above stand') + '</p>' +
+        '<h3>Gemini Second Read</h3><p>' + esc(gdRawSaved && gdRawSaved.status==='ok'
+          ? (piValuationApproved(addr, gdRawSaved.arv)
+            ? ((gdRawSaved.geminiUsed||gdRawSaved.model ? 'Gemini-found anchors, owned weighted-p40 math' : 'Owned deterministic read (Gemini not used this run)') + ' · ARV ' + money(gdRawSaved.arv) + ' · MAO ' + money(gdRawSaved.mao) + ' · LAO ' + money(gdRawSaved.lao) + (gdRawSaved.basis ? ' · Basis: '+gdRawSaved.basis : ''))
+            : PI_UNAPPROVED_HOLD)
+          : 'Gemini second read unavailable') + '</p>' +
         '<h3>Owner Phones (mobile only)</h3><div id="piPhones">Checking Command Center contacts\u2026</div>';
       g.piRecalc(false);
       /* Section 19: phones ALREADY in CC only. Skip trace route is
@@ -1145,15 +1229,15 @@
       if (!_arv) return; /* nothing established — blank panel, not withheld */
       if (_prior && _prior.range) _range=_prior.range;
       if (!_range) _range={low:_arv,est:_arv,high:_arv};
-      q('piArv').value=_arv;
+      piClearApproved(); /* restored/cached/seed state never approves */
+      q('piArv').value='';
       if (saved.repairs != null) q('piRepairs').value = saved.repairs;
       var _edited=!!(saved.arv && Math.round(+saved.arv)===_arv && !_prior);
       g.__pi = { range: _range, addr: addr, fields: saved.fields,
                  confidence: saved.confidence, edited: _edited };
       q('piOut').innerHTML = '<h3>Underwriting (restored)</h3><div id="piMath"></div>' +
-        '<p><small>' + (_edited ? 'Your edited ARV/repairs' : 'Established headline ARV (' + esc((_prior&&_prior.source)||'saved read') + ')') +
-        ' for ' + esc(addr) + ' restored after reload. ' +
-        'Hit ANALYZE PROPERTY for fresh exact comps.</small></p>';
+        '<p><small>Restored address for ' + esc(addr) + '. ' + PI_UNAPPROVED_HOLD + ' ' +
+        'Hit ANALYZE PROPERTY for a fresh server read.</small></p>';
       g.piRecalc(false);
     } catch (e) {}
   }

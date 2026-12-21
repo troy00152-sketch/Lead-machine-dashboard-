@@ -33,8 +33,8 @@
 // SCREEN reads (thin/widened/pool/manual/import/stored numbers, a
 // client-asserted listingVerified/stampable flag) NEVER authorize an
 // offer: getOfferNumbers returns {ok:false, code:'screen_only'|
-// 'listing_unverified'|'listed'|'comps_unavailable'} with any screen
-// numbers nested under `screen`, never as top-level arv/mao/lao.
+// 'listing_unverified'|'listed'|'comps_unavailable'} with screen
+// numbers stripped entirely (no arv/mao/lao anywhere in the reply).
 // Fail closed on every throw. Formulas are unchanged: MAO/LAO come
 // from gemini-comps offerMath (tier x (ARV-repairs), LAO=70% MAO);
 // repairs is an input ($30,000 houses / $0 lots by default), never
@@ -60,6 +60,78 @@ const SCREEN_FLAGS = ['doNotStamp', 'thin', 'poolDerived', 'ownedFallback',
 function houseNumber(addr) {
   const m = String(addr || '').trim().match(/^(\d+)\b/);
   return m ? m[1] : '';
+}
+// Address identity beyond the house number (server gate): evidence
+// minted for 123 Main St must never authorize/display/send for
+// 123 Oak St. Compare house number + first/last street-name tokens
+// (suffix/directional/city/state/zip normalized away). A bare house
+// number on either side is unverifiable identity — no match.
+const STREET_SUFFIX = { street:'st', st:'st', avenue:'ave', ave:'ave', boulevard:'blvd',
+  blvd:'blvd', drive:'dr', dr:'dr', road:'rd', rd:'rd', lane:'ln', ln:'ln',
+  court:'ct', ct:'ct', place:'pl', pl:'pl', way:'way', terrace:'ter', ter:'ter',
+  highway:'hwy', hwy:'hwy', parkway:'pkwy', pkwy:'pkwy', circle:'cir', cir:'cir',
+  trail:'trl', trl:'trl' };
+const DIRECTIONAL = { n:1, s:1, e:1, w:1, north:1, south:1, east:1, west:1,
+  ne:1, nw:1, se:1, sw:1 };
+function streetTokens(addr) {
+  const head = String(addr || '').split(',')[0].toLowerCase()
+    .replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean);
+  if (!head.length || !/^\d+$/.test(head[0])) return [];
+  let toks = head.slice(1);
+  const unitAt = toks.findIndex((t) => ['apt','unit','ste','suite','trlr'].includes(t));
+  if (unitAt >= 0) toks = toks.slice(0, unitAt);
+  const suffixAt = toks.findIndex((t, i) => i > 0 && STREET_SUFFIX[t]);
+  if (suffixAt > 0) toks = toks.slice(0, suffixAt);
+  return toks.filter((t) => !DIRECTIONAL[t]);
+}
+const STATE_NAMES = { alabama:'al',alaska:'ak',arizona:'az',arkansas:'ar',california:'ca',
+  colorado:'co',connecticut:'ct',delaware:'de','district of columbia':'dc',florida:'fl',
+  georgia:'ga',hawaii:'hi',idaho:'id',illinois:'il',indiana:'in',iowa:'ia',kansas:'ks',
+  kentucky:'ky',louisiana:'la',maine:'me',maryland:'md',massachusetts:'ma',michigan:'mi',
+  minnesota:'mn',mississippi:'ms',missouri:'mo',montana:'mt',nebraska:'ne',nevada:'nv',
+  'new hampshire':'nh','new jersey':'nj','new mexico':'nm','new york':'ny',
+  'north carolina':'nc','north dakota':'nd',ohio:'oh',oklahoma:'ok',oregon:'or',
+  pennsylvania:'pa','rhode island':'ri','south carolina':'sc','south dakota':'sd',
+  tennessee:'tn',texas:'tx',utah:'ut',vermont:'vt',virginia:'va',washington:'wa',
+  'west virginia':'wv',wisconsin:'wi',wyoming:'wy' };
+function cityStateZip(addr) {
+  const raw = String(addr || '').toLowerCase();
+  const zip = (raw.match(/\b(\d{5})(?:-\d{4})?\b/) || [])[1] || '';
+  const parts = raw.replace(/\b\d{5}(?:-\d{4})?\b/g, ' ').split(',')
+    .map((x) => x.trim()).filter(Boolean);
+  let city = ''; let state = '';
+  if (parts.length >= 2) {
+    city = parts[1].replace(/[^a-z ]/g, ' ').split(/\s+/).filter(Boolean).join(' ');
+    const tail = parts.slice(2).join(' ').trim();
+    state = STATE_NAMES[tail] || ((tail.match(/\b([a-z]{2})\b/) || [])[1] || '');
+    if (!Object.values(STATE_NAMES).includes(state)) state = '';
+  }
+  return { city, state, zip };
+}
+// r14 containment: full identity, mirroring frontend compAddrSameHouse —
+// exact street tokens (not first/last) + city/state/ZIP must agree when
+// both sides carry them; street-only on both sides is unproven identity.
+// Same street in another city/state/ZIP can never inherit approval.
+function addressesMatch(a, b) {
+  if (!houseNumber(a) || houseNumber(a) !== houseNumber(b)) return false;
+  const ta = streetTokens(a); const tb = streetTokens(b);
+  if (!ta.length || ta.length !== tb.length) return false;
+  if (!ta.every((t, i) => t === tb[i])) return false;
+  const x = cityStateZip(a); const y = cityStateZip(b);
+  if (x.city && y.city && x.city !== y.city) return false;
+  if (x.state && y.state && x.state !== y.state) return false;
+  if (x.zip && y.zip && x.zip !== y.zip) return false;
+  if (!x.city && !y.city && !x.zip && !y.zip) return false;
+  return true;
+}
+// Revocation is part of the one authority: revoked evidence is
+// unapproved everywhere, not only in the email lane.
+function approvalRevoked(ev) {
+  if (!ev || typeof ev !== 'object') return false;
+  if (ev.revoked === true || ev.approvalRevoked === true || ev.withdrawn === true) return true;
+  if (String(ev.status || '').toLowerCase() === 'revoked') return true;
+  const prov = ev.provenance || {};
+  return prov.revoked === true || String(prov.status || '').toLowerCase() === 'revoked';
 }
 
 // ---- land evidence (Task C): a lot approval needs >=3 DISTINCT
@@ -140,7 +212,7 @@ function landEvidenceComplete(ev) {
 // expected: {address, arv, mao, lao, offerAmount, isLot, repairs, nowMs}
 function evidenceComplete(ev, expected) {
   const x = expected || {};
-  if (!ev || typeof ev !== 'object') return false;
+  if (!ev || typeof ev !== 'object' || approvalRevoked(ev)) return false;
   if (ev.approved !== true || ev.stampable !== true) return false;
   if (ev.headlineProvenance !== 'exact3' || ev.exact3EvidenceComplete !== true) return false;
   if (!(Number(ev.anchorCount) >= 3) || ev.listingStatus !== 'not-found') return false;
@@ -156,8 +228,7 @@ function evidenceComplete(ev, expected) {
   if (!freshness.approvalFresh(ev.checkedAt, x.nowMs)) return false;
   if (!freshness.approvalFresh(prov.checkedAt, x.nowMs)) return false;
   if (!houseNumber(ev.propertyAddress)) return false;
-  if (x.address && houseNumber(x.address)
-      && houseNumber(ev.propertyAddress) !== houseNumber(x.address)) return false;
+  if (x.address && !addressesMatch(ev.propertyAddress, x.address)) return false;
   for (const k of ['arv', 'mao', 'lao']) {
     if (x[k] != null && Math.round(Number(ev[k])) !== Math.round(Number(x[k]))) return false;
   }
@@ -226,7 +297,7 @@ function approvedEvidenceFromComps(b, listing, address, expected) {
   if (!subjAddr || !houseNumber(subjAddr) || !houseNumber(address)) {
     return no('screen_only', 'subject address missing (incomplete, wrong-house unverifiable)');
   }
-  if (houseNumber(address) !== houseNumber(subjAddr)) {
+  if (!addressesMatch(address, subjAddr)) {
     return no('screen_only', 'subject address mismatch (wrong house)');
   }
   // Land: verified sold LAND anchors + no residential inheritance
@@ -253,6 +324,7 @@ function approvedEvidenceFromComps(b, listing, address, expected) {
     approved: true,
     evidence: {
       approved: true,
+      valuationApproved: true, // canonical server approved flag (r14)
       stampable: true,
       source: 'gemini-comps-server',
       actor: 'cc-offer-loi',
@@ -364,12 +436,13 @@ function buildOfferLoi(log, lambdaEvent, injected) {
       if (!verdict.approved) {
         say('cc-offer-loi: offer gate blocked code=' + verdict.code
           + ' reason=' + verdict.reason + ' http=' + compsRes.statusCode);
+        // Server gate: unapproved ARV/MAO/LAO are stripped from
+        // every response — no screen trio rides along for display,
+        // copy or export. Only the verdict + reason survive.
         const screen = (b && b.status === 'ok' && Number(b.arv) > 0) ? {
-          arv: Math.round(Number(b.arv)) || null,
-          mao: Number(b.mao) > 0 ? Math.round(Number(b.mao)) : null,
-          lao: Number(b.lao) > 0 ? Math.round(Number(b.lao)) : null,
-          stampable: b.stampable === true,
+          stampable: false,
           headlineProvenance: b.headlineProvenance || null,
+          pricingWithheld: true,
           label: 'SCREEN — not approved, cannot offer',
         } : null;
         return {
@@ -381,6 +454,7 @@ function buildOfferLoi(log, lambdaEvent, injected) {
       const ev = verdict.evidence;
       return {
         ok: true,
+        valuationApproved: true, // canonical server approved flag (r14)
         source: 'gemini',
         mode: b.mode || null,
         arv: ev.arv, mao: ev.mao, lao: ev.lao,
@@ -416,12 +490,12 @@ function buildOfferLoi(log, lambdaEvent, injected) {
     if (o.matchArv != null && Math.round(Number(o.matchArv)) !== numbers.arv) {
       return { ok: false, code: 'arv_mismatch',
         reason: 'claimed ARV does not match server approved ARV',
-        evidence: numbers.evidence, screen: null };
+        screen: null };
     }
     if (offerAmount != null && Math.round(Number(offerAmount)) !== numbers.lao) {
       return { ok: false, code: 'offer_mismatch',
         reason: 'offerAmount does not equal server LAO from approved ARV',
-        evidence: numbers.evidence, screen: null };
+        screen: null };
     }
     return { ok: true, evidence: numbers.evidence, numbers };
   }
@@ -497,5 +571,6 @@ function verifyOfferServer(address, offerAmount, opts, injected) {
 module.exports = {
   buildOfferLoi, verifyOfferServer, approvedEvidenceFromComps,
   evidenceComplete, landEvidenceComplete, verifiedLandAnchors,
+  addressesMatch, streetTokens, approvalRevoked,
   TROY_CC_EMAIL, BOT_COMPS_BUDGET_MS,
 };

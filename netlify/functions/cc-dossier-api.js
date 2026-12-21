@@ -104,11 +104,14 @@ const money = (v) => {
 // r13-C: headline evidence must also be FRESH (one MLS publication
 // cycle, 12h). Expired server evidence headlines nothing — numbers
 // ride as SCREEN with requalification required until re-derived.
-function serverEvidenceValid(ev, meta, nowMs) {
+function serverEvidenceValid(ev, meta, nowMs, address) {
   if (!ev || typeof ev !== 'object' || !meta) return false;
   // One authority (Task C): cc-offer-loi evidenceComplete — fresh,
-  // trio match, isLot/repairs, land anchors for lots.
+  // trio match, isLot/repairs, land anchors for lots, and the
+  // evidence must be for THIS property (street identity, not just
+  // house number).
   return require('./cc-offer-loi.js').evidenceComplete(ev, {
+    address: address || undefined,
     arv: meta.arv, mao: meta.mao, lao: meta.lao,
     repairs: meta.repairs != null ? meta.repairs : undefined,
     isLot: typeof meta.isLot === 'boolean' ? meta.isLot : undefined,
@@ -121,6 +124,67 @@ async function verifyServerOffer(address, offerAmount, opts) {
       .verifyOfferServer(addr, amt, o, { geminiHandler: deps.geminiHandler }));
   try { return await verify(address, offerAmount, opts || {}); }
   catch (e) { return { ok: false, code: 'comps_unavailable' }; }
+}
+
+// ---- server gate: display/copy/export sanitizers ----
+// Unapproved ARV/MAO/LAO never leave in a dossier response: stored
+// underwriting meta/body, deal-room ARV, voice proposals, brief and
+// CEO-audit text are all re-checked against fresh server evidence
+// for this address on every read, however they were written.
+const TRIO_TEXT_RE = /\b(ARV|MAO|LAO|after[- ]repair value)\b([^0-9$]{0,20})\$?[\d,]+(?:\.\d+)?\s?k?/gi;
+function redactTrioText(text) {
+  return String(text || '').replace(TRIO_TEXT_RE, '$1 withheld (not approved)');
+}
+function sanitizeEvent(e, address) {
+  if (!e || typeof e !== 'object') return e;
+  const out = Object.assign({}, e, { meta: Object.assign({}, e.meta || {}) });
+  const meta = out.meta;
+  if (e.type === 'underwriting') {
+    if (serverEvidenceValid(meta.serverEvidence, meta, undefined, address)) {
+      meta.arv = meta.serverEvidence.arv;
+      meta.mao = meta.serverEvidence.mao;
+      meta.lao = meta.serverEvidence.lao;
+      out.body = 'ARV ' + money(meta.arv) + ' · repairs ' + money(meta.repairs)
+        + ' · MAO ' + money(meta.mao) + ' · LAO ' + money(meta.lao) + ' (approved)';
+      return out;
+    }
+    for (const k of ['arv','mao','lao','range','comps','serverEvidence',
+      'pricingEvidence','pricingProvenance','basis','confidence']) delete meta[k];
+    meta.screenOnly = true;
+    meta.requalificationRequired = true;
+    meta.pricingWithheld = true;
+    out.title = redactTrioText(out.title);
+    out.body = 'Underwriting numbers withheld — not server-approved (SCREEN). Re-derive approved evidence before offering.';
+    return out;
+  }
+  if (meta.proposed) {
+    const pr = meta.proposed;
+    const ok = pr && serverEvidenceValid(pr.serverEvidence, pr, undefined, address);
+    if (!ok) meta.proposed = null;
+  }
+  delete meta.serverEvidence; delete meta.pricingEvidence;
+  out.title = redactTrioText(out.title);
+  out.body = redactTrioText(out.body);
+  return out;
+}
+function redactTrioTextSafe(numbers) {
+  const approved = numbers && numbers.stampable && numbers.pricingEvidence;
+  return (line) => (approved ? line : redactTrioText(line));
+}
+function sanitizeAudit(audit) {
+  if (!audit || typeof audit !== 'object') return audit;
+  const walk = (v) => {
+    if (typeof v === 'string') {
+      return v.replace(/(?<!approved )\b(ARV|MAO|LAO)\b([^0-9$]{0,15})\$[\d,]+/gi,
+        '$1 withheld (not approved)');
+    }
+    if (Array.isArray(v)) return v.map(walk);
+    if (v && typeof v === 'object') {
+      const o = {}; for (const [k, val] of Object.entries(v)) o[k] = walk(val); return o;
+    }
+    return v;
+  };
+  return walk(audit);
 }
 
 // ---- read-through backfill ----
@@ -160,16 +224,34 @@ async function dealRoomEvents(address, event, collect) {
       out.push({
         id: 'room-' + id, at: d.createdAt || d.updatedAt || 0, type: 'buyer',
         source: 'victoria', title: 'Deal room opened (VICTORIA dispo)',
-        body: [money(d.askingPrice) ? 'Asking ' + money(d.askingPrice) : '', money(d.arv) ? 'ARV ' + money(d.arv) : '', money(d.estRepairs) ? 'Repairs ' + money(d.estRepairs) : ''].filter(Boolean).join(' · '),
+        body: [money(d.askingPrice) ? 'Asking ' + money(d.askingPrice) : '',
+          (Number(d.arv) > 0 && require('./cc-offer-loi.js').evidenceComplete(d.pricingEvidence,
+            { address: d.address, arv: Math.round(Number(d.arv)) }))
+            ? 'ARV ' + money(d.pricingEvidence.arv) + ' (approved)' : '',
+          money(d.estRepairs) ? 'Repairs ' + money(d.estRepairs) : ''].filter(Boolean).join(' · '),
         meta: { dealId: id },
       });
       if (collect) {
         if (!collect.numbers) collect.numbers = {};
         if (d.askingPrice) collect.numbers.asking = d.askingPrice;
-        // Deal-room ARV is stored/manual reference — SCREEN only,
-        // never headline/offerable without server evidence (r13).
-        if (d.arv) { collect.numbers.screenArv = d.arv; collect.numbers.screenArvSource = 'Deal-room ARV (stored reference — SCREEN, not approved)'; }
-        if (d.estRepairs) { collect.numbers.repairs = d.estRepairs; collect.numbers.repairsSource = 'Verified deal repairs (deal room)'; }
+        // Deal-room ARV is stored/manual reference — withheld from
+        // every response unless fresh server evidence approves it.
+        if (d.arv) {
+          if (require('./cc-offer-loi.js').evidenceComplete(d.pricingEvidence,
+            { address: d.address, arv: Math.round(Number(d.arv)) })) {
+            collect.numbers.arv = d.pricingEvidence.arv;
+            collect.numbers.mao = d.pricingEvidence.mao;
+            collect.numbers.lao = d.pricingEvidence.lao;
+            collect.numbers.arvSource = 'Server-verified stampable exact3 ARV (approved)';
+            collect.numbers.stampable = true;
+            collect.numbers.pricingEvidence = d.pricingEvidence;
+            collect.numbers.pricingProvenance = d.pricingEvidence.provenance;
+          } else {
+            collect.numbers.pricingWithheld = true;
+            collect.numbers.requalificationRequired = true;
+          }
+        }
+        if (d.estRepairs) { collect.numbers.repairs = d.estRepairs; collect.numbers.repairsSource = 'Deal-room repairs (stored)'; }
       }
       const offers = await readJson(s, 'deal:' + id + ':offers');
       for (const o of Array.isArray(offers) ? offers : []) {
@@ -269,14 +351,12 @@ async function mergedTimeline(address, phone, event) {
       // r13: headline ONLY server-verified evidence events. Client
       // stampable/exact3/troy-edit claims and legacy stored events
       // without meta.serverEvidence are SCREEN — reference only.
-      if (!serverEvidenceValid(e.meta.serverEvidence, e.meta)) {
-        if (Number(e.meta.arv) > 0) {
+      if (!serverEvidenceValid(e.meta.serverEvidence, e.meta, undefined, address)) {
+        if (Number(e.meta.arv) > 0 || e.meta.screenOnly) {
           const evFresh = freshness.approvalFreshness(
             e.meta.serverEvidence && e.meta.serverEvidence.checkedAt);
-          numbers.screenArv = Number(e.meta.arv);
-          numbers.screenArvSource = evFresh.reason === 'expired'
-            ? 'Stored underwriting ARV (SCREEN — server evidence expired, revalidate before offering)'
-            : 'Stored underwriting ARV (SCREEN — no server evidence, not approved)';
+          numbers.pricingWithheld = true;
+          numbers.requalificationRequired = true;
           if (evFresh.reason === 'expired') {
             numbers.pricingEvidenceExpired = true;
             numbers.pricingEvidenceExpiresAt = evFresh.expiresAt;
@@ -309,20 +389,29 @@ async function mergedTimeline(address, phone, event) {
     const r = recalc(numbers.arv, repairs);
     if (r) { numbers.mao = r.mao; numbers.lao = r.lao; numbers.maoSource = 'Troy tier math on ' + (numbers.arvSource || 'ARV on file'); }
   }
-  return { address: stored.address || address, events: all.slice(-200), numbers, comps, buyers, linkedPhones: [...phones] };
+  if (Number(numbers.arv)) delete numbers.pricingWithheld;
+  if (!Number(numbers.arv)) {
+    delete numbers.mao; delete numbers.lao; delete numbers.range;
+    delete numbers.pricingEvidence; delete numbers.pricingProvenance;
+    numbers.stampable = false;
+  }
+  return { address: stored.address || address,
+    events: all.slice(-200).map((e) => sanitizeEvent(e, address)),
+    numbers, comps: Number(numbers.arv) ? comps : [], buyers, linkedPhones: [...phones] };
 }
 
 // ---- brief ----
 function numbersLine(numbers) {
   const n = numbers || {};
   const parts = [];
-  if (money(n.arv)) parts.push('ARV ' + money(n.arv) + ' (approved)');
-  else if (money(n.screenArv)) parts.push('Screen ARV ' + money(n.screenArv) + ' (not approved — do not offer)');
+  const approved = money(n.arv) && n.stampable === true && n.pricingEvidence;
+  if (approved) parts.push('ARV ' + money(n.arv) + ' (approved)');
+  else if (n.pricingWithheld) parts.push('ARV/MAO/LAO withheld (not approved — do not offer)');
   if (money(n.repairs)) parts.push('repairs ' + money(n.repairs));
-  if (money(n.mao)) parts.push('MAO ceiling ' + money(n.mao));
-  if (money(n.lao)) parts.push('LAO opening ' + money(n.lao));
+  if (approved && money(n.mao)) parts.push('MAO ceiling ' + money(n.mao));
+  if (approved && money(n.lao)) parts.push('LAO opening ' + money(n.lao));
   if (money(n.asking)) parts.push('asking ' + money(n.asking));
-  if (n.range && money(n.range.low) && money(n.range.high)) parts.push('ARV range ' + money(n.range.low) + '–' + money(n.range.high));
+  if (approved && n.range && money(n.range.low) && money(n.range.high)) parts.push('ARV range ' + money(n.range.low) + '–' + money(n.range.high));
   if (n.confidence) parts.push(n.confidence + ' confidence');
   if (n.basis) parts.push('basis ' + n.basis);
   let line = parts.length ? parts.join(' · ') : 'No underwriting numbers on file yet — run OLIVE comps before quoting.';
@@ -390,7 +479,29 @@ async function buildBrief(address, phone, numbers, event) {
     });
     if (result && result.ok) {
       const parsed = parseBrief(result.content);
-      if (parsed) return { lines: parsed, source: 'gemini', model: result.model || null, eventCount: events.length };
+      if (parsed) {
+        // Copy gate: the model may only state dollar figures that
+        // are approved numbers, asking/repairs, or amounts already
+        // in the sanitized dossier (seller asks, buyer bids). Any
+        // other figure — an invented or unapproved trio — falls
+        // back to the honest server-built brief.
+        const allowed = new Set();
+        const addAmt = (v) => { if (Number(v) > 0) allowed.add(Math.round(Number(v))); };
+        if (numbers.stampable && numbers.pricingEvidence) {
+          addAmt(numbers.arv); addAmt(numbers.mao); addAmt(numbers.lao);
+          if (numbers.range) { addAmt(numbers.range.low); addAmt(numbers.range.high); }
+        }
+        addAmt(numbers.asking); addAmt(numbers.repairs);
+        for (const e of events) {
+          for (const m of String((e.title || '') + ' ' + (e.body || '')).matchAll(/\$([\d,]+)/g)) {
+            addAmt(m[1].replace(/,/g, ''));
+          }
+          if (e.meta && e.meta.amount) addAmt(e.meta.amount);
+        }
+        const stated = parsed.join(' ').match(/\$([\d,]+)/g) || [];
+        const clean = stated.every((t) => allowed.has(Number(t.replace(/[$,]/g, ''))));
+        if (clean) return { lines: parsed.map(redactTrioTextSafe(numbers)), source: 'gemini', model: result.model || null, eventCount: events.length };
+      }
     }
     return { lines: fallback, source: 'fallback', reason: (result && (result.status || result.error)) || 'unparseable', eventCount: events.length };
   } catch (e) {
@@ -485,7 +596,7 @@ async function voiceMemo(address, body, event) {
     meta: { extracted, proposed, status: 'pending', victoriaDraft },
   }, event);
   const alert = await lib.alertTroy({ address, phone: body.phone || '', title: '🎙️ Voice note needs your approval', preview: extracted.property_condition_notes || extracted.transcript }, event);
-  return { event: saved.event, extracted, source, alert };
+  return { event: sanitizeEvent(saved.event, address), extracted, source, alert };
 }
 async function voiceDecide(address, body, event) {
   const approve = body.decision === 'approve';
@@ -501,31 +612,38 @@ async function voiceDecide(address, body, event) {
     // Troy approving a repairs recalc does not mint ARV evidence:
     // headline only when the proposal carries server evidence for
     // the same ARV and MAO/LAO match the preserved tier formula.
+    // Troy approving a repairs recalc does not mint ARV evidence,
+    // and minted evidence is never mutated/re-issued at new
+    // repairs: approval re-derives fresh server evidence for the
+    // exact proposed LAO/repairs/address, or the numbers are
+    // withheld as SCREEN (trio stripped from the stored event).
     const check = recalc(p.arv, p.repairs);
-    const evidenceOk = !!(check && check.mao === Math.round(Number(p.mao))
-      && check.lao === Math.round(Number(p.lao))
-      && p.serverEvidence && Math.round(Number(p.serverEvidence.arv)) === Math.round(Number(p.arv)));
-    const meta = { arv: p.arv, repairs: p.repairs, mao: p.mao, lao: p.lao };
-    if (evidenceOk) {
-      // Evidence LAO was at the original repairs; re-issue the
-      // record at the approved repairs with the same ARV evidence.
-      meta.serverEvidence = Object.assign({}, p.serverEvidence,
-        { mao: p.mao, lao: p.lao, repairs: p.repairs });
-      meta.stampable = true;
-      meta.headlineProvenance = 'exact3';
-      meta.anchorCount = p.serverEvidence.anchorCount;
-    } else {
-      meta.screenOnly = true;
-      meta.requalificationRequired = true;
+    let gate = null;
+    if (check && check.mao === Math.round(Number(p.mao))
+        && check.lao === Math.round(Number(p.lao))) {
+      gate = await verifyServerOffer(address, Number(p.lao),
+        { repairs: p.repairs, isLot: !!(p.serverEvidence && p.serverEvidence.isLot) });
     }
+    const evidenceOk = !!(gate && gate.ok
+      && serverEvidenceValid(gate.evidence,
+        { arv: p.arv, mao: p.mao, lao: p.lao, repairs: p.repairs }, undefined, address));
+    const meta = evidenceOk
+      ? { arv: gate.evidence.arv, repairs: gate.evidence.repairs,
+          mao: gate.evidence.mao, lao: gate.evidence.lao,
+          serverEvidence: gate.evidence, stampable: true,
+          headlineProvenance: 'exact3', anchorCount: gate.evidence.anchorCount }
+      : { repairs: p.repairs, screenOnly: true,
+          requalificationRequired: true, pricingWithheld: true };
     const saved = await lib.appendEvent(address, {
       type: 'underwriting', source: 'olive',
       title: evidenceOk ? 'OLIVE recalc approved by Troy (approved ARV)'
-        : 'OLIVE recalc approved by Troy (SCREEN ARV — not approved)',
-      body: 'ARV ' + money(p.arv) + ' · repairs ' + money(p.repairs) + ' · MAO ' + money(p.mao) + ' · LAO ' + money(p.lao),
+        : 'OLIVE recalc approved by Troy (numbers withheld — not approved)',
+      body: evidenceOk
+        ? 'ARV ' + money(meta.arv) + ' · repairs ' + money(meta.repairs) + ' · MAO ' + money(meta.mao) + ' · LAO ' + money(meta.lao) + ' (approved)'
+        : 'Underwriting numbers withheld — not server-approved (SCREEN).',
       meta,
     }, event);
-    underwriting = saved.event;
+    underwriting = sanitizeEvent(saved.event, address);
   }
   await lib.alertTroy({ address, title: 'Voice note ' + status + ' by Troy', preview: ev.title }, event);
   return { decided: true, status, underwriting };
@@ -571,7 +689,11 @@ async function runCeoAudit(event, opts) {
       const d = await readJson(s, 'deal:' + id);
       if (!d) continue;
       const offers = await readJson(s, 'deal:' + id + ':offers');
-      deals.push({ id, address: d.address || '', asking: d.askingPrice || null, arv: d.arv || null,
+      const arvApproved = Number(d.arv) > 0
+        && require('./cc-offer-loi.js').evidenceComplete(d.pricingEvidence,
+          { address: d.address, arv: Math.round(Number(d.arv)) });
+      deals.push({ id, address: d.address || '', asking: d.askingPrice || null,
+        arv: arvApproved ? d.pricingEvidence.arv : null, arvWithheld: Number(d.arv) > 0 && !arvApproved,
         repairs: d.estRepairs || null, createdAt: d.createdAt || d.updatedAt || 0,
         offers: Array.isArray(offers) ? offers : [] });
     }
@@ -613,7 +735,7 @@ async function runCeoAudit(event, opts) {
   const accuracy = [];
   for (const d of deals) {
     const bids = allActs.filter((a) => a.addressKey === lib.dossierKey(d.address) && a.kind === 'bid' && a.amount > 0);
-    if (d.arv || bids.length) accuracy.push(d.address + ': OLIVE/deal ARV ' + (money(d.arv) || 'none') + ', repairs ' + (money(d.repairs) || 'none')
+    if (d.arv || d.arvWithheld || bids.length) accuracy.push(d.address + ': ' + (d.arv ? 'approved ARV ' + money(d.arv) : 'ARV withheld (not approved)') + ', repairs ' + (money(d.repairs) || 'none')
       + ', asking ' + (money(d.asking) || 'none') + ', buyer bids ' + (bids.length ? bids.map((b) => money(b.amount)).join('/') : 'none yet')
       + (bids.length && d.asking ? ' — strike vs asking ' + money(Math.max.apply(null, bids.map((b) => b.amount)) - d.asking) : ''));
   }
@@ -676,33 +798,41 @@ exports.handler = async (event) => {
         if (body.type === 'underwriting' && Number(meta.arv) > 0 && Number(meta.lao) > 0) {
           const gate = await verifyServerOffer(address, Number(meta.lao),
             { repairs: meta.repairs, isLot: meta.isLot === true });
-          if (gate && gate.ok && Math.round(Number(gate.evidence.arv)) === Math.round(Number(meta.arv))
-              && Math.round(Number(gate.evidence.mao)) === Math.round(Number(meta.mao))) {
+          if (gate && gate.ok
+              && serverEvidenceValid(gate.evidence, meta, undefined, address)) {
+            meta.arv = gate.evidence.arv;
+            meta.mao = gate.evidence.mao;
+            meta.lao = gate.evidence.lao;
             meta.serverEvidence = gate.evidence;
             meta.stampable = true;
             meta.headlineProvenance = 'exact3';
             meta.anchorCount = gate.evidence.anchorCount;
           } else {
+            for (const k of ['arv','mao','lao','range','comps','basis','confidence']) delete meta[k];
             meta.screenOnly = true;
             meta.requalificationRequired = true;
+            meta.pricingWithheld = true;
             meta.offerGateCode = (gate && gate.code) || 'comps_unavailable';
           }
         } else if (body.type === 'underwriting') {
+          for (const k of ['arv','mao','lao','range','comps','basis','confidence']) delete meta[k];
           meta.screenOnly = true;
           meta.requalificationRequired = true;
+          meta.pricingWithheld = true;
         }
         input = { type: body.type, source: body.source, title: body.title, body: body.body, meta, at: body.at, id: body.id };
       }
       const saved = await lib.appendEvent(address, input, event);
       let alert = null;
+      const safeEvent = sanitizeEvent(saved.event, address);
       if (!saved.deduped) {
         alert = await lib.alertTroy({
           address, phone: body.phone || '', market: body.market || '',
-          title: saved.event.title, preview: saved.event.body,
+          title: safeEvent.title, preview: safeEvent.body,
           url: body.phone ? '/conversations.html?thread=' + encodeURIComponent(phoneKey(body.phone)) : '/conversations.html',
         }, event);
       }
-      return ok({ ok: true, event: saved.event, deduped: saved.deduped, alert });
+      return ok({ ok: true, event: safeEvent, deduped: saved.deduped, alert });
     }
 
     if (body.action === 'link-phone') {
@@ -773,7 +903,7 @@ exports.handler = async (event) => {
     if (body.action === 'audit-latest') {
       let latest = null;
       try { latest = await readJson(store('cc-ceo-audit', event), 'latest'); } catch (e) { latest = null; }
-      return ok({ ok: true, audit: latest });
+      return ok({ ok: true, audit: sanitizeAudit(latest) });
     }
     if (body.action === 'delete-event') {
       const r = await lib.deleteEvent(address, String(body.id || ''), event);
@@ -791,6 +921,6 @@ exports._test = {
   setRouter(r) { deps.router = r || null; },
   setGeminiAudio(fn) { deps.geminiAudio = fn || null; },
   setVerifyOffer(fn) { deps.verifyOffer = fn || null; },
-  recalc, parseVoiceJson, voiceMemo, voiceDecide, sopAsk, sopRole, runCeoAudit, serverEvidenceValid,
+  recalc, parseVoiceJson, voiceMemo, voiceDecide, sopAsk, sopRole, runCeoAudit, serverEvidenceValid, sanitizeEvent, sanitizeAudit, redactTrioText,
   reset() { deps.stores = {}; deps.router = null; deps.geminiAudio = null; deps.verifyOffer = null; deps.geminiHandler = null; },
 };

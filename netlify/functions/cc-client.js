@@ -20,6 +20,7 @@ const lib = require('./telnyx-lib');
 const appointmentsDefault = require('./cc-appointments');
 const slots = require('./cc-slots');
 const freshness = require('./cc-evidence-freshness');
+const staleTrio = require('./cc-stale-trio');
 
 const CONV_STORE = 'cc-conversations';
 const ENROLL_STORE = 'cc-enrollments';
@@ -285,9 +286,9 @@ const PRICED_VERIFIED_TAGS = ['priced-verified', 'listing-verified', 'listing ve
 // source + actor + evidence + checkedAt) with the verified/stampable
 // flags set by that stamp path — and, when a full pricingEvidence
 // record is present (cc-offer-loi stampable exact3), its numbers
-// must match the pricing trio exactly. SCREEN numbers stay visible
-// as screenPricing for internal display; they never reach the bot
-// as offerable customFields/tags.
+// must match the pricing trio exactly. Server gate: SCREEN trio is
+// stripped from every return (screenPricing always null) — stored
+// numbers never display/copy/export or reach the bot unapproved.
 const UNTRUSTED_PRICING_SOURCES = ['manual', 'import', 'stored', 'legacy',
   'unknown', 'dashboard', 'panel', 'csv', 'list-import'];
 // r13-C: provenance is evidence-backed only while FRESH — one
@@ -338,18 +339,26 @@ function pricingEvidenceMatches(ev, pricing, expected) {
   if (expected) {
     if (typeof expected.isLot === 'boolean' && ev.isLot !== expected.isLot) return false;
     if (expected.repairs != null && Math.round(Number(ev.repairs)) !== Math.round(Number(expected.repairs))) return false;
-    if (expected.address && houseNumberOf(expected.address)
-        && houseNumberOf(ev.propertyAddress) !== houseNumberOf(expected.address)) return false;
+    if (expected.address && houseNumberOf(expected.address)) {
+      const offerLoi = require('./cc-offer-loi.js');
+      const match = offerLoi.streetTokens(expected.address).length
+        ? offerLoi.addressesMatch(ev.propertyAddress, expected.address)
+        : houseNumberOf(ev.propertyAddress) === houseNumberOf(expected.address);
+      if (!match) return false;
+    }
   }
   return true;
 }
 // rec = enrollment record. True only on evidence-backed stamp.
 function recordPricingVerified(rec, pricing, nowMs) {
   if (!rec || rec.pricingVerified !== true || rec.listingVerified !== true) return false;
+  if (staleTrio.approvalRevoked(rec) || staleTrio.verdictBlocks(rec)) return false; // r15 revoked/SCREEN verdict
   if (rec.pricingStampable !== true && rec.stampable !== true) return false;
   if (!evidenceBackedProvenance(rec.pricingProvenance, nowMs)) return false;
   // r13-B: provenance-only / stored / cache records are NOT verified.
-  if (!pricingEvidenceMatches(rec.pricingEvidence, pricing, { nowMs })) return false;
+  const recAddr = rec.address1 || rec.address || rec.pricingAddress || '';
+  if (!pricingEvidenceMatches(rec.pricingEvidence, pricing,
+    { nowMs, address: recAddr || undefined })) return false;
   return true;
 }
 
@@ -461,7 +470,24 @@ function pricingAddressMatches(rec, asserted) {
   const a = core(want), b = core(have);
   if (!a.length || !b.length || a[0] !== b[0]) return false;
   const short = a.length <= b.length ? a : b, long = a.length <= b.length ? b : a;
-  return short.every((w, i) => long[i] === w);
+  if (!short.every((w, i) => long[i] === w)) return false;
+  /* r14 city/state/ZIP identity: same street in another city/state/ZIP
+     is a different house — never stamp its pricing on this contact. */
+  const zipOf = (s) => (String(s || '').match(/\b(\d{5})(?:-\d{4})?\b/) || [])[1] || '';
+  const wz = zipOf(want); const hz = zipOf(have);
+  if (wz && hz && wz !== hz) return false;
+  const parts = want.split(',').map((x) => x.trim()).filter(Boolean);
+  if (parts.length >= 2 && rec && rec.city) {
+    const wc = parts[1].toLowerCase().replace(/[^a-z ]/g, ' ').split(/\s+/).filter(Boolean).join(' ');
+    const hc = String(rec.city).toLowerCase().replace(/[^a-z ]/g, ' ').split(/\s+/).filter(Boolean).join(' ');
+    if (wc && hc && wc !== hc && !/^[a-z]{2}$/.test(wc)) return false;
+  }
+  if (parts.length >= 3 && rec && rec.state) {
+    const ws = ((parts.slice(2).join(' ').match(/\b([A-Za-z]{2})\b/) || [])[1] || '').toUpperCase();
+    const hs = String(rec.state).trim().toUpperCase();
+    if (ws && /^[A-Z]{2}$/.test(hs) && ws !== hs) return false;
+  }
+  return true;
 }
 
 class CcClient {
@@ -666,8 +692,8 @@ class CcClient {
       };
       // r13: offerable trio + verified tags reach the bot ONLY on
       // evidence-backed stamp. Manual/import/stored/SCREEN pricing
-      // is withheld from customFields (ballpark/counter/verified
-      // all read null) and rides as screenPricing for display.
+      // is withheld from customFields and stripped from the return
+      // entirely (screenPricing null, requalification flagged).
       const pricingVerified = recordPricingVerified(rec, pricing, this._now());
       const evidenceFreshness = freshness.approvalFreshness(
         (rec.pricingEvidence && rec.pricingEvidence.checkedAt)
@@ -704,7 +730,7 @@ class CcClient {
         pricingRepairs: pricingVerified && rec.pricingEvidence ? Number(rec.pricingEvidence.repairs) : null,
         pricingEvidenceExpired: !pricingVerified && evidenceFreshness.reason === 'expired',
         pricingEvidenceExpiresAt: evidenceFreshness.expiresAt,
-        screenPricing: pricingVerified ? null : pricing,
+        screenPricing: null,
         requalificationRequired: !pricingVerified
           && (pricing.arv != null || pricing.mao != null || pricing.lao != null),
       };
@@ -801,7 +827,7 @@ class CcClient {
     const { es, rec } = await this._ensureEnrollment(key, event);
     const assertedAddr = (pricing && (pricing.address || pricing.propertyAddress)) || '';
     if (!pricingAddressMatches(rec, assertedAddr)) {
-      return { id: key, pricing: rec.pricing || null, pricingVerified: false,
+      return { id: key, pricing: null, pricingVerified: false,
         refused: 'property-mismatch', screen: true };
     }
     if (assertedAddr) rec.pricingAddress = String(assertedAddr).slice(0, 200);
@@ -817,10 +843,10 @@ class CcClient {
     const repairs = pricing && pricing.repairs != null && Number.isFinite(Number(pricing.repairs))
       ? Math.round(Number(pricing.repairs)) : null;
     if (isLot && repairs !== 0) complete = false;
-    // Display pricing merges for the panel; `supplied` alone decides verification.
-    const cur = (rec.pricing && typeof rec.pricing === 'object') ? rec.pricing : {};
-    const next = { ...cur, ...supplied };
-    rec.pricing = next;
+    // r15 stale-trio: supplied numbers are NOT merged into storage
+    // unless the fresh server re-derivation below approves them.
+    // A SCREEN outcome blanks the previously stored trio. `supplied`
+    // alone decides verification.
 
     let evidence = null;
     if (complete && assertedAddr) {
@@ -844,6 +870,7 @@ class CcClient {
     }
 
     if (evidence) {
+      delete rec.valuationVerdict; delete rec.pricingVerdict;
       rec.pricing = { ...supplied };
       rec.pricingEvidence = evidence;
       rec.pricingProvenance = evidence.provenance;
@@ -861,7 +888,9 @@ class CcClient {
       return { id: key, pricing: { ...supplied }, pricingVerified: true, pricingEvidence: evidence };
     }
 
-    // SCREEN stamp: display numbers only, never verified, never sendable.
+    // SCREEN stamp: never verified, never sendable, never stored.
+    // Blank the old trio so it cannot reappear anywhere.
+    staleTrio.blankStoredTrio(rec, 'screen-stamp');
     rec.pricingEvidence = null;
     rec.pricingProvenance = {
       source: 'stored', actor: 'cc-client-stampPricing',
@@ -880,7 +909,7 @@ class CcClient {
     }
     rec.updatedAt = this._now();
     await writeJson(es, key, rec);
-    return { id: key, pricing: next, pricingVerified: false,
+    return { id: key, pricing: null, pricingVerified: false,
       refused: complete ? 'unapproved-evidence' : 'incomplete-pricing',
       screen: true, requalificationRequired: true };
   }

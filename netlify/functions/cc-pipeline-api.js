@@ -36,6 +36,7 @@
 // zero board and never a silently short count.
 'use strict';
 const ccAuth = require('./cc-auth');
+const staleTrio = require('./cc-stale-trio');
 let blobs = null;
 try { blobs = require('@netlify/blobs'); } catch (e) { blobs = null; }
 
@@ -258,7 +259,7 @@ function publicAppt(r) {
 //     will not parse at all is the one exception: it can never
 //     succeed on retry, so it is left out and reported in
 //     `truncated`, which keeps the plain warning on screen.
-const SNAPSHOT_V = 2; // v2: thread summaries carry address1/address
+const SNAPSHOT_V = 3; // v3: r15 stale-trio — summaries carry trio only while approved; v2 snapshots may hold stale trio, invalidated
 async function listEntries(s, prefix) {
   const r = prefix ? await s.list({ prefix }) : await s.list();
   return ((r && (r.blobs || r.keys)) || [])
@@ -306,8 +307,11 @@ function pickKeys(src, keys) {
   if (src && typeof src === 'object') for (const k of keys) if (src[k] !== undefined) out[k] = src[k];
   return out;
 }
-function trimPricing(p) {
-  return p && typeof p === 'object' ? pickKeys(p, ['arv', 'mao', 'lao', ...FACT_KEYS]) : undefined;
+function trimPricing(p, approved) {
+  // r15 stale-trio: snapshot/index summaries keep lot/house facts
+  // always, trio ONLY while approval is verified+fresh+unrevoked.
+  if (!p || typeof p !== 'object') return undefined;
+  return pickKeys(p, approved ? ['arv', 'mao', 'lao', ...FACT_KEYS] : FACT_KEYS);
 }
 // Board-ready summaries: exactly the fields buildBoardFrom reads,
 // nothing inferred. If buildBoardFrom learns a new field, add it
@@ -316,14 +320,15 @@ function summarizeEnrollment(r, key) {
   const out = pickKeys(r, ['key', 'phone', 'name', 'address1', 'address', 'city', 'state', 'postalCode', 'zip',
     'market', 'stage', 'status', 'stub', 'tags', 'dnd', 'sealedAt', 'sealReason', 'dndChannels',
     'lat', 'latitude', 'lng', 'longitude', 'sentAt', 'updatedAt', 'enrolledAt', 'createdAt', ...FACT_KEYS]);
-  const p = trimPricing(r.pricing); if (p && Object.keys(p).length) out.pricing = p;
+  const p = trimPricing(r.pricing, staleTrio.pricingApprovedOf(r)); if (p && Object.keys(p).length) out.pricing = p;
+  if (staleTrio.pricingApprovedOf(r)) { out.pricingVerified = true; out.listingVerified = true; out.pricingProvenance = staleTrio.scrubProvenance(r.pricingProvenance); }
   if (!out.key) out.key = key;
   return out;
 }
 function summarizeThread(t, key) {
   const out = pickKeys(t, ['key', 'phone', 'name', 'market', 'address1', 'address', 'city', 'state', 'postalCode', 'zip',
     'archived', 'dnd', 'updatedAt', ...FACT_KEYS]);
-  const p = trimPricing(t.pricing); if (p && Object.keys(p).length) out.pricing = p;
+  const p = trimPricing(t.pricing, false); if (p && Object.keys(p).length) out.pricing = p; // thread trio has no evidence: never carried
   if (!out.key) out.key = key;
   // Inbound proof + its newest time are all the board reads from the
   // messages; message bodies never enter the snapshot.
@@ -556,9 +561,11 @@ function buildBoardFrom(data, nowMs) {
       state: str(rec && rec.state) || str(thread && thread.state),
       zip: str(rec && (rec.postalCode || rec.zip)) || str(thread && (thread.postalCode || thread.zip)),
       market: normalizeMarket((rec && rec.market) || (thread && thread.market)),
-      ...(num(p.arv) ? { arv: num(p.arv) } : {}),
-      ...(num(p.mao) ? { mao: num(p.mao) } : {}),
-      ...(num(p.lao) ? { lao: num(p.lao) } : {}),
+      // r15 stale-trio: board trio only from an approved record;
+      // expired/revoked/SCREEN stored numbers never seed a deal.
+      ...(staleTrio.pricingApprovedOf(rec) && num(p.arv) ? { arv: num(p.arv) } : {}),
+      ...(staleTrio.pricingApprovedOf(rec) && num(p.mao) ? { mao: num(p.mao) } : {}),
+      ...(staleTrio.pricingApprovedOf(rec) && num(p.lao) ? { lao: num(p.lao) } : {}),
       ...(propertyType ? { propertyType } : {}),
       ...(bags.some((b) => b.isLot === true) ? { isLot: true } : {}),
       ...(lotAcres ? { lotAcres } : {}),
@@ -722,7 +729,7 @@ function buildBoardFrom(data, nowMs) {
   const closedDeals = all.filter((d) => d.stageId === 'closed');
   const uc = all.filter((d) => d.stageId === 'under-contract');
   return {
-    ok: true, updatedAt: new Date(nowMs).toISOString(), dateEt: today, source: 'command-center',
+    ok: true, staleTrioCleared: true, updatedAt: new Date(nowMs).toISOString(), dateEt: today, source: 'command-center',
     markets: ACTIVE_MARKETS, stages: STAGES, deals: shown,
     counts: { total: all.length, byStage, byMarket, newLeadShown: Math.min(newLeads.length, NEW_LEAD_CAP), newLeadTotal: newLeads.length },
     bookedToday: { count: booked.length, names: booked.map((a) => a.name).filter(Boolean), appointments: booked },
@@ -739,7 +746,7 @@ async function buildBoard(event, opts) {
   const stageS = makeStore('cc-deal-stages', event);
   if (!(opts && opts.fresh)) {
     const c = await readJson(stageS, 'board-cache');
-    if (c && c.payload && nowMs - c.at < CACHE_MS && c.payload.dateEt === etDate(nowMs)) { memCache = c; return { ...c.payload, cached: true }; }
+    if (c && c.payload && c.payload.staleTrioCleared === true && nowMs - c.at < CACHE_MS && c.payload.dateEt === etDate(nowMs)) { memCache = c; return { ...c.payload, cached: true }; } // pre-r15 cache may hold stale trio: never serve
   }
   if (!storeFactory) {
     // First signed-in board load also runs the one-time legacy
@@ -761,7 +768,11 @@ async function buildBoard(event, opts) {
     payload = await scanInFlight;
   } catch (e) {
     const c = memCache || await readJson(stageS, 'board-cache');
-    if (c && c.payload) return { ...c.payload, stale: true, staleReason: String(e.message || e).slice(0, 120) };
+    if (c && c.payload) {
+      const payload = c.payload.staleTrioCleared === true ? c.payload
+        : { ...c.payload, deals: (c.payload.deals || []).map((d) => { const x = { ...d }; delete x.arv; delete x.mao; delete x.lao; return x; }) };
+      return { ...payload, stale: true, staleReason: String(e.message || e).slice(0, 120) };
+    }
     throw e;
   }
   if (boardGen !== genAtStart) {
@@ -893,6 +904,6 @@ module.exports = { handler: exports.handler, buildBoard, buildBoardFrom, blockin
 module.exports._test = {
   setStoreFactory(fn) { storeFactory = fn || null; memCache = null; },
   setNow(fn) { nowFn = fn || (() => Date.now()); memCache = null; },
-  parseMs, etDate, isJunk, normalizeMarket, publicAppt, loadRecords,
+  parseMs, etDate, isJunk, normalizeMarket, publicAppt, loadRecords, summarizeEnrollment, summarizeThread, trimPricing, SNAPSHOT_V,
   setScanBudgetMs(ms) { scanBudgetMs = ms == null ? 18000 : ms; },
 };

@@ -666,7 +666,8 @@ async function processSend(env, store, req, ctx) {
     }
     const crmLao = crmFieldNumber(contact, env.laoFieldId, ['lao']);
     if (crmLao !== null && Math.round(crmLao) !== offerAmount) {
-      return fail('offer_mismatch', `Offer figure $${offerAmount.toLocaleString('en-US')} does not match the LAO on the CRM contact ($${Math.round(crmLao).toLocaleString('en-US')}). Refusing to email a number that is not on the lead.`);
+      // Stored CRM trio is unapproved — never echoed in a response.
+      return fail('offer_mismatch', 'Offer figure does not match the LAO on the CRM contact. Refusing to email a number that is not on the lead.');
     }
     contactVerified = true;
   }

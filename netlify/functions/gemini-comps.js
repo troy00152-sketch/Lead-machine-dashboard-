@@ -93,7 +93,31 @@ async function subjectCountyLegal(address, event) {
   } catch (e) { return null; }
 }
 
-const MAX_SALES = 15; // closest 15 only — Dec 11 10:04 PM ET timeout: long prompt starved Netlify 26s
+const MAX_SALES = 15;
+/* Reproducibility (Dec 20): comp sets changed load-to-load from
+   input-order tie-breaks (stable sort kept upstream fetch order)
+   and continuous Date.now() age weights/boundaries. Every pricing
+   sort now ends in a total order (anchorTie), and pricing age is
+   measured at the ET effective date (noon UTC of the ET day, the
+   same day the shared cache keys on) — same inputs, same set and
+   same ARV all day, any surface, any fetch order. Formulas and
+   thresholds unchanged. */
+function effectiveNowMs() { return Date.parse(etDay() + 'T12:00:00Z'); }
+function anchorTie(a, b) {
+  return String((a && a.address) || '').toLowerCase().localeCompare(String((b && b.address) || '').toLowerCase()) ||
+    ((Number(a && a.amount) || 0) - (Number(b && b.amount) || 0)) ||
+    String((b && b.date) || '').localeCompare(String((a && a.date) || '')) ||
+    (((a && a.distance) == null ? 999 : Number(a.distance)) - ((b && b.distance) == null ? 999 : Number(b.distance))) ||
+    ((Number(a && a.beds) || 0) - (Number(b && b.beds) || 0)) ||
+    ((Number(a && a.baths) || 0) - (Number(b && b.baths) || 0)) ||
+    ((Number(a && a.sqft) || 0) - (Number(b && b.sqft) || 0)) ||
+    String((a && (a.sourceRef || a.sourceRecordId || a.recordId || a.parcel || a.apn || a.mlsId || a.deedRef || a.sourceUrl || a.source)) || '')
+      .localeCompare(String((b && (b.sourceRef || b.sourceRecordId || b.recordId || b.parcel || b.apn || b.mlsId || b.deedRef || b.sourceUrl || b.source)) || ''));
+}
+function stableRowKey(x) {
+  return ['address','amount','date','beds','baths','sqft','distance','soldStatus','source','sourceRef','sourceUrl']
+    .map((f) => String((x && x[f]) == null ? '' : x[f]).toLowerCase()).join('|');
+} // closest 15 only — Dec 11 10:04 PM ET timeout: long prompt starved Netlify 26s
 // Dec 11 9:45 PM ET live failure (825 18th Pl SW): panel showed only
 // "unavailable right now". Root cause was budget starvation, not the
 // key: Pro+grounding takes 11s+ even on a trivial prompt (measured
@@ -411,7 +435,7 @@ function trimSales(sales) {
     const da = a.distance == null ? 999 : a.distance;
     const db = b.distance == null ? 999 : b.distance;
     if (da !== db) return da - db;
-    return String(b.date || '').localeCompare(String(a.date || ''));
+    return String(b.date || '').localeCompare(String(a.date || '')) || anchorTie(a, b);
   }).slice(0, MAX_SALES);
 }
 // First successful racer wins; failures wait for the other racer.
@@ -597,7 +621,7 @@ function gateListing(listing, subjectAddress, mode) {
       label: 'Listing not checked — hand-check before offering' };
   }
   const l = listing;
-  const active = l && ['active', 'pending', 'listed', 'for sale', 'forsale'].indexOf(l.status) >= 0;
+  const active = l && ['active', 'pending', 'contingent', 'listed', 'for sale', 'forsale', 'under contract', 'coming soon'].indexOf(l.status) >= 0; /* r15: contingent/under-contract = listed PASS, never not-found */
   if (!l || !l.found || !active || !exactAddressMatch(l.address, subjectAddress)
       || !l.price || !(l.mls || l.source || l.sourceUrl)) {
     return { status: 'not-found', listed: false,
@@ -690,7 +714,7 @@ function guardRead(read, subjectAddress, sales, opts){
       if(b.beds==null||b.baths==null)miss.push('bed/bath');
       if(!b.sqft)miss.push('sqft');
       if(miss.length){dropped.push(b.address+' (unverifiable anchor — missing '+miss.join('/')+', rejected)');return;}
-      const ageMo=(Date.now()-Date.parse(b.date+'T12:00:00Z'))/2629800000;
+      const ageMo=(effectiveNowMs()-Date.parse(b.date+'T12:00:00Z'))/2629800000;
       const maxAgeMo=opts.allowWidenedArea?36:12; /* round7 fresh widen labeled to 36mo, same as deterministic widen */ if(!(ageMo>=-1&&ageMo<=maxAgeMo)){dropped.push(b.address+' (sale date outside '+maxAgeMo+' mo — rejected)');return;} if(ageMo>12)b.widenedTime=true;
       if(ageMo>6)b.widenedTime=true;
       const sZip=(String(subjectAddress||'').match(/\b(\d{5})\b/)||[])[1];
@@ -715,7 +739,7 @@ function guardRead(read, subjectAddress, sales, opts){
   // 1.92x — not one cluster): drop farthest-from-median extreme,
   // repeat. Result <3 anchors -> widen, never cache/headline.
   for(let guard=0;guard<3&&kept.length>=3;guard++){
-    const sorted=kept.slice().sort((a,b)=>Number(a.amount)-Number(b.amount));
+    const sorted=kept.slice().sort((a,b)=>(Number(a.amount)-Number(b.amount))||anchorTie(a,b));
     const lo=Number(sorted[0].amount)||0, hi=Number(sorted[sorted.length-1].amount)||0;
     if(!(lo>0&&hi>1.45*lo))break;
     const med=medianNum(sorted.map(b=>Number(b.amount)));
@@ -733,7 +757,7 @@ function guardRead(read, subjectAddress, sales, opts){
   // High-outlier screen vs renovated cluster (repeat: dropping the
   // top can expose the next).
   for(let guard=0;guard<3&&kept.length>=2;guard++){
-    const sorted=kept.slice().sort((a,b)=>Number(a.amount)-Number(b.amount));
+    const sorted=kept.slice().sort((a,b)=>(Number(a.amount)-Number(b.amount))||anchorTie(a,b));
     const med=medianNum(sorted.map(b=>Number(b.amount)));
     const top=sorted[sorted.length-1], next=sorted[sorted.length-2];
     const topAmt=Number(top.amount)||0, nextAmt=Number(next.amount)||0;
@@ -850,10 +874,9 @@ function mergeAnchorPool(reads) {
        must never replace the evidence-carrying copy in any pool. */
     const score = x => ['date','beds','baths','sqft','sourceUrl'].filter(f => x[f] != null && x[f] !== '').length +
       2 * ['soldStatus','source','sourceRef'].filter(f => x[f] != null && x[f] !== '').length;
-    if (!prev || score(b) > score(prev)) seen.set(k, b);
+    if (!prev || score(b) > score(prev) || (score(b) === score(prev) && stableRowKey(b) < stableRowKey(prev))) seen.set(k, b);
   }));
-  return [...seen.values()].sort((a, b) =>
-    String(a.address).localeCompare(String(b.address)) || ((a.amount || 0) - (b.amount || 0)));
+  return [...seen.values()].sort(anchorTie);
 }
 /* Round8 Gemini credit exhaustion (live Dec17: RESOURCE_EXHAUSTED
    prepayment depleted blanked fresh Ya/Pauline): exhaustion is a
@@ -872,7 +895,7 @@ async function tryGrounding(apiKey, prompt, deadline, shortPrompt) {
   const wave1 = await Promise.all(GROUNDING_ATTEMPTS.map((att) =>
     groundingOne(apiKey, prompt, att, deadline, attempts, '').then((r) => r && Object.assign({ kind: 'grounding' }, r)).catch(() => null)));
   const reads1 = wave1.filter(Boolean);
-  let winner = reads1.slice().sort((a,b)=>((b.read.best3||[]).length-(a.read.best3||[]).length))[0] || null;
+  let winner = reads1.slice().sort((a,b)=>(((b.read.best3||[]).length-(a.read.best3||[]).length)) || String(a.model||'').localeCompare(String(b.model||'')) || stableRowKey((a.read.best3||[])[0]).localeCompare(stableRowKey((b.read.best3||[])[0])))[0] || null;
   let pool = mergeAnchorPool(reads1.map(r => r.read));
   if (winner && pool.length >= 3) return { read: Object.assign({}, winner.read, { best3: pool }), model: winner.model, sources: winner.sources, attempts };
   // Wave 2: short prompt, fast models, whatever budget remains.
@@ -907,14 +930,14 @@ const LISTING_ATTEMPTS = [
 ];
 function buildListingPrompt(address) {
   return [
-    'Use Google Search to check ONE thing: is this exact property currently listed for sale (active or pending on MLS / Zillow / Redfin / Realtor.com / Trulia)?',
+    'Use Google Search to check ONE thing: is this exact property currently listed for sale (active, pending or contingent on MLS / Zillow / Redfin / Realtor.com / Trulia)?',
     'EXACT ADDRESS: ' + address,
     'Search that exact address. A nearby, similar, or same-street address is NOT a hit — never report it.',
     'Report list price, MLS number, listed date, days on market, status, and source site/URL exactly as found for the exact address only.',
-    'If no exact-address active/pending listing is found, found=false. Sold/expired/withdrawn is not active — report its real status, never as listed.',
+    'If no exact-address active/pending/contingent listing is found, found=false. Sold/expired/withdrawn is not active — report its real status, never as listed.',
     'Never invent a listing, price, MLS number, or date.',
     'Reply with ONLY this JSON object, no markdown, no extra text:',
-    '{"found": <true|false>, "address": "<exact listing address or empty>", "status": "active|pending|sold|expired|withdrawn|unknown", "price": <number or null>, "mls": "<MLS number or empty>", "listDate": "<YYYY-MM-DD or empty>", "dom": <number or null>, "source": "<site name or empty>", "sourceUrl": "<URL or empty>"}',
+    '{"found": <true|false>, "address": "<exact listing address or empty>", "status": "active|pending|contingent|sold|expired|withdrawn|unknown", "price": <number or null>, "mls": "<MLS number or empty>", "listDate": "<YYYY-MM-DD or empty>", "dom": <number or null>, "source": "<site name or empty>", "sourceUrl": "<URL or empty>"}',
   ].join('\n');
 }
 function parseListingRead(text) {
@@ -1166,10 +1189,19 @@ function canonicalIdentity(subject) {
       county + '-county', state ? county + '-county-' + state : ''].filter((x) => x && x !== county))];
   };
   const street = normPart(stripUnitStreet(parts[0] || '')); /* #100 / Apt 4 never split canonical identity */
-  const city = normPart(parts[1] || '');
+  /* City/state as separate subject fields (contact record shape)
+     join the same canonical identity as the comma form — street-only
+     address + city/state fields used to key street-only/nozip and
+     re-roll its own comp set. Address-embedded values win. */
+  const city = normPart(parts[1] || (subject && subject.city) || '');
   let state = '';
   const tail = parts.slice(2).join(' ').trim();
   if (tail) { const t0 = STATE_ABBR[tail] || normPart(tail).split('-')[0] || ''; state = STATE_CODES.has(t0) ? t0 : ''; }
+  if (!state && subject && subject.state) {
+    const sf = String(subject.state).trim().toLowerCase();
+    const t1 = STATE_ABBR[sf] || normPart(sf).split('-')[0] || '';
+    state = STATE_CODES.has(t1) ? t1 : '';
+  }
   const county = normCounty((subject && subject.county) || '') ||
     COUNTY_BY_CITY[city + '-' + state] || 'nocounty';
   const facts = [subject && subject.beds != null ? subject.beds : '?',
@@ -1290,7 +1322,8 @@ async function compsCacheGet(event, subject) {
   }
   return null;
 }
-async function compsCacheSet(event, subject, payload) {
+async function compsCacheSet(event, subject, payloadIn) {
+  const payload = stripValuationApproval(payloadIn); /* approval never caches (r14) */
   if (!payload || payload.status !== 'ok' || !(+payload.arv > 0) || (payload.mao != null && payload.mao <= 0)) return { stored: false, existing: null };
   if (!payload.deterministic) return { stored: false, existing: null };
   const existing = await compsCacheGet(event, subject);
@@ -1600,8 +1633,8 @@ function anchorSetQuality(subject, det) {
   const exact3 = !!(anchors.length >= 3 && specsKnown && !widened && anchors.every(a =>
     Number(a.beds) === Number(subject.beds) && Number(a.baths) === Number(subject.baths) &&
     (!(subject.sqft > 0) || (a.sqft > 0 && Math.abs(a.sqft - subject.sqft) <= 0.25 * subject.sqft)) &&
-    a.date && (Date.now() - Date.parse(a.date + 'T12:00:00Z')) <= 365 * 864e5 &&
-    (Date.now() - Date.parse(a.date + 'T12:00:00Z')) >= -31 * 864e5) &&
+    a.date && (effectiveNowMs() - Date.parse(a.date + 'T12:00:00Z')) <= 365 * 864e5 &&
+    (effectiveNowMs() - Date.parse(a.date + 'T12:00:00Z')) >= -31 * 864e5) &&
     Math.max(...anchors.map(a => a.amount)) <= 1.45 * Math.min(...anchors.map(a => a.amount)));
   return { exact3, widened, specsKnown, anchorCount: anchors.length };
 }
@@ -1857,7 +1890,7 @@ function anchorWeight(subject, a) {
      Stable, order-independent. */
   let w = 1;
   if (a.distance != null) w *= 1 / (1 + Number(a.distance));
-  if (a.date) { const mo = Math.max(0, (Date.now() - Date.parse(a.date)) / (30.44 * 864e5)); w *= 1 / (1 + mo / 12); }
+  if (a.date) { const mo = Math.max(0, (effectiveNowMs() - Date.parse(a.date)) / (30.44 * 864e5)); w *= 1 / (1 + mo / 12); }
   if (subject && subject.sqft > 0 && a.sqft > 0) w *= 1 / (1 + Math.abs(a.sqft - subject.sqft) / subject.sqft);
   if (subject && subject.beds != null && a.beds != null) w *= 1 / (1 + 0.5 * Math.abs(Number(a.beds) - Number(subject.beds)));
   if (subject && subject.baths != null && a.baths != null) w *= 1 / (1 + 0.5 * Math.abs(Number(a.baths) - Number(subject.baths)));
@@ -1926,7 +1959,7 @@ function dropLowOutliers(rows) {
    (spread <=1.45, no gap) pass through untouched. */
 function clusterRetail(rows) {
   if (!rows || rows.length < 2) return rows;
-  const sorted = rows.slice().sort((a, b) => a.amount - b.amount);
+  const sorted = rows.slice().sort((a, b) => (a.amount - b.amount) || anchorTie(a, b));
   let gapAt = -1, gapRatio = 1.45;
   for (let i = 1; i < sorted.length; i++) {
     const ratio = sorted[i - 1].amount > 0 ? sorted[i].amount / sorted[i - 1].amount : 0;
@@ -2510,6 +2543,69 @@ function downgradeServedProvenance(payload) {
   }
   return payload;
 }
+/* r14 containment — canonical server approved flag. valuationApproved
+   is emitted ONLY on a fresh payload that meets the same evidence bar
+   cc-offer-loi requires for offers (stampable exact3, evidence-complete
+   anchors revalidated, >=3 anchors, no screen flags, consistent trio,
+   lot = >=3 verified sold land anchors + no residential inheritance,
+   not known-listed). Listing not-found remains the separate offer/send
+   gate in cc-offer-loi; a known-listed payload never approves. Seed
+   (2224), quarantine/headline-held (Hillside), thin/pool/manual reads
+   are Screen: flag false. Approval never caches: compsCacheSet stores
+   a stripped clone and every cached serve carries flag false. */
+const VALUATION_SCREEN_FLAGS = ['doNotStamp', 'thin', 'poolDerived', 'ownedFallback',
+  'poolAdjusted', 'closeMatchThin', 'headlineHeld', 'historicalHeadline',
+  'quarantineHold', 'noAnchor', 'manualEdit'];
+/* r15 LISTING BLOCK (server-side): any known live-listing signal on the
+   payload — listed/pass flag, or status/listingStatus active, pending,
+   contingent, listed, for-sale, under-contract, coming-soon (sold too:
+   seller no longer owns it) — blocks valuation approval outright.
+   'checking'/'not-checked'/missing does NOT block this evidence flag:
+   the parallel listing leg is still running and every display surface
+   (index/PI/conversations) withholds the trio until that leg resolves
+   not-found; cc-offer-loi independently requires not-found to offer. */
+const LISTING_BLOCK_STATUSES = ['active', 'pending', 'contingent', 'listed',
+  'for sale', 'for-sale', 'forsale', 'under contract', 'under-contract',
+  'coming soon', 'coming-soon', 'sold'];
+function listingBlocksApproval(listing) {
+  if (!listing || typeof listing !== 'object') return false;
+  if (listing.listed === true || listing.pass === true) return true;
+  return [listing.status, listing.listingStatus].some(v =>
+    LISTING_BLOCK_STATUSES.indexOf(String(v || '').trim().toLowerCase()) >= 0); /* either field blocks: not-found never shadows active */
+}
+function valuationApprovedFor(p) {
+  if (!p || p.status !== 'ok' || p.cached === true) return false;
+  const arv = Number(p.arv); const mao = Number(p.mao); const lao = Number(p.lao);
+  if (!(arv > 0) || !(mao > 0) || !(lao > 0) || lao > mao || mao > arv) return false;
+  if (p.stampable !== true || p.headlineProvenance !== 'exact3') return false;
+  if (p.exact3EvidenceComplete !== true) return false;
+  const anchorCount = Number(p.anchorCount != null ? p.anchorCount
+    : (Array.isArray(p.best3) ? p.best3.length : 0));
+  if (!(anchorCount >= 3)) return false;
+  for (const f of VALUATION_SCREEN_FLAGS) if (p[f]) return false;
+  if (typeof p.isLot !== 'boolean') return false;
+  if (p.repairs == null || !Number.isFinite(Number(p.repairs)) || Number(p.repairs) < 0) return false;
+  if (p.isLot && Number(p.repairs) !== 0) return false;
+  const subjAddr = p.subject && p.subject.address;
+  if (!subjAddr || !/^\d+\b/.test(String(subjAddr).trim())) return false;
+  if (!exact3EvidenceComplete(p.best3, subjAddr)) return false;
+  if (listingBlocksApproval(p.listing)) return false; /* r15 server-side: known active/pending/contingent/listed never approves */
+  if (p.isLot) {
+    const subj = p.subject || {};
+    if (Number(subj.beds) > 0 || Number(subj.baths) > 0) return false;
+    try {
+      const land = require('./cc-offer-loi.js').verifiedLandAnchors(p, subjAddr);
+      if (!land || land.length < 3) return false;
+    } catch (e) { return false; }
+  }
+  return true;
+}
+function stripValuationApproval(p) {
+  if (!p || typeof p !== 'object') return p;
+  const out = Object.assign({}, p);
+  delete out.valuationApproved; delete out.serverApproved; delete out.underwritingApproved;
+  return out;
+}
 function deterministicCompsInner(subject, sales, priorArv) {
   /* Deep audit Dec 16: subject itself (any address form), duplicate
      house, missing bed/bath legs, missing/future/stale dates and
@@ -2556,7 +2652,7 @@ function deterministicCompsInner(subject, sales, priorArv) {
   const cleanFed = fed.filter(r => !r.excluded && !r.distressed);
   const ppsf = medianNum((cleanFed.length ? cleanFed : fed)
     .filter(r => r.sqft > 0).map(r => r.amount / r.sqft));
-  const now = Date.now();
+  const now = effectiveNowMs();
   /* P0 TIER-STOP widening: first tier with >=3 anchors locks;
      wider tiers are context only and never reprice. Unknown
      subject legs: anchors must agree with each other (one
@@ -2566,8 +2662,9 @@ function deterministicCompsInner(subject, sales, priorArv) {
     const groups = new Map();
     rows.forEach(r => { const k = (r.beds == null ? '?' : r.beds) + '/' + (r.baths == null ? '?' : r.baths);
       if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
-    return [...groups.values()].sort((a, b) =>
-      (b.length - a.length) || (medianNum(a.map(r => r.amount)) - medianNum(b.map(r => r.amount))))[0] || [];
+    return [...groups.entries()].sort((a, b) =>
+      (b[1].length - a[1].length) || (medianNum(a[1].map(r => r.amount)) - medianNum(b[1].map(r => r.amount))) ||
+      String(a[0]).localeCompare(String(b[0])))[0]?.[1] || [];
   };
   /* EXACT-FIRST (Dec 19 Hillside): exact bed/bath (assumed 1 bath
      shown) anchors before exact-bed, before bed/bath distance —
@@ -2585,7 +2682,7 @@ function deterministicCompsInner(subject, sales, priorArv) {
     ((subject.beds != null && a.beds != null ? Math.abs(Number(a.beds) - Number(subject.beds)) : 0)
       - (subject.beds != null && b.beds != null ? Math.abs(Number(b.beds) - Number(subject.beds)) : 0)) ||
     (anchorWeight(subject, b) - anchorWeight(subject, a)) ||
-    (a.amount - b.amount) || String(a.address).localeCompare(String(b.address)));
+    (a.amount - b.amount) || anchorTie(a, b));
   /* 0033: pool entry never manufactures verification — fed-sale /
      verified wording ONLY when auditSaleEvidence passes on the row
      itself (sold status + price + identifiable source record). */
@@ -2655,7 +2752,7 @@ function deterministicCompsInner(subject, sales, priorArv) {
       const _med = medianNum(_verTier.map(r => r.amount));
       const _retail = _verTier.filter(r => !(_med > 0) || r.amount >= 0.5 * _med);
       rows = (_retail.length >= 3 ? _retail : _verTier).slice()
-        .sort((a,b)=>((a.distance==null?99:a.distance)-(b.distance==null?99:b.distance)) || String(b.date||'').localeCompare(String(a.date||'')))
+        .sort((a,b)=>((a.distance==null?99:a.distance)-(b.distance==null?99:b.distance)) || String(b.date||'').localeCompare(String(a.date||'')) || anchorTie(a,b))
         .slice(0, Math.max(3, rows.length));
     }
     /* Dec 20 30-state: price-gap cluster kept 3 units of one condo
@@ -2667,7 +2764,7 @@ function deterministicCompsInner(subject, sales, priorArv) {
         if (_seenRoots.has(root)) continue; _seenRoots.add(root); _dedup.push(r); }
       if (_dedup.length < 3) {
         const _others = _verTier.filter(r => !_seenRoots.has(_bldgRoot(r.address)) && !_dedup.includes(r))
-          .sort((a,b)=>((a.distance==null?99:a.distance)-(b.distance==null?99:b.distance)) || String(b.date||'').localeCompare(String(a.date||'')));
+          .sort((a,b)=>((a.distance==null?99:a.distance)-(b.distance==null?99:b.distance)) || String(b.date||'').localeCompare(String(a.date||'')) || anchorTie(a,b));
         for (const r of _others) { if (_dedup.length >= 3) break;
           _dedup.push(r); _seenRoots.add(_bldgRoot(r.address)); }
         if (_dedup.length >= 3) rows = _dedup;
@@ -2708,7 +2805,7 @@ function deterministicCompsInner(subject, sales, priorArv) {
     if (_verRetail.length >= 3) {
       const _pick = _pick3(_verRetail.slice().sort((a,b) =>
         ((a.distance==null?99:a.distance)-(b.distance==null?99:b.distance)) ||
-        String(b.date||'').localeCompare(String(a.date||''))));
+        String(b.date||'').localeCompare(String(a.date||'')) || anchorTie(a,b)));
       const _amts = _pick.map(r=>r.amount).sort((a,b)=>a-b);
       return { deterministic: true, thin: true, closeMatchThin: true, doNotStamp: true,
         tier: lockedTier ? lockedTier.tier : null, tierLabel: lockedTier ? lockedTier.label : null,
@@ -2767,13 +2864,14 @@ function deterministicCompsInner(subject, sales, priorArv) {
     const subjKey = (subject.beds != null && subject.baths != null) ? subject.beds + '/' + subject.baths : null;
     const clusterPool = (subjKey && groups.get(subjKey) && groups.get(subjKey).length)
       ? groups.get(subjKey)
-      : ([...groups.values()].sort((a, b) => (b.length - a.length) ||
-          (medianNum(a.map(r => r.amount)) - medianNum(b.map(r => r.amount))))[0] || []);
+      : ([...groups.entries()].sort((a, b) => (b[1].length - a[1].length) ||
+          (medianNum(a[1].map(r => r.amount)) - medianNum(b[1].map(r => r.amount))) ||
+          String(a[0]).localeCompare(String(b[0])))[0]?.[1] || []);
     /* Round3: widened cluster was anchored on the LOWEST sale
        (<=1.45x low), so a distressed low sale defined the cluster
        and retail sales were the outliers. Retail-gap cluster now. */
     const wCluster = clusterRetail(dropLowOutliers(clusterPool))
-      .slice().sort((a, b) => a.amount - b.amount);
+      .slice().sort((a, b) => (a.amount - b.amount) || anchorTie(a, b));
     /* Label honesty: verified ultra-widen reaches 120mo — a 2020 sale
        must not read as inside a 60mo widen. */
     const _wOldestMo = Math.max.apply(null, wCluster.slice(0, 3)
@@ -3023,6 +3121,21 @@ exports.handler = async (event) => {
 
   const subject = (body.subject && typeof body.subject === 'object') ? body.subject : {};
   subject.address = String(subject.address || body.address || '').slice(0, 200);
+  /* City/state/zip as separate fields (contact-record shape) join
+     the address server-side: street-only + city/state used to miss
+     county evidence (state unrecognized), legal lookup, and the
+     canonical cache identity every other surface keys on. Only
+     fills what the address itself lacks; never overrides it. */
+  subject.city = String(subject.city || body.city || '').replace(/[^A-Za-z .'-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || null;
+  const _stRaw = String(subject.state || body.state || '').trim().toLowerCase();
+  subject.state = (STATE_ABBR_ALL[_stRaw] || (STATE_CODES.has(_stRaw) ? _stRaw : '')).toUpperCase() || null;
+  subject.zip = String(subject.zip || subject.postalCode || body.zip || body.postalCode || '').replace(/\D/g, '').slice(0, 5) || null;
+  if (subject.address && !/,/.test(subject.address) && (subject.city || subject.state)) {
+    subject.address = subject.address + (subject.city ? ', ' + subject.city : '') +
+      (subject.state ? ', ' + subject.state : '') + (subject.zip ? ' ' + subject.zip : '');
+  } else if (subject.address && subject.zip && !/\b\d{5}(?:-\d{4})?\b/.test(subject.address)) {
+    subject.address = subject.address + ' ' + subject.zip;
+  }
   if (!subject.address) return json(400, corsHeaders, { status: 'error', error: 'Body needs subject.address' });
   subject.beds = num(subject.beds); subject.baths = num(subject.baths);
   subject.sqft = num(subject.sqft); subject.yearBuilt = num(subject.yearBuilt);
@@ -3111,7 +3224,7 @@ exports.handler = async (event) => {
        against the function budget (Welverly NOT FOUND). */
     const legalPromise = subjectCountyLegal(subject.address, event).catch(() => null);
     const evidencePromise = (countyEvidence && process.env.CC_COUNTY_EVIDENCE_OFF !== '1')
-      ? Promise.race([countyEvidence.evidenceFor({ address: subject.address }, null, event).catch(() => null),
+      ? Promise.race([countyEvidence.evidenceFor({ address: subject.address, city: subject.city || '', state: subject.state || '', zip: subject.zip || '', county: subject.county || '' }, null, event).catch(() => null),
           new Promise(r => setTimeout(() => r(null), 17000))]) : Promise.resolve(null);
     const room = await canonicalFromDealRoom(event, subject.address);
     if (room && room.address && !/\b\d{5}(?:-\d{4})?\b/.test(subject.address)) {
@@ -3205,7 +3318,7 @@ exports.handler = async (event) => {
         if (lc && lc.listing) lockedHit = Object.assign({}, lockedHit, { listing: lc.listing }); } catch (e) {}
       const repC = lockedHit.isLot ? 0 : repairs;
       const mathC = offerMath(lockedHit.arv, repC);
-      return json(200, corsHeaders, Object.assign({}, lockedHit, { cached: true, sharedCache: true, repairs: repC, mao: mathC.mao, lao: mathC.lao, spread: mathC.spread, tier: mathC.tier, tierLabel: mathC.tierLabel }));
+      return json(200, corsHeaders, Object.assign({}, stripValuationApproval(lockedHit), { cached: true, valuationApproved: false, sharedCache: true, repairs: repC, mao: mathC.mao, lao: mathC.lao, spread: mathC.spread, tier: mathC.tier, tierLabel: mathC.tierLabel }));
     }
     /* Troy's only assumed fact: 1 bath when baths ALONE is missing,
        shown assumed — exact screen must not blank on it. */
@@ -3435,6 +3548,7 @@ exports.handler = async (event) => {
     if (histHeadline && !established) payload.historicalHeadline = histHeadline;
     try { const lc = await listingCacheGet(event, subject); if (lc && lc.listing) payload.listing = lc.listing; } catch (e) {}
     payload.cachedAt = Date.now();
+    payload.valuationApproved = valuationApprovedFor(payload); /* r14 canonical flag, fresh only */
     payload.anchorPool = det.best3 || [];
     const cacheRes = await compsCacheSet(event, subject, payload);
     if (cacheRes && cacheRes.existing) {
@@ -3443,7 +3557,7 @@ exports.handler = async (event) => {
       const hit2 = await lockCachedPayload(event, subject, cacheRes.existing, opts, room);
       const rep2 = hit2.isLot ? 0 : repairs;
       const math2 = offerMath(hit2.arv, rep2);
-      return json(200, corsHeaders, Object.assign({}, hit2, { cached: true, sharedCache: true, repairs: rep2, mao: math2.mao, lao: math2.lao, spread: math2.spread, tier: math2.tier, tierLabel: math2.tierLabel }));
+      return json(200, corsHeaders, Object.assign({}, stripValuationApproval(hit2), { cached: true, valuationApproved: false, sharedCache: true, repairs: rep2, mao: math2.mao, lao: math2.lao, spread: math2.spread, tier: math2.tier, tierLabel: math2.tierLabel }));
     }
     return json(200, corsHeaders, payload);
   }
@@ -3569,6 +3683,7 @@ exports.handler = async (event) => {
     note: 'Gemini second read — shown alongside Troy\'s stamped tier MAO/LAO, which stays the system of record. Nothing here overwrites stamped numbers.',
     doNotStamp: noAnchor, noAnchor, sharedCache: true, cached: false,
   };
+  payload.valuationApproved = valuationApprovedFor(payload); /* r14: fed/grounding read is Screen unless evidence bar met */
   payload.auditTrail = canonicalAuditTrail(subject, read, sales, dropped);
   attachFactorBreakdowns(payload, subject, sales);
   payload.selectionExplanation = payload.auditTrail.selectionExplanation;
@@ -3577,4 +3692,4 @@ exports.handler = async (event) => {
   return json(200, corsHeaders, payload);
 };
 
-exports._test = { propertyClassOf, compQualification, saleClassification, trustedSaleSource, payloadAnchorsRevalidate, freezePayloadValid, guardRead, verifiedSelectedDistinct, distinctAnchors, attachFactorBreakdowns, canonicalAuditTrail, auditSaleEvidence, compEvidenceClass, compFactorBreakdown, compMissingFactors, compMarketContext, compSelectionExplanation, COMP_EVIDENCE_LABEL, exact3EvidenceComplete, isTroyEditRecord, provenanceClaimTrusted, historicalHeadline, downgradeServedProvenance, ensureCanonicalAudit, auditAddrKey, subjectVerificationFor, priorVerifiedFacts, ENGINE_VERSION, cachePayloadValid, canonicalIdentity, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, canonicalFreezeKeys, canonicalFreezeGet, freezePayloadValid, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, parseCityState, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { valuationApprovedFor, listingBlocksApproval, stripValuationApproval, anchorTie, effectiveNowMs, stableRowKey, propertyClassOf, compQualification, saleClassification, trustedSaleSource, payloadAnchorsRevalidate, freezePayloadValid, guardRead, verifiedSelectedDistinct, distinctAnchors, attachFactorBreakdowns, canonicalAuditTrail, auditSaleEvidence, compEvidenceClass, compFactorBreakdown, compMissingFactors, compMarketContext, compSelectionExplanation, COMP_EVIDENCE_LABEL, exact3EvidenceComplete, isTroyEditRecord, provenanceClaimTrusted, historicalHeadline, downgradeServedProvenance, ensureCanonicalAudit, auditAddrKey, subjectVerificationFor, priorVerifiedFacts, ENGINE_VERSION, cachePayloadValid, canonicalIdentity, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, canonicalFreezeKeys, canonicalFreezeGet, freezePayloadValid, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, parseCityState, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };

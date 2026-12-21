@@ -85,6 +85,7 @@ try {
 
 const lib = require('./telnyx-lib');
 const freshness = require('./cc-evidence-freshness');
+const staleTrio = require('./cc-stale-trio');
 const libClient = require('./lib-client');
 const cfg = require('./cc-workflows-config');
 // Workflow definitions resolve through cc-workflows-store: builder
@@ -631,9 +632,9 @@ async function verifyQueuedEntries(s, market, idx, opts) {
 // at most VERIFY_CHUNK index entries per tick, starting where the
 // last chunk stopped; the cursor wraps to 0 when the pass
 // completes. Returns the chunk's { checked, corrected, done }.
-async function verifyChunk(s, market, idx) {
+async function verifyChunk(s, market, idx, limit) {
   const offset = verifyCursor[market] || 0;
-  const v = await verifyQueuedEntries(s, market, idx, { limit: VERIFY_CHUNK, offset });
+  const v = await verifyQueuedEntries(s, market, idx, { limit: limit || VERIFY_CHUNK, offset });
   verifyCursor[market] = v.done ? 0 : offset + v.checked;
   return v;
 }
@@ -837,6 +838,9 @@ function stripVerifiedPricingTags(rec) {
   if (Array.isArray(rec.tags)) rec.tags = rec.tags.filter((t) => !VERIFIED_PRICING_TAGS.includes(String(t).trim().toLowerCase()));
 }
 function markPricingUnverified(rec, provenance) {
+  // r15 stale-trio: unverified = blank stored trio, not hidden trio.
+  // Import/manual/stored/expired/revoked numbers never persist.
+  staleTrio.blankStoredTrio(rec, 'unverified');
   rec.pricingProvenance = provenance;
   rec.pricingVerified = false;
   rec.listingVerified = false;
@@ -851,7 +855,9 @@ function markPricingUnverified(rec, provenance) {
 // pricing/flags/tags alone downgrade to requalification-required.
 function revalidateStoredPricing(rec) {
   if (!Object.keys(extractPricing(rec)).length) return rec;
-  if (rec.listingVerified === true && rec.pricingVerified === true && evidenceBackedProvenance(rec.pricingProvenance)) {
+  if (rec.listingVerified === true && rec.pricingVerified === true
+      && !staleTrio.approvalRevoked(rec) && !staleTrio.verdictBlocks(rec)
+      && evidenceBackedProvenance(rec.pricingProvenance)) {
     rec.pricingStampable = true; rec.stampable = true;
     rec.pricingRequalificationRequired = false; rec.requalificationRequired = false;
     return rec;
@@ -871,11 +877,25 @@ function contactFactsOf(c) {
   const out = {};
   const email = c && c.email != null ? String(c.email).trim().slice(0, 200) : '';
   if (email) out.email = email;
+  /* City/state/zip server-side fill: imports often carry the full
+     address in address1 with blank city/state fields — the record
+     (Contacts page, comps subject, contracts) then showed blank
+     city/state. Parse only what explicit fields lack; explicit
+     fields always win, nothing invented beyond the address text. */
+  const addr = String((c && (c.address1 || c.address)) || '');
+  const parts = addr.split(',').map((x) => x.trim()).filter(Boolean);
+  const tail = parts.slice(1).join(' ');
+  const stZip = tail.match(/\b([A-Z]{2})\b\s*(\d{5})?/);
+  const city = c && c.city != null ? String(c.city).trim().slice(0, 100) : '';
+  if (city) out.city = city;
+  else if (parts.length >= 2 && parts[1] && !/^[A-Z]{2}(\s+\d{5})?$/.test(parts[1])) out.city = parts[1].slice(0, 100);
   const state = c && c.state != null ? String(c.state).trim().slice(0, 40) : '';
   if (state) out.state = state;
+  else if (stZip) out.state = stZip[1];
   const zipRaw = c ? (c.postalCode != null ? c.postalCode : c.zip) : null;
   const zip = zipRaw != null ? String(zipRaw).trim().slice(0, 20) : '';
   if (zip) out.postalCode = zip;
+  else if (stZip && stZip[2]) out.postalCode = stZip[2];
   return out;
 }
 
@@ -1007,7 +1027,7 @@ async function enroll(contact, event) {
       // Contact facts (Nov 28, 2026): incoming non-blank email/state/zip
       // win, matching the pricing merge; absent fields keep existing.
       const mergedFacts = contactFactsOf(c);
-      for (const k of ['email', 'state', 'postalCode']) if (mergedFacts[k] != null) merged[k] = mergedFacts[k];
+      for (const k of ['email', 'city', 'state', 'postalCode']) if (mergedFacts[k] != null) merged[k] = mergedFacts[k];
       // New imported pricing (or a verified assertion riding it) voids
       // any prior verification; no new pricing revalidates stored
       // evidence instead of trusting stored flags/tags.
@@ -1064,6 +1084,7 @@ async function enroll(contact, event) {
   // Contact facts (Nov 28, 2026): persist email/state/zip on the fresh
   // record — the Contacts page reads them from here.
   const freshFacts = contactFactsOf(c);
+  if (freshFacts.city) rec.city = freshFacts.city;
   if (freshFacts.email) rec.email = freshFacts.email;
   if (freshFacts.state) rec.state = freshFacts.state;
   if (freshFacts.postalCode) rec.postalCode = freshFacts.postalCode;
@@ -1100,7 +1121,7 @@ async function enroll(contact, event) {
     // email/state/zip when the new contact carries none — same
     // preservation rule as pricing/legalDescription above.
     const keptFacts = contactFactsOf(terminalExisting);
-    for (const k of ['email', 'state', 'postalCode']) {
+    for (const k of ['email', 'city', 'state', 'postalCode']) {
       if (rec[k] == null && keptFacts[k] != null) rec[k] = keptFacts[k];
     }
     if (terminalSealed) {
@@ -1663,9 +1684,36 @@ async function tick(now, event) {
     // (the Florida Sent-5-under-INACTIVE bug). Queued records stay
     // queued; bot/manual replies to inbound are a different path and
     // are not campaign sends.
+    const queuedOf = () => Object.keys(idx.enrollments).filter(
+      (k) => idx.enrollments[k].market === market && idx.enrollments[k].stage === 'queued'
+    ).length;
+    /* Queued-count truth while frozen (Dec 20, Carolina/Alabama
+       DRAFT): counts() and this tick both read the index, but the
+       draft/inactive branches never ran the verify/scan repair the
+       published path runs — a drifted index (terminal records still
+       'queued', or queued records missing from the index) froze the
+       displayed queued count wrong for the whole draft. Repair the
+       INDEX only (bounded rotating verify chunk + throttled orphan
+       scan, flushed merge-atomic at tick end): records, stages and
+       the queue itself are never touched, nothing sends. */
+    const repairFrozenCounts = async () => {
+      try {
+        const v = await verifyChunk(es, market, idx, 50); /* frozen: small chunk, counts converge over ticks without taxing the send budget */
+        res.indexVerified = { checked: v.checked, corrected: v.corrected };
+      } catch (e) { /* count falls back to the index as-is */ }
+      if (Date.now() - (lastIndexScanAt[market] || 0) >= INDEX_SCAN_MS) {
+        lastIndexScanAt[market] = Date.now();
+        try {
+          const scanned = await scanQueuedRecords(es, market, idx);
+          if (scanned.length) { await repairIndexEntries(es, scanned, idx); res.indexRecovered = scanned.length; }
+        } catch (e) { /* ditto */ }
+      }
+    };
     if (cfg.isInactiveMarket(workflow)) {
       res.action = 'inactive-market';
       res.inactive = true;
+      await repairFrozenCounts();
+      res.queued = queuedOf();
       results.push(res);
       continue;
     }
@@ -1678,15 +1726,15 @@ async function tick(now, event) {
       // never re-queued/ended by this tick.
       res.action = 'draft';
       res.frozen = true;
-      res.queued = Object.keys(idx.enrollments).filter(
-        (k) => idx.enrollments[k].market === market && idx.enrollments[k].stage === 'queued'
-      ).length;
+      await repairFrozenCounts();
+      res.queued = queuedOf();
       results.push(res);
       continue;
     }
 
     if (!windowOpen(workflow.window, ts)) {
       res.action = 'window-closed';
+      res.queued = queuedOf();
       results.push(res);
       continue;
     }
@@ -1694,6 +1742,7 @@ async function tick(now, event) {
     res.sentToday = sentToday;
     if (sentToday >= workflow.dripPerDay) {
       res.action = 'cap-reached';
+      res.queued = queuedOf();
       results.push(res);
       continue;
     }
@@ -2434,7 +2483,24 @@ function pricingAddressMatches(rec, asserted) {
   const a = core(want), b = core(have);
   if (!a.length || !b.length || a[0] !== b[0]) return false;
   const short = a.length <= b.length ? a : b, long = a.length <= b.length ? b : a;
-  return short.every((w, i) => long[i] === w);
+  if (!short.every((w, i) => long[i] === w)) return false;
+  /* r14 city/state/ZIP identity: same street in another city/state/ZIP
+     is a different house — never stamp its pricing on this contact. */
+  const zipOf = (s) => (String(s || '').match(/\b(\d{5})(?:-\d{4})?\b/) || [])[1] || '';
+  const wz = zipOf(want); const hz = zipOf(have);
+  if (wz && hz && wz !== hz) return false;
+  const parts = want.split(',').map((x) => x.trim()).filter(Boolean);
+  if (parts.length >= 2 && rec && rec.city) {
+    const wc = parts[1].toLowerCase().replace(/[^a-z ]/g, ' ').split(/\s+/).filter(Boolean).join(' ');
+    const hc = String(rec.city).toLowerCase().replace(/[^a-z ]/g, ' ').split(/\s+/).filter(Boolean).join(' ');
+    if (wc && hc && wc !== hc && !/^[a-z]{2}$/.test(wc)) return false;
+  }
+  if (parts.length >= 3 && rec && rec.state) {
+    const ws = ((parts.slice(2).join(' ').match(/\b([A-Za-z]{2})\b/) || [])[1] || '').toUpperCase();
+    const hs = String(rec.state).trim().toUpperCase();
+    if (ws && /^[A-Z]{2}$/.test(hs) && ws !== hs) return false;
+  }
+  return true;
 }
 
 // ---- stampPricing (the auto-pricing writer's write path) ----
@@ -2466,9 +2532,14 @@ async function stampPricing(phoneOrKey, pricing, event, opts) {
   const provSrc = (opts && (opts.provenance || opts.pricingProvenance)) || pricing || {};
   const provenance = pricingProvenanceOf(provSrc, null, !!(opts && opts.listingVerified));
   if (!provenance.source || provenance.source === 'unknown') provenance.source = 'manual';
+  const suppliedPricing = normalizePricingFields(pricing);
   const requalified = !!(opts && opts.listingVerified) && !!assertedAddr
-    && Object.keys(mergedPricing).length > 0 && evidenceBackedProvenance(provenance);
+    && ['arv', 'mao', 'lao'].every((k) => suppliedPricing[k] != null)
+    && !staleTrio.approvalRevoked(rec) && !staleTrio.verdictBlocks(rec)
+    && evidenceBackedProvenance(provenance);
   if (requalified) {
+    rec.pricing = { ...suppliedPricing }; // complete fresh trio only, no stale gap-fill
+    delete rec.valuationVerdict; delete rec.pricingVerdict;
     rec.pricingProvenance = provenance;
     rec.pricingVerified = true;
     rec.listingVerified = true;
@@ -2501,7 +2572,9 @@ async function counts(event) {
     totals[entry.stage] = (totals[entry.stage] || 0) + 1;
     total += 1;
   }
-  return { byMarket, totals, total };
+  const sorted = (o) => Object.fromEntries(Object.keys(o).sort().map((k) => [k,
+    o[k] && typeof o[k] === 'object' ? sorted(o[k]) : o[k]]));
+  return { byMarket: sorted(byMarket), totals: sorted(totals), total };
 }
 
 module.exports = { enroll, tick, counts, stampPricing, retryFailedSends, rebuildEnrollIndex, mergeIndexEntriesVerified };

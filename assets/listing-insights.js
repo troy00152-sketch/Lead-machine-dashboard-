@@ -27,6 +27,8 @@
     '':          { label: 'Not checked yet', pass: false },
     'active':    { label: 'Active — listed with a realtor', pass: true, passReason: 'Listed with a realtor' },
     'pending':   { label: 'Pending — under contract', pass: true, passReason: 'Under contract' },
+    'contingent':{ label: 'Contingent — under contract', pass: true, passReason: 'Under contract (contingent)' },
+    'under-contract': { label: 'Pending — under contract', pass: true, passReason: 'Under contract' },
     'expired':   { label: 'Expired — no live listing', pass: false },
     'withdrawn': { label: 'Withdrawn — no live listing', pass: false },
     'sold':      { label: 'Sold — already sold', pass: true, passReason: 'Already sold' },
@@ -45,7 +47,8 @@
   function statusLabel(status) {
     var st = normStatus(status);
     if (st === 'active') return '⛔ Active — listed with a realtor — PASS';
-    if (st === 'pending') return '⛔ Pending — under contract — PASS';
+    if (st === 'pending' || st === 'under-contract') return '⛔ Pending — under contract — PASS';
+    if (st === 'contingent') return '⛔ Contingent — under contract — PASS';
     if (st === 'expired') return '⚠️ Expired — no live listing';
     if (st === 'withdrawn') return '⚠️ Withdrawn — no live listing';
     if (st === 'sold') return '⛔ Sold — PASS';
@@ -59,7 +62,7 @@
     if (st === 'expired') return 'Expired date';
     if (st === 'withdrawn') return 'Withdrawn date';
     if (st === 'sold') return 'Sold date';
-    if (st === 'active' || st === 'pending' || st === 'listed') return 'Listed date';
+    if (st === 'active' || st === 'pending' || st === 'contingent' || st === 'under-contract' || st === 'listed') return 'Listed date';
     if (st === 'inactive') return 'Removed date';
     return 'Status change date';
   }

@@ -274,7 +274,7 @@ function getLogStore(event) {
 async function logSend(store, entry) {
   if (!store) return false;
   try {
-    await store.setJSON(`sends/${entry.month}/${entry.postgridId}.json`, entry);
+    await store.setJSON(`sends/${entry.month}/${entry.idemKey || entry.postgridId}.json`, entry);
     return true;
   } catch (e) { return false; }
 }
@@ -291,7 +291,7 @@ async function monthSpend(store, month) {
       } catch (e) { /* one unreadable entry never blocks cap math */ }
     }
     return { spentCents: Math.round(spent * 100) / 100, count: keys.length };
-  } catch (e) { return { spentCents: 0, count: 0 }; }
+  } catch (e) { return { spentCents: 0, count: 0, unavailable: true }; }
 }
 async function findDuplicate(store, month, idemKey) {
   if (!store || !idemKey) return false;
@@ -303,8 +303,31 @@ async function findDuplicate(store, month, idemKey) {
         if (entry && entry.idemKey === idemKey) return true;
       } catch (e) { /* an unreadable entry is not a duplicate */ }
     }
-  } catch (e) { /* log unavailable: duplicate check is best-effort */ }
+  } catch (e) { return 'unavailable'; }
   return false;
+}
+
+// Atomic reservation BEFORE PostGrid (same pattern as the email
+// lane): exactly one concurrent direct-API caller claims the
+// idempotency key; losers never reach PostGrid. Reservation entry
+// carries costCents 0 so cap math counts only the final letter.
+async function reserveSend(store, entry) {
+  if (!store) return 'unavailable';
+  const key = `sends/${entry.month}/${entry.idemKey}.json`;
+  let r;
+  try { r = await store.setJSON(key, entry, { onlyIfNew: true }); }
+  catch (e) { return 'unavailable'; }
+  if (r && r.modified === false) return 'duplicate';
+  if (r && r.modified === true) return 'claimed';
+  try {
+    const cur = await store.get(key, { type: 'json' });
+    return cur && cur.claimId === entry.claimId ? 'claimed' : 'duplicate';
+  } catch (e) { return 'unavailable'; }
+}
+async function releaseReservation(store, entry) {
+  try {
+    if (store && store.delete) await store.delete(`sends/${entry.month}/${entry.idemKey}.json`);
+  } catch (e) { /* kept reservation duplicate-blocks — fail closed */ }
 }
 
 // ---- HighLevel ----
@@ -399,13 +422,20 @@ async function handle(event, deps = {}) {
     const crmLao = crmFieldNumber(contact, env.laoFieldId, ['lao']);
     if (crmLao !== null && Math.round(crmLao) !== offerAmount) {
       return json(409, {
-        error: `Offer figure $${offerAmount.toLocaleString('en-US')} does not match the LAO on the CRM contact ($${Math.round(crmLao).toLocaleString('en-US')}). Refusing to mail a number that is not on the lead.`,
+        error: 'Offer figure does not match the LAO on the CRM contact. Refusing to mail a number that is not on the lead.',
         code: 'offer_mismatch',
       });
     }
   }
 
-  const { spentCents } = await monthSpend(store, month);
+  if (env.mode === 'live' && !store) {
+    return unavailable('Send log store unavailable — live mail refused (duplicate/cap protection). Nothing was mailed.');
+  }
+  const spend = await monthSpend(store, month);
+  if (store && spend.unavailable) {
+    return unavailable('Send log unavailable — cap cannot be verified. Nothing was mailed.');
+  }
+  const { spentCents } = spend;
   if (spentCents + env.loiPriceCents > env.capCents) {
     return json(402, {
       error: `Monthly mail cap reached — this letter would take ${month} spend past the $100 cap.`,
@@ -415,7 +445,11 @@ async function handle(event, deps = {}) {
 
   const dateStr = now.toISOString().slice(0, 10);
   const idemKey = idempotencyKey({ contactId, propertyAddress, dateStr });
-  if (await findDuplicate(store, month, idemKey)) {
+  const dup = await findDuplicate(store, month, idemKey);
+  if (store && dup === 'unavailable') {
+    return unavailable('Send log unavailable — duplicate check cannot be verified. Nothing was mailed.');
+  }
+  if (dup === true) {
     return json(409, { error: 'This LOI was already sent today for this property — duplicate refused.', code: 'duplicate_send' });
   }
 
@@ -430,8 +464,23 @@ async function handle(event, deps = {}) {
         .verifyOfferServer(addr, amt, o, { geminiHandler: deps.geminiHandler }));
     let gate = null;
     try {
-      gate = await verify(propertyAddress, offerAmount,
-        { repairs: body.repairs, isLot: body.isLot === true });
+      const verifyPromise = Promise.resolve().then(() => verify(propertyAddress, offerAmount,
+        { repairs: body.repairs, isLot: body.isLot === true }));
+      verifyPromise.catch(() => {}); // late approval after timeout is discarded
+      const timeoutMs = Math.max(10, Number(deps.verifyTimeoutMs) || 20000);
+      let timer = null;
+      const raced = await Promise.race([verifyPromise, new Promise((resolve) => {
+        timer = setTimeout(() => resolve('__timeout__'), timeoutMs);
+        if (timer.unref) timer.unref();
+      })]);
+      if (timer) clearTimeout(timer);
+      if (raced === '__timeout__') {
+        return json(409, {
+          error: 'Server approval timed out. Nothing was mailed; any late approval is discarded.',
+          code: 'approval_timeout',
+        });
+      }
+      gate = raced;
     } catch (e) { gate = null; }
     if (!gate || !gate.ok) {
       const code = (gate && gate.code) || 'comps_unavailable';
@@ -481,6 +530,34 @@ async function handle(event, deps = {}) {
       : 'PostGrid test key is not set (POSTGRID_TEST_API_KEY). Add the free test key in Netlify to try a test send.');
   }
 
+  // Re-verify approval at send initiation + claim the idempotency
+  // reservation before PostGrid: expired/revoked approval or a
+  // concurrent duplicate never reaches the letter provider.
+  if (!require('./cc-offer-loi.js').evidenceComplete(pricingEvidence, {
+    address: propertyAddress, offerAmount, isLot: body.isLot === true,
+    repairs: body.repairs != null ? body.repairs : undefined,
+  })) {
+    return json(409, {
+      error: 'Server approval expired or was revoked before send. Nothing was mailed; re-derive approval.',
+      code: 'incomplete_evidence',
+    });
+  }
+  const reservation = {
+    kind: 'loi', postgridId: null, idemKey,
+    claimId: crypto.randomBytes(16).toString('hex'), claimedAt: Date.now(),
+    contactId, propertyAddress, offerAmount, pricingEvidence,
+    pricingProvenance: pricingEvidence ? pricingEvidence.provenance : null,
+    costCents: 0, month, date: dateStr, mode: env.mode, status: 'send-pending',
+  };
+  if (store) {
+    const claim = await reserveSend(store, reservation);
+    if (claim === 'duplicate') {
+      return json(409, { error: 'This LOI was already sent today for this property — duplicate refused.', code: 'duplicate_send' });
+    }
+    if (claim !== 'claimed') {
+      return unavailable('Send log reservation failed. Nothing was mailed.');
+    }
+  }
   let created;
   try {
     created = await postgridCreateLetter(key, {
@@ -493,6 +570,8 @@ async function handle(event, deps = {}) {
       metadata: { contactId: contactId || '', kind: 'loi' },
     }, deps.postImpl);
   } catch (e) {
+    // Provider outcome unknown/failed: keep the reservation so a
+    // retry reads duplicate, never a second letter.
     return unavailable(e.message);
   }
 
@@ -526,5 +605,5 @@ exports.handler = async (event) => {
 };
 exports._test = {
   handle, readEnv, validAddress, contactOptedOut, crmFieldNumber,
-  idempotencyKey, buildPostGridContact, monthSpend,
+  idempotencyKey, buildPostGridContact, monthSpend, reserveSend,
 };
