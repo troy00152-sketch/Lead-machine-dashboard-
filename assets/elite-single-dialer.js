@@ -7,7 +7,7 @@
    text only, never invents seller answers. */
 (function () {
   'use strict';
-  var elite = { expanded: true, calls: 0, connects: 0, dispositions: {}, startedAt: null, muted: false, held: false, speaker: false };
+  var elite = { expanded: false, /* r17: details collapsed default, SAY THIS+seller always visible */ calls: 0, connects: 0, dispositions: {}, startedAt: null, muted: false, held: false, speaker: false };
   window.__eliteSingle = elite;
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function txt(sel) { var e = document.querySelector(sel); return e ? e.textContent.trim() : ''; }
@@ -88,16 +88,17 @@
     host.innerHTML =
       '<div class="es-head"><strong>⚡ Elite Single-Line</strong><span class="es-status">' + esc(status) + (dur ? ' · ' + esc(dur) : '') + '</span>' +
       '<button type="button" class="es-toggle" data-es="toggle" aria-expanded="' + (elite.expanded ? 'true' : 'false') + '">' + (elite.expanded ? 'Hide details ▴' : 'Seller details ▾') + '</button></div>' +
+      '<section class="es-saythis"><h4>🗣 SAY THIS — what to say next</h4>' +
+      '<span class="es-say-tag">' + esc(sayTag || 'Live coach') + '</span>' +
+      '<p class="es-say-line">“' + esc(sayLine) + '”</p>' +
+      '<p class="es-note">Opening → Motivation → Condition → Timeline → Price → Next step. Objections: “think about it” → process, paperwork, or price? · “too low” → as-is and close fast, that\'s where we have to be. Seller facts beside the keypad below.</p></section>' +
+      '<div class="es-seller-strip"><strong>' + esc(seller || 'Seller') + '</strong><span>' + esc(fmtNum(number) || 'Number not on record') + '</span><span>' + esc(manual ? 'Manual number' : (txt('#threadAddress') || txt('.t-address') || 'Property not on record')) + '</span></div>' +
+      '<div class="es-gate ' + (g.ok ? 'ok' : 'blocked') + '">' + (g.ok ? '✓ ' : '⛔ ') + esc(g.reason) + '</div>' +
       '<div class="es-avatar"><span class="orb" aria-hidden="true">⚡</span><span><strong>Allister · Single-Line</strong><small>Live Telnyx · seller beside the keypad</small></span></div>' +
       '<div class="es-kpis">' +
       '<div class="es-kpi"><strong>' + esc(elite.calls) + '</strong><span>Calls started · real</span></div>' +
       '<div class="es-kpi k2"><strong>' + esc(elite.connects) + '</strong><span>Connected · real</span></div>' +
       '<div class="es-kpi k3"><strong>' + esc(Object.keys(elite.dispositions).reduce(function (a, k) { return a + elite.dispositions[k]; }, 0)) + '</strong><span>Dispositions · real</span></div></div>' +
-      '<div class="es-gate ' + (g.ok ? 'ok' : 'blocked') + '">' + (g.ok ? '✓ ' : '⛔ ') + esc(g.reason) + '</div>' +
-      '<section class="es-saythis"><h4>🗣 SAY THIS — what to say next</h4>' +
-      '<span class="es-say-tag">' + esc(sayTag || 'Live coach') + '</span>' +
-      '<p class="es-say-line">“' + esc(sayLine) + '”</p>' +
-      '<p class="es-note">Opening → Motivation → Condition → Timeline → Price → Next step. Objections: “think about it” → process, paperwork, or price? · “too low” → as-is and close fast, that\'s where we have to be. Seller facts beside the keypad below.</p></section>' +
       '<div class="es-grid"><section><h4>Seller</h4>' +
       fact('Name', seller) + fact('Number', fmtNum(number)) + fact('Property', manual ? '' : (txt('#threadAddress') || txt('.t-address'))) +
       fact('Value / equity', '') + fact('Mortgage / foreclosure', '') + fact('Tags', txt('.thread-tags')) +
@@ -146,20 +147,47 @@
     if (!pod || document.getElementById('eliteSingle')) return;
     var div = document.createElement('div');
     div.id = 'eliteSingle'; div.className = 'elite-single';
-    pod.appendChild(div);
+    var dropHead = pod.querySelector ? pod.querySelector('.dialer-drop-head') : null;
+    if (dropHead && dropHead.nextSibling) pod.insertBefore(div, dropHead.nextSibling);
+    else if (dropHead) pod.appendChild(div);
+    else if (pod.insertBefore) pod.insertBefore(div, pod.firstChild); else pod.appendChild(div);
     render();
     var titleEl2 = document.getElementById('threadTitle');
     if (titleEl2 && typeof MutationObserver !== 'undefined') {
       new MutationObserver(function () { render(); }).observe(titleEl2, { childList: true, characterData: true, subtree: true });
     }
+    function pinTop() { var pd = document.getElementById('dialerPod'); if (pd) pd.scrollTop = 0; render(); if (pd) pd.scrollTop = 0; }
+    elite.pinTop = pinTop;
+    document.addEventListener('click', function (ev) {
+      var t = ev.target;
+      if (t && t.id === 'dialerDropBtn') setTimeout(function () { var pd = document.getElementById('dialerPod'); if (pd && !pd.classList.contains('hidden')) pinTop(); }, 0);
+      if (t && (t.id === 'dialCallBtn' || t.id === 'callBtn')) setTimeout(pinTop, 250);
+    });
+    // During a live call the Keypad toggle collapses/expands only the
+    // DTMF grid — never the wrap holding call box + End/Mute/Hold.
+    document.addEventListener('click', function (ev) {
+      var t = ev.target;
+      if (!t || t.id !== 'dialKeypadToggle' || !callLive()) return;
+      ev.stopPropagation(); ev.preventDefault();
+      var pd = document.getElementById('dialerPod'); if (!pd) return;
+      var open = pd.classList.toggle('es-keypad-open');
+      t.setAttribute('aria-expanded', open ? 'true' : 'false');
+      t.textContent = open ? '⌨️ Hide keypad' : '⌨️ Keypad';
+    }, true);
+    var tick = 0;
     setInterval(function () {
+      tick++;
+      var box = document.getElementById('callBox');
+      var live = !!(box && !box.hidden);
+      var pd = document.getElementById('dialerPod');
+      if (pd) pd.classList.toggle('es-call-live', live);
+      if (live && !elite._wasConnected) { elite._wasConnected = true; elite.connects++; pinTop(); return; }
+      if (!live && elite._wasConnected) { elite._wasConnected = false; elite.muted = false; elite.held = false; if (pd) pd.classList.remove('es-keypad-open'); }
+      if (tick % 4 !== 0) return;
       var ae = document.activeElement;
       if (ae && (ae.id === 'dialNumber')) return;
-      var box = document.getElementById('callBox');
-      if (box && !box.hidden && !elite._wasConnected) { elite._wasConnected = true; elite.connects++; }
-      if (box && box.hidden) { elite._wasConnected = false; elite.muted = false; elite.held = false; }
       render();
-    }, 4000);
+    }, 1000);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount);
   else mount();
