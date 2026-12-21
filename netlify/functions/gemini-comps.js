@@ -265,6 +265,7 @@ function cleanSale(r) {
     lotSizeSqft: num(r.lotSizeSqft != null ? r.lotSizeSqft : (r.lotSqft != null ? r.lotSqft : r.lotSize)),
     lotAcres: num(r.lotAcres != null ? r.lotAcres : r.acres),
     propertyType: r.propertyType ? String(r.propertyType).slice(0, 60) : null,
+    manufactured: r.manufactured === true ? true : (r.manufactured === false ? false : null),
     style: r.style ? String(r.style).slice(0, 60) : null,
     conditionText: (r.conditionText || r.condition) ? String(r.conditionText || r.condition).slice(0, 80) : null,
     renovated: r.renovated === true ? true : (r.renovated === false ? false : null),
@@ -1166,7 +1167,11 @@ async function compsCacheSet(event, subject, payload) {
   /* Dec 18 Hillside: a non-stampable screen-only first read ($22,075
      LOW) froze the house all day; a later exact3 stampable read must
      supersede it. Stampable-vs-stampable still first-wins. */
-  if (existing && !(payload.stampable === true && existing.stampable !== true))
+  const _payVer = (payload.best3 || []).filter(a => auditSaleEvidence(a).verified).length;
+  const _exVer = existing ? (existing.best3 || []).filter(a => auditSaleEvidence(a).verified).length : 0;
+  if (existing && !(payload.stampable === true && existing.stampable !== true) &&
+      !(_payVer >= 3 && _exVer < 3) &&
+      !(payload.subject && payload.subject.beds > 0 && !(existing.subject && existing.subject.beds > 0)))
     return { stored: false, existing }; /* first same-day result wins; caller MUST return it */
   let ok = false;
   const store = compsCacheStore(event);
@@ -1182,7 +1187,8 @@ async function compsCacheSet(event, subject, payload) {
      computed — its result, not ours, is the same-day read. */
   const winner = await compsCacheGet(event, subject);
   if (winner && winner !== payload && winner.cachedAt && payload.cachedAt && winner.cachedAt < payload.cachedAt &&
-      !(payload.stampable === true && winner.stampable !== true)) {
+      !(payload.stampable === true && winner.stampable !== true) &&
+      !(_payVer >= 3 && (winner.best3 || []).filter(a => auditSaleEvidence(a).verified).length < 3)) {
     for (const k of compsCacheKeys(subject)) memCompsCache.set(k, winner);
     return { stored: false, existing: winner };
   }
@@ -1737,8 +1743,12 @@ const COMP_TIERS = [
 ];
 function tierAnchors(subject, fed, t, ppsf, now) {
   return fed.filter(r => {
-    if (subject.beds != null && (r.beds == null || Math.abs(Number(r.beds) - Number(subject.beds)) > t.bedTol)) return false;
-    if (subject.baths != null && (r.baths == null || Math.abs(Number(r.baths) - Number(subject.baths)) > t.bathTol)) return false;
+    /* r5: county deed anchors carry no bed/bath — audit-verified
+       recorded sales must not be tier-filtered out for missing specs
+       (spec-unproven, solidExact stays false, never exact-stamped). */
+    const _evOk = auditSaleEvidence(r).verified;
+    if (subject.beds != null && ((r.beds == null && !_evOk) || (r.beds != null && Math.abs(Number(r.beds) - Number(subject.beds)) > t.bedTol))) return false;
+    if (subject.baths != null && ((r.baths == null && !_evOk) || (r.baths != null && Math.abs(Number(r.baths) - Number(subject.baths)) > t.bathTol))) return false;
     if (subject.sqft && r.sqft && Math.abs(r.sqft - subject.sqft) > t.sqftTol * subject.sqft) return false;
     if (r.distance != null && Number(r.distance) > t.maxDist) return false;
     const tm = r.date ? Date.parse(r.date) : NaN;
@@ -1834,6 +1844,7 @@ function auditSaleEvidence(r) {
   r = r || {};
   const missing = [];
   if (!r.address) missing.push('property identity');
+  else if (!/^\d+\s/.test(String(r.address).trim())) missing.push('property identity (no house number)'); /* Dec 20 30-state: MN "Oxford Street" verified */
   if (!(num(r.amount) > 0)) missing.push('reported sale price');
   const status = String(r.soldStatus || r.saleStatus || r.listingStatus || r.status || '').toLowerCase();
   const sold = r.sold === true || /^(sold|closed|sale closed|recorded sale)$/.test(status);
@@ -2360,9 +2371,23 @@ function deterministicCompsInner(subject, sales, priorArv) {
     if (seenAddr.has(k)) return false;
     seenAddr.add(k);
     return true;
-  }).map(r => (r.adjustedAmount != null &&
+  }).map(r => {
+    let out = (r.adjustedAmount != null &&
       !(r.adjustedAmount >= 0.5 * r.amount && r.adjustedAmount <= 1.5 * r.amount))
-    ? Object.assign({}, r, { adjustedAmount: null }) : r);
+      ? Object.assign({}, r, { adjustedAmount: null }) : r;
+    /* r5: verified-but-distressed county sales ($13.5K on 2224,
+       prior $110.9K) are context, never selected anchors. */
+    if (priorArv > 0 && out.amount < 0.4 * priorArv) out = Object.assign({}, out, { excluded: true });
+    /* r5 type compatibility: manufactured subject never anchors on
+       site-built sales (Charlie $280K SFR vs 894sqft manufactured),
+       and vice versa, when both types are on record. */
+    const _subjMfg = /manufactured|mobile/i.test(String(subject.propertyType || ''));
+    const _compMfg = out.manufactured === true || /manufactured|mobile/i.test(String(out.propertyType || ''));
+    const _compTypeKnown = !!out.propertyType || out.manufactured != null;
+    if (_compTypeKnown && _subjMfg !== _compMfg && (subject.propertyType || _compMfg))
+      out = Object.assign({}, out, { excluded: true });
+    return out;
+  });
   /* Assumed 1 bath (beds known, baths alone missing) — shown assumed
      by callers; exact screen uses it instead of blanking. */
   if (subject.beds != null && subject.beds > 0 && (subject.baths == null || subject.baths <= 0)) subject = Object.assign({}, subject, { baths: 1, bathsAssumed: true });
@@ -2396,6 +2421,7 @@ function deterministicCompsInner(subject, sales, priorArv) {
     return (bedEq && bathEq) ? 0 : bedEq ? 1 : 2;
   };
   const sortAnchors = (rows) => rows.slice().sort((a, b) =>
+    ((auditSaleEvidence(b).verified ? 1 : 0) - (auditSaleEvidence(a).verified ? 1 : 0)) ||
     (exactRankG(a) - exactRankG(b)) ||
     ((subject.beds != null && a.beds != null ? Math.abs(Number(a.beds) - Number(subject.beds)) : 0)
       - (subject.beds != null && b.beds != null ? Math.abs(Number(b.beds) - Number(subject.beds)) : 0)) ||
@@ -2404,7 +2430,20 @@ function deterministicCompsInner(subject, sales, priorArv) {
   /* 0033: pool entry never manufactures verification — fed-sale /
      verified wording ONLY when auditSaleEvidence passes on the row
      itself (sold status + price + identifiable source record). */
-  const toBest = (rows, t) => sortAnchors(rows).slice(0, 3).map(r => {
+  /* Dec 20 30-state run: CO selected 3 units of one condo building
+     (65 N Clarkson APT 403/404/605) as the whole comp set. Cap one
+     selected per building root first pass; fill only if pool thin. */
+  const _bldgRoot = (a) => String(a || '').toUpperCase().replace(/\b(APT|UNIT|STE|SUITE|#)\b.*$/, '').replace(/[^A-Z0-9]+/g, ' ').trim();
+  const _pick3 = (rows) => {
+    const sorted = sortAnchors(rows), out = [], roots = new Set();
+    for (const r of sorted) { if (out.length >= 3) break;
+      const root = _bldgRoot(r.address);
+      if (roots.has(root)) continue;
+      roots.add(root); out.push(r); }
+    for (const r of sorted) { if (out.length >= 3) break; if (!out.includes(r)) out.push(r); }
+    return out;
+  };
+  const toBest = (rows, t) => _pick3(rows).map(r => {
     const ev = auditSaleEvidence(r);
     return {
     address: r.address, amount: Math.round(r.amount),
@@ -2439,7 +2478,33 @@ function deterministicCompsInner(subject, sales, priorArv) {
       ((r.widenedTime || (t && t.tier >= 3)) ? ' — widened time' : '') }; });
   let lockedTier = null, lockedRows = [];
   for (const t of COMP_TIERS) {
-    const rows = clusterRetail(dropLowOutliers(clusterOf(tierAnchors(subject, fed, t, ppsf, now))));
+    const _tierRows = tierAnchors(subject, fed, t, ppsf, now);
+    let rows = clusterRetail(dropLowOutliers(clusterOf(_tierRows)));
+    /* r5: price-gap cluster must not drop audit-verified county
+       sales below 3 selected (825: $30K/$48.9K/$58.5K gap split). */
+    const _verTier = _tierRows.filter(r => auditSaleEvidence(r).verified);
+    if (_verTier.length >= 3 && rows.filter(r => auditSaleEvidence(r).verified).length < 3) {
+      const _med = medianNum(_verTier.map(r => r.amount));
+      const _retail = _verTier.filter(r => !(_med > 0) || r.amount >= 0.5 * _med);
+      rows = (_retail.length >= 3 ? _retail : _verTier).slice()
+        .sort((a,b)=>((a.distance==null?99:a.distance)-(b.distance==null?99:b.distance)) || String(b.date||'').localeCompare(String(a.date||'')))
+        .slice(0, Math.max(3, rows.length));
+    }
+    /* Dec 20 30-state: price-gap cluster kept 3 units of one condo
+       building and dropped other-root verified sales (CO Clarkson).
+       Swap duplicate-root rows for other-root verified in tier. */
+    if (rows.length >= 3) {
+      const _seenRoots = new Set(), _dedup = [];
+      for (const r of rows) { const root = _bldgRoot(r.address);
+        if (_seenRoots.has(root)) continue; _seenRoots.add(root); _dedup.push(r); }
+      if (_dedup.length < 3) {
+        const _others = _verTier.filter(r => !_seenRoots.has(_bldgRoot(r.address)) && !_dedup.includes(r))
+          .sort((a,b)=>((a.distance==null?99:a.distance)-(b.distance==null?99:b.distance)) || String(b.date||'').localeCompare(String(a.date||'')));
+        for (const r of _others) { if (_dedup.length >= 3) break;
+          _dedup.push(r); _seenRoots.add(_bldgRoot(r.address)); }
+        if (_dedup.length >= 3) rows = _dedup;
+      }
+    }
     if (rows.length >= 3) { lockedTier = t; lockedRows = rows; break; }
     if (t.tier === 4) { lockedTier = t; lockedRows = rows; }
   }
@@ -2452,14 +2517,40 @@ function deterministicCompsInner(subject, sales, priorArv) {
   const exactFed = clusterRetail(dropLowOutliers(fed.filter(r =>
     exactRankG(r) <= 1 && !r.excluded && !r.distressed
     && !(ppsf > 0 && r.sqft > 0 && r.amount / r.sqft < 0.5 * ppsf))));
-  if (exactFed.length && best3.some(a => exactRankG(a) === 2)) {
+  if (exactFed.length && best3.some(a => exactRankG(a) === 2) && exactFed.filter(r=>auditSaleEvidence(r).verified).length >= best3.filter(a=>auditSaleEvidence(a).verified).length) {
     const exactBest = toBest(exactFed, lockedTier);
     const fill = best3.filter(a => exactRankG(a) < 2);
     const seenA = new Set(fill.map(a => a.address));
-    for (const a of exactBest) if (!seenA.has(a.address) && fill.length < 3) { fill.push(a); seenA.add(a.address); }
-    for (const a of best3) if (!seenA.has(a.address) && fill.length < 3) { fill.push(a); seenA.add(a.address); }
+    const _roots = new Set(fill.map(a => _bldgRoot(a.address)));
+    for (const a of exactBest.concat(best3)) {
+      if (fill.length >= 3) break;
+      if (seenA.has(a.address) || _roots.has(_bldgRoot(a.address))) continue;
+      fill.push(a); seenA.add(a.address); _roots.add(_bldgRoot(a.address)); }
+    for (const a of exactBest.concat(best3)) if (!seenA.has(a.address) && fill.length < 3) { fill.push(a); seenA.add(a.address); }
     best3 = sortAnchors(fill).slice(0, 3);
     if (lockedTier && lockedTier.tier <= 1) lockedTier = COMP_TIERS[2];
+  }
+  /* r5: unverified seed/exact set must not crowd out verified
+     county recorded sales — verified selected wins, headline
+     prior money stands (thin, NOT stamped, spec-unproven). */
+  if (best3.length >= 3 && best3.filter(a => auditSaleEvidence(a).verified).length < 3) {
+    const _verRetail = fed.filter(r => auditSaleEvidence(r).verified && !r.excluded && !r.distressed &&
+      !(priorArv > 0 && r.amount < 0.4 * priorArv) &&
+      !(priorArv > 0 && r.amount > 2.5 * priorArv));
+    if (_verRetail.length >= 3) {
+      const _pick = _pick3(_verRetail.slice().sort((a,b) =>
+        ((a.distance==null?99:a.distance)-(b.distance==null?99:b.distance)) ||
+        String(b.date||'').localeCompare(String(a.date||''))));
+      const _amts = _pick.map(r=>r.amount).sort((a,b)=>a-b);
+      return { deterministic: true, thin: true, closeMatchThin: true, doNotStamp: true,
+        tier: lockedTier ? lockedTier.tier : null, tierLabel: lockedTier ? lockedTier.label : null,
+        arv: priorArv > 0 ? Math.round(priorArv) : weightedP40(_pick, subject),
+        arvLow: priorArv > 0 ? Math.round(priorArv) : _amts[0],
+        arvHigh: priorArv > 0 ? Math.round(priorArv) : _amts[_amts.length-1],
+        best3: toBest(_pick, lockedTier), anchorCount: 3, confidence: 'low', priorArv: priorArv || null,
+        basis: 'county verified recorded-sale anchors selected (spec-unproven, widened) — headline prior ARV stands, NOT stamped',
+        verify: [anchorVerifyLine(_pick), 'Verified county sales selected over unverified seed anchors; bed/bath/sqft of deed anchors unproven — Screen, NOT stamped.'] };
+    }
   }
   if (best3.length >= 3) {
     const arv = weightedP40(best3, subject);
@@ -2479,7 +2570,7 @@ function deterministicCompsInner(subject, sales, priorArv) {
      though verified sales existed. Widen labeled: 36mo, sqft ±50%,
      bed/bath cluster, distressed/subject still never anchor.
      Close-match LOW lowest anchor, doNotStamp — never blank. */
-  if (!best3.length && fed.length && !(priorArv > 0)) {
+  if (fed.length && best3.filter(a=>auditSaleEvidence(a).verified).length < 3 && fed.filter(r=>auditSaleEvidence(r).verified).length >= 3) {
     const widenedPool = fed.filter(r => {
       const t = r.date ? Date.parse(r.date) : NaN;
       if (!isFinite(t) || t > now + 31 * 864e5 || now - t > 36 * 30.44 * 864e5) return false;
@@ -2494,9 +2585,9 @@ function deterministicCompsInner(subject, sales, priorArv) {
        labeled widen tier — 60mo, any sqft, <=25mi, bed/bath cluster,
        distressed/subject/nominal still never anchor. Numbers LOW
        close-match, never blank when verified anchors exist. */
-    const ultraPool = widenedPool.length ? widenedPool : fed.filter(r => {
+    const ultraPool = widenedPool.filter(r => auditSaleEvidence(r).verified).length >= 3 ? widenedPool : fed.filter(r => {
       const t = r.date ? Date.parse(r.date) : NaN;
-      if (!isFinite(t) || t > now + 31 * 864e5 || now - t > 60 * 30.44 * 864e5) return false;
+      if (!isFinite(t) || t > now + 31 * 864e5 || now - t > (auditSaleEvidence(r).verified ? 120 : 60) * 30.44 * 864e5) return false;
       if (r.distance != null && Number(r.distance) > 25) return false;
       if (r.distressed === true || r.excluded === true) return false;
       if (/distress|fixer|as-is|fire|foreclos|auction|low outlier|flagged transfer|non-arm/i.test(String(r.why || r.condition || r.note || r.reason || ''))) return false;
@@ -2538,9 +2629,10 @@ function deterministicCompsInner(subject, sales, priorArv) {
         why: (ev.verified ? 'verified sold comp' : 'selected anchor — reported amount, sale unverified') + ' — WIDENED close-match (' + (widenedPool.length ? '36mo/sqft ±50%' : '60mo/any sqft/25mi') + '), LOW, hand-check' }; });
       const amts = wBest.map(r => r.amount).sort((a, b) => a - b);
       return { deterministic: true, thin: true, closeMatchThin: true, widenedCloseMatch: true,
-        noAnchor: false, doNotStamp: true, arv: weightedP40(wBest, subject), arvLow: amts[0],
-        arvHigh: amts[amts.length - 1], best3: wBest, anchorCount: wBest.length,
-        confidence: 'low', priorArv: null,
+        noAnchor: false, doNotStamp: true, arv: priorArv > 0 ? Math.round(priorArv) : weightedP40(wBest, subject),
+        arvLow: priorArv > 0 ? Math.round(priorArv) : amts[0],
+        arvHigh: priorArv > 0 ? Math.round(priorArv) : amts[amts.length - 1], best3: wBest, anchorCount: wBest.length, priorArv: priorArv || null,
+        confidence: 'low',
         basis: 'widened close-match (' + (widenedPool.length ? '36mo/sqft ±50%' : '60mo/any sqft/25mi') + ') — ' + wBest.length + ' selected anchor(s) (sale verification per audit trail), LOW confidence, NOT stamped',
         verify: [anchorVerifyLine(wBest), 'Widened close-match (' + (widenedPool.length ? '36mo, sqft ±50%' : '60mo, any sqft, 25mi') + ', bed/bath cluster) — LOW, NOT stamped; hand-check before offering. Legal/APN from free county GIS or honest NOT FOUND.'] };
     }
@@ -2810,8 +2902,8 @@ exports.handler = async (event) => {
        against the function budget (Welverly NOT FOUND). */
     const legalPromise = subjectCountyLegal(subject.address, event).catch(() => null);
     const evidencePromise = (countyEvidence && process.env.CC_COUNTY_EVIDENCE_OFF !== '1')
-      ? Promise.race([countyEvidence.evidenceFor({ address: subject.address }).catch(() => null),
-          new Promise(r => setTimeout(() => r(null), 21000))]) : Promise.resolve(null);
+      ? Promise.race([countyEvidence.evidenceFor({ address: subject.address }, null, event).catch(() => null),
+          new Promise(r => setTimeout(() => r(null), 17000))]) : Promise.resolve(null);
     const room = await canonicalFromDealRoom(event, subject.address);
     if (room && room.address && !/\b\d{5}(?:-\d{4})?\b/.test(subject.address)) {
       const rz = String(room.address).match(/\b(\d{5})(?:-\d{4})?\b/);
@@ -2882,9 +2974,15 @@ exports.handler = async (event) => {
     /* Non-stampable same-day freeze must not block a surface now
        feeding >=3 exact selected anchors: recompute; a stampable
        result supersedes the cached screen read in compsCacheSet. */
-    if (hit && hit.stampable !== true &&
-        (sales.filter((r) => r.exactMatch && !r.excluded && !r.distressed).length >= 3 ||
-         countyAnchors.length >= 3)) hit = null;
+    /* r5: pre-county-evidence same-day freeze must never serve when
+       fresh county evidence fills facts / verified anchors the
+       frozen payload lacks (live r4: 0 selected, Charlie facts blank). */
+    if (hit && ((countyAnchors.length >= 3 &&
+          (hit.best3 || []).filter(a => auditSaleEvidence(a).verified).length < 3) ||
+        (countyEv && countyEv.subjectFacts && countyEv.subjectFacts.beds > 0 &&
+          !(hit.subject && hit.subject.beds > 0)) ||
+        (hit.stampable !== true &&
+          sales.filter((r) => r.exactMatch && !r.excluded && !r.distressed).length >= 3))) hit = null;
     if (hit) { // same-day first read wins ONLY after headline lock + legal refresh
       let lockedHit = await lockCachedPayload(event, subject, hit, opts, room);
       try { const lc = await listingCacheGet(event, subject);
@@ -2957,7 +3055,7 @@ exports.handler = async (event) => {
         }
       }
     }
-    const cl = await legalPromise; /* started in parallel at block top */
+    const cl = await Promise.race([legalPromise, new Promise(r => setTimeout(() => r(null), 6000))]); /* r5: legal never eats function budget */
     if (cl && cl.apn && !subject.apn) subject.apn = normApn(cl.apn) || null; /* APN alias keys written below */
     /* ROUND8 OWNED FALLBACK — Gemini credits exhausted / feed capped
        must NEVER blank a found house (fresh Ya Chen + Pauline

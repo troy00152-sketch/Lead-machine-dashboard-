@@ -77,6 +77,9 @@ function validSaleDate(v, nowMs) {
 function verifyAnchor(a, nowMs) {
   const missing = [];
   if (!a || !a.address) missing.push('property identity');
+  /* Dec 20 30-state run: MN anchor "Oxford Street" (no house
+     number) verified+selected — a street alone is not a property. */
+  else if (!/^\d+\s/.test(String(a.address).trim())) missing.push('property identity (no house number)');
   if (!(num(a && a.amount) > 0)) missing.push('reported sale price');
   const status = String((a && (a.soldStatus || a.status)) || '').toLowerCase();
   if (!(a && a.sold === true) && !/^(sold|closed|sale closed|recorded sale)$/.test(status)) missing.push('actual sold status');
@@ -102,21 +105,22 @@ function finalizeAnchors(list, subjectAddr, nowMs) {
   fresh.sort((x, y) => (y.verified - x.verified) || ((x.distance == null ? 99 : x.distance) - (y.distance == null ? 99 : y.distance)) || String(y.date || '').localeCompare(String(x.date || '')));
   return fresh.slice(0, 40);
 }
-async function arcgisQuery(url, params, fetchFn) {
+async function arcgisQuery(url, params, fetchFn, timeoutMs) {
   const qs = new URLSearchParams(Object.assign({ f: 'json' }, params)).toString();
-  let d = await fetchJson(url + '?' + qs, null, fetchFn, 16000);
-  if (d && d.error) d = await fetchJson(url + '?' + qs, null, fetchFn, 16000);
+  let d = await fetchJson(url + '?' + qs, null, fetchFn, timeoutMs || 6500);
+  /* Dec 20 30-state run: Pitt/NJ/OH/UT layers socket-closed or
+     timed out once and returned 0 facts/anchors with no retry.
+     One bounded retry (6s) — worst case stays inside the 17s
+     evidence race; a second failure is honest Screen. */
+  if (!d || d.error) d = await fetchJson(url + '?' + qs, null, fetchFn, 5000);
   if (!d || d.error) return [];
   return d.features || [];
 }
 
 /* ---------- NC: OneMap parcels + NCPTS county assessor API ---------- */
 async function ncpts(tenant, path, fetchFn) {
-  let d = await fetchJson('https://lrcpwa.ncptscloud.com/api/' + path,
-    { headers: { 'X-Tenant': tenant } }, fetchFn, 9000);
-  if (!d) d = await fetchJson('https://lrcpwa.ncptscloud.com/api/' + path,
-    { headers: { 'X-Tenant': tenant } }, fetchFn, 9000);
-  return d;
+  return fetchJson('https://lrcpwa.ncptscloud.com/api/' + path,
+    { headers: { 'X-Tenant': tenant } }, fetchFn, 5000); /* r5: single attempt, parallel fan-out */
 }
 function ncDetailFacts(d, source) {
   if (!d) return null;
@@ -135,77 +139,62 @@ function ncDetailFacts(d, source) {
 async function ncEvidence(q, fetchFn) {
   const county = clean(q.county) || NC_CITY_COUNTY[String(q.city || '').toLowerCase().trim()] || null;
   const ps = countyLegal ? countyLegal.parseStreet(q.street) : { num: '', name: [], core: '' };
+  const source = (county ? county + ' County, NC' : 'NC county') + ' assessor (NCPTS) + NC OneMap parcels';
+  /* r5 FAST PATH: NC OneMap subject LIKE query measured 8-15s live
+     (blew Netlify 26s with retries -> 0 anchors/facts live) while
+     NCPTS search+detail is ~1s. County-known: NCPTS subject +
+     same-street recorded sales, all parallel. OneMap only as
+     fallback when county unknown. */
+  if (county) {
+    const streetName = (ps.name && ps.name.length ? ps.name.join(' ') : ps.core) || q.street;
+    const [subjSearch, streetSearch] = await Promise.all([
+      ncpts(county, 'SimpleParcelSearch?query=' + encodeURIComponent(q.street) + '&pageIndex=0&pageSize=5', fetchFn),
+      ncpts(county, 'SimpleParcelSearch?query=' + encodeURIComponent(streetName) + '&pageIndex=0&pageSize=30', fetchFn)]);
+    const hit = ((subjSearch && subjSearch.results) || []).find(r =>
+      countyLegal && countyLegal.exactMatch({ address: r.propertyAddress1, city: q.city, zip: q.zip }, ps, Object.assign({}, q, { zip: '' })));
+    let subjectFacts = null;
+    if (hit) {
+      const detail = await ncpts(county, 'getParcelDetails?ParcelId=' + encodeURIComponent(hit.id), fetchFn);
+      subjectFacts = ncDetailFacts(detail, source + ' parcel ' + (hit.formattedPin || hit.id));
+    }
+    const cands = ((streetSearch && streetSearch.results) || [])
+      .filter(r => r.propertyAddress1 && (!hit || String(r.id) !== String(hit.id)))
+      .slice(0, 20);
+    const details = await Promise.all(cands.map(async r => {
+      const detail = await ncpts(county, 'getParcelDetails?ParcelId=' + encodeURIComponent(r.id), fetchFn);
+      return detail ? { hit: r, detail } : null;
+    }));
+    const anchors = [], seenPkg = new Set();
+    for (const x of details.filter(Boolean)) {
+      const { hit: h, detail } = x;
+      const facts = ncDetailFacts(detail, source);
+      const price = num(detail.packageSalePrice), date = validSaleDate(detail.packageSaleDate);
+      if (!(price >= 10000) || !date) continue;
+      const pkgKey = price + '|' + date;
+      if (seenPkg.has(pkgKey)) continue; /* multi-parcel package sale counted once */
+      seenPkg.add(pkgKey);
+      const deed = (detail.deeds || []).find(d => num(d.salePrice) === price) || {};
+      anchors.push({ address: clean(detail.locationAddress) + (q.city ? ', ' + q.city : '') + ', NC' + (q.zip ? ' ' + q.zip : ''),
+        amount: price, date, beds: facts.beds, baths: facts.baths, sqft: facts.sqft, yearBuilt: facts.yearBuilt,
+        propertyType: facts.propertyType, manufactured: facts.manufactured, distance: null,
+        sold: true, soldStatus: 'recorded sale', source,
+        sourceRef: 'PIN ' + (detail.formattedPin || h.formattedPin || h.id) + (deed.book ? ' deed ' + deed.book + '/' + (deed.page || '') : ''),
+        apn: clean(detail.formattedPin) });
+    }
+    return { adapter: 'nc-onemap-ncpts', county: county + ' County, NC', source, subjectFacts, anchors };
+  }
   const subseq = (ps.name && ps.name.length ? ps.name[0] : ps.core);
-  const where = `UPPER(siteadd) LIKE '${ps.num} %${subseq}%'` + (county ? ` AND UPPER(cntyname)='${escSql(county.toUpperCase())}'` : '');
+  const where = `UPPER(siteadd) LIKE '${ps.num} %${subseq}%'`;
   const feats = await arcgisQuery('https://services.nconemap.gov/secure/rest/services/NC1Map_Parcels/MapServer/1/query',
     { where, outFields: 'parno,siteadd,scity,szip,cntyname,parval,structyear,legdecfull,ownname', returnGeometry: 'true', outSR: '4326', resultRecordCount: '10' }, fetchFn);
   const subjFeat = feats.find(f => {
     const a = f.attributes || {};
     return countyLegal && countyLegal.exactMatch({ address: a.siteadd, city: a.scity, zip: a.szip }, ps, q);
   }) || null;
-  const cnty = county || (subjFeat && clean(subjFeat.attributes.cntyname)) || null;
-  const source = (cnty ? cnty + ' County, NC' : 'NC county') + ' assessor (NCPTS) + NC OneMap parcels';
-  let subjectFacts = null, subjectReid = null;
-  if (cnty) {
-    const search = await ncpts(cnty, 'SimpleParcelSearch?query=' + encodeURIComponent(q.street) + '&pageIndex=0&pageSize=5', fetchFn);
-    const hit = ((search && search.results) || []).find(r =>
-      countyLegal && countyLegal.exactMatch({ address: r.propertyAddress1, city: q.city, zip: q.zip }, ps, Object.assign({}, q, { zip: '' })));
-    if (hit) {
-      subjectReid = hit.id;
-      const detail = await ncpts(cnty, 'getParcelDetails?ParcelId=' + encodeURIComponent(hit.id), fetchFn);
-      subjectFacts = ncDetailFacts(detail, source + ' parcel ' + (hit.formattedPin || hit.id));
-    }
-  }
-  if (!subjectFacts && subjFeat) {
-    const a = subjFeat.attributes;
-    subjectFacts = { beds: null, baths: null, sqft: null, yearBuilt: num(a.structyear), propertyType: null,
-      manufactured: null, units: null, apn: clean(String(a.parno || '').replace(/^\d+_/, '')),
-      legal: clean(a.legdecfull), owner: clean(a.ownname), appraisedValue: num(a.parval),
-      _factSource: source, retrievedAt: new Date().toISOString().slice(0, 10) };
-  }
-  /* Nearby recorded sales: envelope parcels -> county detail for
-     package sale price/date + building facts. Bounded fan-out. */
-  const anchors = [];
-  const center = subjFeat ? centroidOf(subjFeat.geometry) : null;
-  if (center && cnty) {
-    const dLat = 0.018, dLon = 0.022;
-    const near = await arcgisQuery('https://services.nconemap.gov/secure/rest/services/NC1Map_Parcels/MapServer/1/query',
-      { where: `UPPER(cntyname)='${escSql(cnty.toUpperCase())}' AND structyear IS NOT NULL`,
-        geometry: [center.lon - dLon, center.lat - dLat, center.lon + dLon, center.lat + dLat].join(','),
-        geometryType: 'esriGeometryEnvelope', inSR: '4326', spatialRel: 'esriSpatialRelIntersects',
-        outFields: 'parno,siteadd,scity,szip,parval,structyear', returnGeometry: 'true', outSR: '4326', resultRecordCount: '200' }, fetchFn);
-    const cands = near.map(f => ({ a: f.attributes || {}, c: centroidOf(f.geometry) }))
-      .filter(x => x.a.siteadd && /^\d+\s/.test(x.a.siteadd))
-      .map(x => Object.assign(x, { dist: milesBetween(center, x.c) }))
-      .filter(x => x.dist != null && x.dist > 0.01 && x.dist <= 3)
-      .sort((x, y) => x.dist - y.dist).slice(0, 30);
-    const details = [];
-    for (let i = 0; i < cands.length; i += 3) {
-      const batch = await Promise.all(cands.slice(i, i + 3).map(async cand => {
-        const pin = String(cand.a.parno || '').replace(/^\d+_/, '');
-        const srch = await ncpts(cnty, 'SimpleParcelSearch?query=' + encodeURIComponent(pin) + '&pageIndex=0&pageSize=3', fetchFn);
-        const hit = ((srch && srch.results) || []).find(r => r.formattedPin === pin);
-        if (!hit || String(hit.id) === String(subjectReid)) return null;
-        const detail = await ncpts(cnty, 'getParcelDetails?ParcelId=' + encodeURIComponent(hit.id), fetchFn);
-        return detail ? { cand, hit, detail } : null;
-      }));
-      details.push(...batch.filter(Boolean));
-      if (details.filter(x => num(x.detail.packageSalePrice) > 0 && validSaleDate(x.detail.packageSaleDate)).length >= 8) break;
-    }
-    for (const { cand, hit, detail } of details) {
-      const facts = ncDetailFacts(detail, source);
-      const price = num(detail.packageSalePrice), date = validSaleDate(detail.packageSaleDate);
-      if (!(price > 0) || !date) continue;
-      const deed = (detail.deeds || []).find(x => num(x.salePrice) === price) || {};
-      anchors.push({ address: clean(detail.locationAddress) + (q.city ? ', ' + q.city : '') + ', NC' + (q.zip ? ' ' + q.zip : ''),
-        amount: price, date, beds: facts.beds, baths: facts.baths, sqft: facts.sqft, yearBuilt: facts.yearBuilt,
-        propertyType: facts.propertyType, manufactured: facts.manufactured, distance: cand.dist,
-        sold: true, soldStatus: 'recorded sale', source,
-        sourceRef: 'PIN ' + (detail.formattedPin || hit.formattedPin || hit.id) + (deed.book ? ' deed ' + deed.book + '/' + (deed.page || '') : ''),
-        apn: clean(detail.formattedPin) });
-    }
-  }
-  return { adapter: 'nc-onemap-ncpts', county: cnty ? cnty + ' County, NC' : null, source, subjectFacts, anchors };
+  const cnty = subjFeat && clean(subjFeat.attributes.cntyname);
+  if (cnty) return ncEvidence(Object.assign({}, q, { county: cnty }), fetchFn);
+  return { adapter: 'nc-onemap-ncpts', county: null, source, subjectFacts: null, anchors: [],
+    reason: 'NC county not resolved from address — Screen, never fake Approved' };
 }
 const GIS_MARKETS = {
   duval: { county: 'Duval County, FL', source: 'Duval County / City of Jacksonville GIS (maps.coj.net) CityBiz Parcels',
@@ -302,7 +291,8 @@ async function gisEvidence(q, fetchFn) {
     reason: 'no free county sales adapter wired for this market yet — Screen, never fake Approved' };
   const m = GIS_MARKETS[key];
   const ps = countyLegal.parseStreet(q.street);
-  const feats = await arcgisQuery(m.url, { where: m.where(ps), outFields: m.outFields, returnGeometry: 'false', resultRecordCount: '25' }, fetchFn);
+  let feats = await arcgisQuery(m.url, { where: m.where(ps), outFields: m.outFields, returnGeometry: 'false', resultRecordCount: '25' }, fetchFn);
+  if (!feats.length) feats = await arcgisQuery(m.url, { where: m.where(ps), outFields: m.outFields, returnGeometry: 'false', resultRecordCount: '25' }, fetchFn); /* r5 flaky GIS retry */
   const subjFeat = feats.find(f => countyLegal.exactMatch(m.parse(f.attributes || {}), ps, q)) || null;
   let subjectFacts = null;
   if (subjFeat) {
@@ -316,7 +306,7 @@ async function gisEvidence(q, fetchFn) {
     const fdor = await arcgisQuery('https://services9.arcgis.com/Gh9awoU677aKree0/arcgis/rest/services/Florida_Statewide_Cadastral/FeatureServer/0/query',
       { where: `CO_NO=26 AND PARCEL_ID LIKE '${escSql(subjectFacts.apn.replace(/-/g, ''))}%'`,
         outFields: 'PARCEL_ID,PHY_ADDR1,ACT_YR_BLT,TOT_LVG_AR,NO_RES_UNT,SALE_PRC1,SALE_YR1,SALE_MO1,OR_BOOK1,OR_PAGE1,JV',
-        returnGeometry: 'false', resultRecordCount: '5' }, fetchFn);
+        returnGeometry: 'false', resultRecordCount: '5' }, fetchFn, 4000);
     const fa = (fdor[0] && fdor[0].attributes) || null;
     if (fa) { if (num(fa.JV) > 1000) subjectFacts.appraisedValue = num(fa.JV); if (!subjectFacts.sqft && num(fa.TOT_LVG_AR) > 0) subjectFacts.sqft = num(fa.TOT_LVG_AR);
       if (!subjectFacts.yearBuilt && num(fa.ACT_YR_BLT) > 0) subjectFacts.yearBuilt = num(fa.ACT_YR_BLT);
@@ -373,7 +363,7 @@ const STATE_GIS = {
     f: { addr: 'Situs_Address', city: 'Ph_City', zip: 'Ph_Zip5', apn: 'State_PID', legal: 'Legal_Description', sqft: 'ImpSF', year: 'BuildingYear', appraised: 'Total_Assessed_Value', lotAcres: 'GIS_Acres', type: 'Property_Parcel_Type', price: 'Sales_Value', date: 'Sales_Date' } },
   CO: { source: 'Colorado OIT Public Parcel Composite (44/64 counties, last sale)', sales: true,
     url: 'https://gis.colorado.gov/public/rest/services/Address_and_Parcel/Colorado_Public_Parcels/FeatureServer/0/query',
-    f: { addr: 'situsAdd', city: 'sitAddCty', zip: 'sitAddZip', apn: 'parcel_id', owner: 'owner', legal: 'legalDesc', appraised: 'apprValTot', lotAcres: 'landAcres', type: 'landUseDsc', price: 'salePrice', date: 'saleDate' } },
+    f: { addr: 'situsAdd', city: 'sitAddCty', zip: 'sitAddZip', apn: 'parcel_id', owner: 'owner', legal: 'legalDesc', appraised: 'apprValTot', lotAcres: 'landAcres', type: 'landUseDsc', price: 'salePrice', date: 'saleDate' }, priceWhere: '1=1' /* salePrice is STRING in CO layer; numeric WHERE 400s, client filters >5000 */ },
   FL: { source: 'Florida FDOR statewide cadastral (recent-sale window) + Duval PAO/GIS', sales: true, special: 'fl' },
   NY: { source: 'NYS ITS Tax Parcel Centroid Points (all 62 counties, assessed/sqft/year, no sale price statewide)', sales: false,
     url: 'https://nysgeohub.ny.gov/arcgis/rest/services/Parcels/NYS_Tax_Parcel_Centroid_Points/FeatureServer/0/query',
@@ -463,7 +453,9 @@ function gisRecord(cfg, a, q) {
   const addr = cfg.addrParts ? cfg.addrParts.map(k => clean(a[k])).filter(Boolean).join(' ') : clean(g('addr'));
   return { address: addr, city: clean(g('city')), zip: clean(g('zip')) ? String(g('zip')).replace(/\.0$/, '').padStart(5, '0') : (q.zip || null),
     apn: clean(g('apn')), legal: clean(g('legal')), owner: clean(g('owner')),
-    beds: num(g('beds')), baths: num(g('baths')), sqft: num(g('sqft')), yearBuilt: num(g('year')),
+    beds: num(g('beds')), baths: num(g('baths')),
+    sqft: num(g('sqft')) >= 100 ? num(g('sqft')) : null, /* NE ImpSF=1 bogus */
+    yearBuilt: num(g('year')) >= 1600 ? num(g('year')) : null,
     appraisedValue: num(g('appraised')), lotAcres: num(g('lotAcres')), propertyType: clean(g('type')),
     price: num(g('price')), date: parseSaleDate(g('date')),
     deedRef: clean(g('book')) ? 'deed ' + clean(g('book')) + '/' + (clean(g('page')) || '') : null };
@@ -478,14 +470,28 @@ async function stateGisEvidence(st, q, fetchFn) {
   const fields = [...new Set([...Object.values(cfg.f).filter(Boolean), ...(cfg.addrParts || [])])].join(',');
   let subjFeat = null, usedUrl = urls[0];
   for (const url of urls) {
-    const where = cfg.addrParts
+    /* Dec 20 30-state run: "100 Main St" statewide LIKE returned
+       first 25 arbitrary parcels — subject often not among them
+       (CO/NJ/OH/UT 0 facts). Narrow by ZIP/city in the query. */
+    const narrow = cfg.f.zip && q.zip ? ` AND ${cfg.f.zip}='${escSql(String(q.zip))}'`
+      : cfg.f.city && q.city ? ` AND UPPER(${cfg.f.city}) LIKE '${escSql(String(q.city).toUpperCase())}%'`
+      : q.zip ? ` AND UPPER(${addrField}) LIKE '%${escSql(String(q.zip))}%'` : '';
+    const where = (cfg.addrParts
       ? `anumber=${parseInt(ps.num,10)||0} AND UPPER(${addrField}) LIKE '${ps.core}%'`
-      : `UPPER(${addrField}) LIKE '${ps.num} %${ps.core}%'`;
-    const feats = await arcgisQuery(url, { where, outFields: fields, returnGeometry: cfg.table ? 'false' : 'true', outSR: '4326', resultRecordCount: '25' }, fetchFn);
+      : `UPPER(${addrField}) LIKE '${ps.num} %${ps.core}%'`) + narrow;
+    let feats = await arcgisQuery(url, { where, outFields: fields, returnGeometry: cfg.table ? 'false' : 'true', outSR: '4326', resultRecordCount: '100' }, fetchFn);
+    if (!feats.length && narrow) /* ZIP/city field format mismatch — widen once */
+      feats = await arcgisQuery(url, { where: where.slice(0, where.length - narrow.length), outFields: fields, returnGeometry: cfg.table ? 'false' : 'true', outSR: '4326', resultRecordCount: '100' }, fetchFn);
     const exacts = feats.filter(f => countyLegal.exactMatch(gisRecord(cfg, f.attributes || {}, q), ps, Object.assign({}, q, { zip: '', city: '' })));
+    /* Dec 20 30-state run: exacts[0] fallback picked WRONG-TOWN
+       parcels (100 Main St Natick MA -> Douglas parcel; Flintstone
+       MD -> Westernport parcel) and priced off that town's sales
+       at fake 0.1mi. No city/zip-consistent parcel = no subject,
+       honest Screen — never another town's house. */
     subjFeat = exacts.find(f => { const r = gisRecord(cfg, f.attributes || {}, q);
-      return (!q.zip || !r.zip || String(r.zip) === String(q.zip)) &&
-        (!q.city || !r.city || r.city.toUpperCase().includes(String(q.city).toUpperCase()) || String(q.city).toUpperCase().includes(r.city.toUpperCase().replace(/ TWP$/, ''))); }) || exacts[0] || null;
+      const zipOk = !q.zip || !r.zip || String(r.zip) === String(q.zip);
+      const cityOk = !q.city || !r.city || r.city.toUpperCase().includes(String(q.city).toUpperCase()) || String(q.city).toUpperCase().includes(r.city.toUpperCase().replace(/ (TWP|TOWNSHIP)$/, ''));
+      return zipOk && cityOk && (String(r.zip || '') === String(q.zip || '') || cityOk); }) || null;
     if (subjFeat) { usedUrl = url; break; }
   }
   let subjectFacts = null;
@@ -499,8 +505,34 @@ async function stateGisEvidence(st, q, fetchFn) {
   }
   const anchors = [];
   const center = subjFeat && !cfg.table ? centroidOf(subjFeat.geometry) : null;
+  /* Dec 20 30-state run: sales state but subject parcel not found
+     (NE Valley) returned 0 anchors though same-street recorded
+     sales exist. Fall back to same-street + same-ZIP (or city)
+     priced sales, distance unknown — never another town. */
+  if (cfg.sales && !center && ps.core) {
+    const zipClause = cfg.f.zip && q.zip ? ` AND ${cfg.f.zip}='${escSql(String(q.zip))}'` : '';
+    const cityClause = !zipClause && cfg.f.city && q.city ? ` AND UPPER(${cfg.f.city}) LIKE '${escSql(String(q.city).toUpperCase())}%'` : '';
+    if (zipClause || cityClause) {
+      let feats2 = await arcgisQuery(usedUrl, { where: `${cfg.priceWhere || cfg.f.price + '>5000'} AND UPPER(${addrField}) LIKE '%${ps.core}%'${zipClause}${cityClause}`,
+        outFields: fields, returnGeometry: 'false', resultRecordCount: '100' }, fetchFn);
+      /* Same-street empty (CO Gaylord not in composite): same-ZIP
+         priced sales, distance unknown, tiers label widened. */
+      if (!feats2.length)
+        feats2 = await arcgisQuery(usedUrl, { where: `${cfg.priceWhere || cfg.f.price + '>5000'}${zipClause}${cityClause}`,
+          outFields: fields, returnGeometry: 'false', resultRecordCount: '500' }, fetchFn);
+      for (const f of feats2) {
+        const r = gisRecord(cfg, f.attributes || {}, q);
+        if (!r.address || !(r.price > 5000) || !r.date) continue;
+        if (countyLegal.exactMatch(r, ps, Object.assign({}, q, { zip: '', city: '' }))) continue; /* subject itself */
+        anchors.push({ address: r.address + (r.city ? ', ' + r.city : (q.city ? ', ' + q.city : '')) + ', ' + st + (r.zip ? ' ' + r.zip : ''),
+          amount: r.price, date: r.date, beds: r.beds, baths: r.baths, sqft: r.sqft, yearBuilt: r.yearBuilt,
+          propertyType: r.propertyType, distance: null, sold: true, soldStatus: 'recorded sale', source: cfg.source,
+          sourceRef: 'parcel ' + (r.apn || '') + (r.deedRef ? ' ' + r.deedRef : ''), apn: r.apn });
+      }
+    }
+  }
   if (cfg.sales && center) {
-    const near = await arcgisQuery(usedUrl, { where: `${cfg.f.price}>5000`,
+    const near = await arcgisQuery(usedUrl, { where: cfg.priceWhere || `${cfg.f.price}>5000`,
       geometry: [center.lon - 0.025, center.lat - 0.02, center.lon + 0.025, center.lat + 0.02].join(','),
       geometryType: 'esriGeometryEnvelope', inSR: '4326', spatialRel: 'esriSpatialRelIntersects',
       outFields: fields, returnGeometry: 'true', outSR: '4326', resultRecordCount: '200' }, fetchFn);
@@ -526,14 +558,20 @@ async function stateGisEvidence(st, q, fetchFn) {
    last-sale (CAMA_VAL is last sale price, SALESL* its date; $100
    quit-claims excluded by price floor). */
 async function flEvidence(q, fetchFn) {
-  const base = await gisEvidence(q, fetchFn).catch(() => null);
   const anchors = [];
   const ps = countyLegal.parseStreet(q.street);
-  if (gisMarketFor(q) === 'duval') {
-    const feats = await arcgisQuery('https://maps.coj.net/coj/rest/services/CityBiz/Parcels/MapServer/0/query',
+  const [base, duvalFeats] = await Promise.all([
+    gisEvidence(q, fetchFn).catch(() => null),
+    gisMarketFor(q) === 'duval' ? arcgisQuery('https://maps.coj.net/coj/rest/services/CityBiz/Parcels/MapServer/0/query',
       { where: `ST_NAME LIKE '${ps.core}%' AND ZIPCODE=${parseInt(q.zip, 10) || 0}`,
         outFields: 'RE,STREET_NO,ST_DIR,ST_NAME,ST_TYPE,ZIPCODE,CAMA_VAL,SALESLDD,SALESLMM,SALESLYY,LAT,LONG,DESCPU',
-        returnGeometry: 'false', resultRecordCount: '200' }, fetchFn);
+        returnGeometry: 'false', resultRecordCount: '200' }, fetchFn) : Promise.resolve([])]);
+  if (gisMarketFor(q) === 'duval') {
+    let feats = duvalFeats;
+    if (!feats.length) feats = await arcgisQuery('https://maps.coj.net/coj/rest/services/CityBiz/Parcels/MapServer/0/query',
+      { where: `ST_NAME LIKE '${ps.core}%' AND ZIPCODE=${parseInt(q.zip, 10) || 0}`,
+        outFields: 'RE,STREET_NO,ST_DIR,ST_NAME,ST_TYPE,ZIPCODE,CAMA_VAL,SALESLDD,SALESLMM,SALESLYY,LAT,LONG,DESCPU',
+        returnGeometry: 'false', resultRecordCount: '200' }, fetchFn); /* r5 Duval flaky 0.8-10s: one retry, then Blobs cache */
     const subj = feats.find(f => String((f.attributes || {}).STREET_NO) === ps.num);
     const sc = subj ? { lat: num(subj.attributes.LAT), lon: num(subj.attributes.LONG) } : null;
     for (const f of feats) {
@@ -578,18 +616,20 @@ async function flEvidence(q, fetchFn) {
    Marion county code 49 proven; other counties searched by
    street+ZIP without county filter. */
 async function inEvidence(q, fetchFn) {
-  const base = await gisEvidence(q, fetchFn).catch(() => null);
+  const basePromise = gisEvidence(q, fetchFn).catch(() => null);
   const ps = countyLegal.parseStreet(q.street);
   const anchors = [], seenSdf = new Set();
   const streetQ = (ps.name.join(' ') + ' ' + (ps.suffix || '')).trim();
   const years = [2026, 2025, 2024, 2023];
-  for (const year of years) {
+  const yearResults = await Promise.all(years.map(year => {
     const body = 'searchProperty=' + encodeURIComponent(JSON.stringify({
       Year: String(year), County: gisMarketFor(q) === 'marion' ? '49' : '',
       ParcelNumber: '', ParcelAddress: streetQ, ZipCode: q.zip || '',
       ValidforTrending: 'Selected', PropertyClass: 'Selected' })) + '&draw=1&start=0&length=50';
-    const d = await fetchJson('https://gatewaysdf.ifionline.org/api/fileApi/SearchList',
-      { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body }, fetchFn, 12000);
+    return fetchJson('https://gatewaysdf.ifionline.org/api/fileApi/SearchList',
+      { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body }, fetchFn, 8000);
+  }));
+  for (const d of yearResults) {
     for (const r of (d && d.data) || []) {
       const price = num(String(r.salesPrice || '').replace(/,/g, ''));
       const date = validSaleDate(r.saleDate);
@@ -602,15 +642,15 @@ async function inEvidence(q, fetchFn) {
         source: 'Indiana DLGF Gateway Sales Disclosure (official SDF)',
         sourceRef: 'SDF ' + r.sdF_ID + ' parcel ' + r.parcelNumber, apn: clean(r.parcelNumber) });
     }
-    if (anchors.length >= 12) break;
   }
+  const base = await basePromise;
   return { adapter: 'in-dlgf-sdf', county: base ? base.county : null,
     source: 'Indiana DLGF Gateway Sales Disclosure + Marion GIS', subjectFacts: base ? base.subjectFacts : null, anchors,
     reason: anchors.length ? null : 'Indiana SDF returned no priced nearby sales for this street/ZIP — Screen' };
 }
 /* AL: Jefferson CAPture deed detail for nearby GIS parcels. */
 async function alEvidence(q, fetchFn) {
-  const base = await gisEvidence(q, fetchFn).catch(() => null);
+  const basePromise = gisEvidence(q, fetchFn).catch(() => null);
   const anchors = [];
   if (gisMarketFor(q) === 'jefferson') {
     const ps = countyLegal.parseStreet(q.street);
@@ -619,11 +659,11 @@ async function alEvidence(q, fetchFn) {
         returnGeometry: 'false', resultRecordCount: '60' }, fetchFn);
     const cands = feats.map(f => GIS_MARKETS.jefferson.parse(f.attributes || {}))
       .filter(r => r.apn && r.address && ps.name.every(t => r.address.toUpperCase().includes(t)) && (!ps.suffix || r.address.toUpperCase().split(/[^A-Z0-9]+/).includes(ps.suffix)) && String(r.zip || q.zip) === String(q.zip || r.zip) && !countyLegal.exactMatch(r, ps, Object.assign({}, q, { zip: '' }))).slice(0, 14);
-    for (let i = 0; i < cands.length; i += 4) {
-      const batch = await Promise.all(cands.slice(i, i + 4).map(async r => {
+    for (let i = 0; i < cands.length; i += 14) {
+      const batch = await Promise.all(cands.slice(i, i + 14).map(async r => {
         const d = await fetchJson('https://jeffersonexpress.capturecama.com/GetDeedDetail',
           { method: 'POST', headers: { 'Content-Type': 'application/json', 'Referring-Page': 'https://eringcapture.jccal.org/propsearch' },
-            body: JSON.stringify({ tenantUrl: 'eringcapture.jccal.org', expressUrl: 'https://jeffersonexpress.capturecama.com', reserved: '', parcelno: r.apn }) }, fetchFn, 10000);
+            body: JSON.stringify({ tenantUrl: 'eringcapture.jccal.org', expressUrl: 'https://jeffersonexpress.capturecama.com', reserved: '', parcelno: r.apn }) }, fetchFn, 7000);
         const deeds = Array.isArray(d) ? d : [];
         const best = deeds.filter(x => num(x.SalePrice) > 5000 && validSaleDate(x.SaleDate))
           .sort((a, b) => String(b.SaleDate).localeCompare(String(a.SaleDate)))[0];
@@ -636,15 +676,30 @@ async function alEvidence(q, fetchFn) {
           source: 'Jefferson County AL CAPture assessor deed record',
           sourceRef: 'parcel ' + x.r.apn + (x.best.InstrNum ? ' instrument ' + x.best.InstrNum : ''), apn: x.r.apn });
       }
-      if (anchors.length >= 8) break;
+      if (anchors.length >= 6) break;
     }
   }
+  const base = await basePromise;
   return { adapter: 'al-jefferson-capture', county: base ? base.county : null,
     source: 'Jefferson County AL GIS + CAPture deed records', subjectFacts: base ? base.subjectFacts : null, anchors,
     reason: anchors.length ? null : 'Jefferson CAPture deed coverage sparse/stale on this street — Screen, never fake Approved' };
 }
 
-async function evidenceFor(query, fetchFn) {
+async function evidenceFor(query, fetchFn, event) {
+  /* r5: 7-day Blobs cache — county evidence is slow/flaky live;
+     proven anchors/facts must not vanish on a transient timeout. */
+  const _cacheKey = 'ev1:' + String((query && (query.address || ((query.street||'') + ',' + (query.city||'') + ',' + (query.state||'') + ' ' + (query.zip||'')))) || '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  let _store = null;
+  try { if (event && !fetchFn) _store = require('@netlify/blobs').getStore({ name: 'cc-county-evidence-cache', siteID: event.siteID, token: event.token }); } catch (e) {}
+  if (_store) { try { const c = await _store.get(_cacheKey, { type: 'json' });
+    if (c && c.verifiedAnchorCount >= 3 && Date.now() - (c._cachedAt || 0) < 7 * 864e5) return c; } catch (e) {} }
+  const _result = await evidenceForUncached(query, fetchFn);
+  if (_store && _result && _result.verifiedAnchorCount >= 3) {
+    try { await _store.setJSON(_cacheKey, Object.assign({}, _result, { _cachedAt: Date.now() })); } catch (e) {} }
+  return _result;
+}
+async function evidenceForUncached(query, fetchFn) {
   const q = Object.assign({}, query || {});
   if (!q.street && q.address) Object.assign(q, parseAddress(q.address));
   const st = String(q.state || '').toUpperCase();
