@@ -438,8 +438,43 @@ function dealArvApproved(d) {
   if (!d || !(Number(d.arv) > 0)) return false;
   return require('./cc-offer-loi.js').evidenceComplete(d.pricingEvidence, {
     address: d.address, arv: Math.round(Number(d.arv)),
+    mao: d.mao != null && Number(d.mao) > 0 ? Math.round(Number(d.mao)) : undefined,
+    lao: d.lao != null && Number(d.lao) > 0 ? Math.round(Number(d.lao)) : undefined,
     isLot: d.isLot === true ? true : undefined,
   });
+}
+// Server gate (display/copy/export): an unapproved deal's stored
+// ARV/MAO/LAO, evidence and comp summary never leave in an API
+// response — admin list/get included. Approved numbers come from
+// the evidence record itself, never the stored fields.
+function stripPricingKeys(v) {
+  if (!v || typeof v !== 'object') return v;
+  if (Array.isArray(v)) return v.map(stripPricingKeys);
+  const out = {};
+  for (const [k, val] of Object.entries(v)) {
+    if (/^(arv|mao|lao|screenArv|screenPricing|offerAmount)$/i.test(k)) continue;
+    out[k] = stripPricingKeys(val);
+  }
+  return out;
+}
+function adminDealView(d) {
+  const approved = dealArvApproved(d);
+  const audit = dealPricingAuditOf(d);
+  if (!approved) audit.pricingProvenance = stripPricingKeys(audit.pricingProvenance);
+  const view = Object.assign({}, d, audit);
+  if (approved) {
+    view.arv = d.pricingEvidence.arv;
+    view.mao = d.pricingEvidence.mao;
+    view.lao = d.pricingEvidence.lao;
+    if (view.estRepairs == null) view.estRepairs = d.pricingEvidence.repairs;
+    view.arvGate = 'approved';
+  } else {
+    view.arv = null; view.mao = null; view.lao = null;
+    view.compSummary = null;
+    view.arvGate = 'screen-arv-withheld';
+    delete view.pricingEvidence; delete view.evidence;
+  }
+  return view;
 }
 async function refreshDealEvidence(d, body) {
   if (!d || !(Number(d.arv) > 0)) { if (d) delete d.pricingEvidence; return d; }
@@ -459,6 +494,8 @@ async function refreshDealEvidence(d, body) {
     address: d.address, arv: Math.round(Number(d.arv)),
   })) {
     d.pricingEvidence = gate.evidence;
+    d.arv = gate.evidence.arv; d.mao = gate.evidence.mao; d.lao = gate.evidence.lao;
+    if (d.estRepairs == null) d.estRepairs = gate.evidence.repairs;
     d.isLot = gate.evidence.isLot === true;
     d.pricingVerified = true; d.listingVerified = true;
     d.pricingStampable = true; d.stampable = true;
@@ -502,12 +539,13 @@ function publicDeal(d) {
   // ARV only on complete fresh server evidence (Task C); manual/
   // stored/screen ARV and comp-summary ARV claims are withheld.
   const approved = dealArvApproved(d);
-  const summary = String(d.compSummary || '');
-  const summarySafe = approved || !/\barv\b|after[- ]repair|\bmao\b|\blao\b/i.test(summary);
+  // Free-text comp summary can carry an unapproved trio without
+  // naming it — withheld whole unless the ARV is approved.
+  const summarySafe = approved;
   return {
     id: d.id,
     address: d.address,
-    arv: approved ? d.arv : null,
+    arv: approved ? d.pricingEvidence.arv : null,
     arvGate: approved ? 'approved' : 'screen-arv-withheld',
     isLot: d.isLot === true,
     askingPrice: d.askingPrice,
@@ -605,13 +643,19 @@ async function adminList(s) {
     const d = await readJson(s, dealKey(id), null);
     if (!d) continue;
     const offers = await readJson(s, offersKey(id), []);
+    const view = adminDealView(d);
     deals.push({
       id: d.id,
       address: d.address,
-      arv: d.arv,
+      arv: view.arv, mao: view.mao, lao: view.lao, arvGate: view.arvGate,
       askingPrice: d.askingPrice,
-      estRepairs: d.estRepairs,
-      ...dealPricingAuditOf(d),
+      estRepairs: view.estRepairs,
+      pricingVerified: view.pricingVerified, listingVerified: view.listingVerified,
+      pricingStampable: view.pricingStampable, stampable: view.stampable,
+      pricingRequalificationRequired: view.pricingRequalificationRequired,
+      requalificationRequired: view.requalificationRequired,
+      pricingProvenance: view.pricingProvenance,
+      ...(view.pricingEvidence ? { pricingEvidence: view.pricingEvidence } : {}),
       roomToken: d.roomToken,
       viewCount: d.viewCount || 0,
       offerCount: Array.isArray(offers) ? offers.length : 0,
@@ -660,7 +704,7 @@ async function adminGet(s, id) {
   const d = await readJson(s, dealKey(id), null);
   if (!d) return notFound('Deal not found.');
   const offers = await readJson(s, offersKey(id), []);
-  const full = Object.assign({}, d, dealPricingAuditOf(d), {
+  const full = Object.assign(adminDealView(d), {
     photos: (d.photos || []).map((p) =>
       Object.assign({}, p, { url: photoUrl(d.id, p.id) })
     ),
@@ -1225,7 +1269,7 @@ exports._test = {
   adminGet,
   publicDeal,
   dealArvApproved,
-  refreshDealEvidence,
+  refreshDealEvidence, adminDealView,
   setVerifyOffer(fn) { dealsDeps.verifyOffer = fn || null; },
   dealPricingAuditOf,
   markDealPricingUnverified,

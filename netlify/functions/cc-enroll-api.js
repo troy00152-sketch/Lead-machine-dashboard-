@@ -59,6 +59,7 @@ const ccAuth = require('./cc-auth');
 const lib = require('./telnyx-lib');
 const ccDnd = require('./cc-dnd');
 const freshness = require('./cc-evidence-freshness');
+const staleTrio = require('./cc-stale-trio');
 
 let blobs = null;
 try {
@@ -162,7 +163,11 @@ function pricingEvidenceBacked(rec, nowMs) {
   return !!(String(p.actor || '').trim() && hasEvidence && freshness.approvalFresh(p.checkedAt, nowMs));
 }
 function pricingVerifiedOf(rec, nowMs) {
-  return !!(rec && rec.listingVerified === true && rec.pricingVerified === true && pricingEvidenceBacked(rec, nowMs));
+  // r15 stale-trio: revoked evidence or a SCREEN/QUARANTINE/
+  // INSUFFICIENT verdict is unapproved even while checkedAt is fresh.
+  return !!(rec && rec.listingVerified === true && rec.pricingVerified === true
+    && !staleTrio.approvalRevoked(rec) && !staleTrio.verdictBlocks(rec)
+    && pricingEvidenceBacked(rec, nowMs));
 }
 function markManualPricingUnverified(rec, body, fields) {
   const src = (fields && (fields.pricingProvenance || fields.provenance)) || (body && (body.pricingProvenance || body.provenance)) || {};
@@ -185,9 +190,22 @@ function markManualPricingUnverified(rec, body, fields) {
   rec.pricingRequalificationRequired = true;
   rec.requalificationRequired = true;
   if (Array.isArray(rec.tags)) rec.tags = rec.tags.filter((t) => !VERIFIED_PRICING_TAGS.includes(String(t).trim().toLowerCase()));
+  // r15 stale-trio: manual/typed numbers are never stored — blank
+  // the trio (audit provenance above survives) so it cannot
+  // reappear from the record, HL sync, or any later read.
+  staleTrio.blankStoredTrio(rec, 'manual-pricing-unverified');
 }
 function normalizeContact(rec) {
   if (!rec || typeof rec !== 'object') return null;
+  /* City/state/zip legacy fill (Dec 20): records imported with the
+     full address in address1 and blank city/state rendered blank
+     server-side. Fill from the address text only; stored fields win. */
+  const _addrParts = String(rec.address1 || rec.address || '').split(',').map((x) => x.trim()).filter(Boolean);
+  const _stZip = _addrParts.slice(1).join(' ').match(/\b([A-Z]{2})\b\s*(\d{5})?/);
+  const _city = String(rec.city || '') ||
+    ((_addrParts.length >= 2 && !/^[A-Z]{2}(\s+\d{5})?$/.test(_addrParts[1])) ? _addrParts[1] : '');
+  const _state = String(rec.state || '') || (_stZip ? _stZip[1] : '');
+  const _zip = String(rec.postalCode || rec.zip || '') || ((_stZip && _stZip[2]) || '');
   return {
     key: String(rec.key || ''),
     phone: String(rec.phone || ''),
@@ -205,9 +223,9 @@ function normalizeContact(rec) {
     contactType: String(rec.contactType || ''),
     email: String(rec.email || ''),
     address1: String(rec.address1 || rec.address || ''),
-    city: String(rec.city || ''),
-    state: String(rec.state || ''),
-    postalCode: String(rec.postalCode || rec.zip || ''),
+    city: _city,
+    state: _state,
+    postalCode: _zip,
     tags: (Array.isArray(rec.tags) ? rec.tags.map((t) => String(t)) : [])
       .filter((t) => pricingVerifiedOf(rec) || !VERIFIED_PRICING_TAGS.includes(t.trim().toLowerCase())),
     market: String(rec.market || ''),
@@ -215,16 +233,21 @@ function normalizeContact(rec) {
     path: String(rec.path || ''),
     enrolledAt: rec.enrolledAt || rec.createdAt || null,
     updatedAt: rec.updatedAt || null,
-    pricing: rec.pricing && typeof rec.pricing === 'object' ? rec.pricing : null,
+    /* r14 containment: unapproved trio never leaves the API (mirrors
+       cc-client getContact strip); verified+fresh evidence only. */
+    pricing: (pricingVerifiedOf(rec) && rec.pricing && typeof rec.pricing === 'object') ? rec.pricing : null,
     pricingVerified: pricingVerifiedOf(rec),
     listingVerified: pricingVerifiedOf(rec),
     pricingStampable: pricingVerifiedOf(rec),
     stampable: pricingVerifiedOf(rec),
     pricingRequalificationRequired: !pricingVerifiedOf(rec)
-      && !!(rec.pricing && typeof rec.pricing === 'object' && Object.keys(rec.pricing).length),
+      && (!!(rec.pricing && typeof rec.pricing === 'object' && staleTrio.hasStoredTrio(rec))
+        || rec.pricingRequalificationRequired === true || rec.pricingClearedAt != null),
     requalificationRequired: !pricingVerifiedOf(rec)
-      && !!(rec.pricing && typeof rec.pricing === 'object' && Object.keys(rec.pricing).length),
-    pricingProvenance: rec.pricingProvenance && typeof rec.pricingProvenance === 'object' ? rec.pricingProvenance : null,
+      && (!!(rec.pricing && typeof rec.pricing === 'object' && staleTrio.hasStoredTrio(rec))
+        || rec.requalificationRequired === true || rec.pricingClearedAt != null),
+    pricingProvenance: rec.pricingProvenance && typeof rec.pricingProvenance === 'object'
+      ? (pricingVerifiedOf(rec) ? rec.pricingProvenance : staleTrio.scrubProvenance(rec.pricingProvenance)) : null,
     pricingEvidenceExpired: freshness.approvalFreshness(
       rec.pricingProvenance && rec.pricingProvenance.checkedAt).reason === 'expired',
     pricingEvidenceExpiresAt: freshness.expiresAtFor(
@@ -564,9 +587,7 @@ const HL_CONTRACT_FIELD_IDS = {
   originalAgreementDate: '9lI34RubuUoH8foDGPO0', contractDate: 'ITha2Bx80vDnyOfs6jY3',
   arv: 'cOE6XmJNOdVKsDNpiGqR', mao: 'B8Mfg1TQfjjo4Dl214A2', lao: 'JUPzLFhe7VG0PCJqL0n8',
 };
-async function syncContractFieldsToHl(hlContactId, rec) {
-  const token = process.env.HL_API_TOKEN || '';
-  if (!token) return 'skipped-no-config';
+function hlContractWrites(rec) {
   const writes = [];
   const pairs = [
     ['apn', rec.apn], ['legal', rec.legalDescription],
@@ -577,10 +598,23 @@ async function syncContractFieldsToHl(hlContactId, rec) {
   for (const [k, v] of pairs) {
     if (v !== undefined && String(v).trim() !== '') writes.push({ id: HL_CONTRACT_FIELD_IDS[k], fieldValue: String(v).trim() });
   }
-  const p = rec.pricing || {};
+  /* r15 stale-trio closure: trio syncs to HL ONLY when verified+
+     fresh (pricingVerifiedOf). Otherwise the sync BLANK-CLEARS the
+     HL trio fields (explicit '' writes) — omit-only left the old
+     approved trio sitting in HL to reappear. Contract fields still
+     sync either way. */
+  const p = (rec && rec.pricing) || {};
+  const approved = pricingVerifiedOf(rec);
   for (const k of ['arv', 'mao', 'lao']) {
-    if (p[k] !== undefined && String(p[k]).trim() !== '') writes.push({ id: HL_CONTRACT_FIELD_IDS[k], fieldValue: String(p[k]).trim() });
+    writes.push({ id: HL_CONTRACT_FIELD_IDS[k],
+      fieldValue: approved && p[k] !== undefined ? String(p[k]).trim() : '' });
   }
+  return writes;
+}
+async function syncContractFieldsToHl(hlContactId, rec) {
+  const token = process.env.HL_API_TOKEN || '';
+  if (!token) return 'skipped-no-config';
+  const writes = hlContractWrites(rec);
   if (!writes.length) return 'ok-nothing-to-write';
   const res = await fetch(HL_API_BASE + '/contacts/' + encodeURIComponent(hlContactId), {
     method: 'PUT',
@@ -777,6 +811,7 @@ exports.handler = async (event) => {
           if (!tags.some((x) => x.trim().toLowerCase() === t.toLowerCase())) tags.push(t);
         }
         rec.tags = tags;
+        staleTrio.blankIfUnapproved(rec); // r15: expired/revoked trio blanks on any write
         rec.updatedAt = Date.now();
         await writeJson(s, key, rec);
         return ok({ ok: true, key, tags });
@@ -788,6 +823,7 @@ exports.handler = async (event) => {
         const notes = Array.isArray(rec.notes) ? rec.notes : [];
         notes.push({ body: text, at: Date.now() });
         rec.notes = notes;
+        staleTrio.blankIfUnapproved(rec); // r15 stale-trio sweep
         rec.updatedAt = Date.now();
         await writeJson(s, key, rec);
         // Also mirror the note into the conversation thread timeline
@@ -836,15 +872,44 @@ exports.handler = async (event) => {
           const n = Number(f[field]);
           if (f[field] != null && f[field] !== '' && Number.isFinite(n) && n > 0 && n <= max) rec[field] = n;
         }
-        if (f.pricing && typeof f.pricing === 'object') {
-          const p = rec.pricing && typeof rec.pricing === 'object' ? rec.pricing : {};
+        // r15 stale-trio closure. Explicit clear (pricingClear) or a
+        // SCREEN/QUARANTINE/INSUFFICIENT/revoked/expired verdict
+        // blanks the stored trio even if it was approved before —
+        // approval lost means the numbers are gone, not hidden.
+        const clearVerdict = String(f.valuationVerdict || f.pricingVerdict || f.verdict
+          || (body && (body.valuationVerdict || body.pricingVerdict)) || '').trim();
+        if (clearVerdict) rec.valuationVerdict = clearVerdict.slice(0, 40);
+        const explicitClear = f.pricingClear === true || (body && body.pricingClear === true)
+          || staleTrio.verdictBlocks({ valuationVerdict: clearVerdict });
+        if (explicitClear) {
+          markManualPricingUnverified(rec, body, f);
+          staleTrio.blankStoredTrio(rec, clearVerdict ? clearVerdict.toLowerCase() : 'explicit-clear');
+        } else if (f.pricing && typeof f.pricing === 'object') {
+          const incoming = {};
           let pricingTouched = false;
           for (const k of ['arv', 'mao', 'lao']) {
-            if (f.pricing[k] !== undefined) { p[k] = cleanStr(f.pricing[k], 32); pricingTouched = true; }
+            if (f.pricing[k] !== undefined) { incoming[k] = cleanStr(f.pricing[k], 32); pricingTouched = true; }
           }
-          rec.pricing = p;
-          // Manual drawer pricing voids verification (r13-F).
-          if (pricingTouched) markManualPricingUnverified(rec, body, f);
+          const stored = rec.pricing && typeof rec.pricing === 'object' ? rec.pricing : {};
+          const sameTrio = pricingTouched && ['arv', 'mao', 'lao'].every((k) =>
+            String(incoming[k] || '') !== '' && Number(incoming[k]) === Number(stored[k]));
+          if (sameTrio && pricingVerifiedOf(rec)) {
+            // Drawer re-save of the SAME verified trio (legal edit):
+            // approval stands, nothing rewritten.
+          } else if (pricingTouched && !['arv', 'mao', 'lao'].some((k) => String(incoming[k] || '') !== '')) {
+            // Blank trio fields: withheld/unapproved display, not a
+            // manual clear of a still-verified trio. Sweep only if
+            // the stored trio is already unapproved/expired/revoked.
+            staleTrio.blankIfUnapproved(rec);
+          } else if (pricingTouched) {
+            // Manual/typed trio voids verification (r13-F) and is
+            // never stored (r15): blank, audit provenance kept.
+            markManualPricingUnverified(rec, body, f);
+          }
+        } else {
+          // No pricing in this save: still sweep a stale trio so an
+          // expired/revoked approval blanks on the next write.
+          staleTrio.blankIfUnapproved(rec);
         }
         rec.updatedAt = Date.now();
         await writeJson(s, key, rec);
@@ -856,7 +921,7 @@ exports.handler = async (event) => {
         // the local save stands; the response reports hlSync so the
         // drawer can say whether HL actually holds the values.
         let hlSync = 'skipped-no-contact';
-        const hlContactId = String((body && body.hlContactId) || (f && f.hlContactId) || '');
+        const hlContactId = String((body && body.hlContactId) || (f && f.hlContactId) || rec.hlContactId || rec.hlId || '');
         if (hlContactId) {
           try {
             hlSync = await syncContractFieldsToHl(hlContactId, rec);
@@ -899,7 +964,12 @@ exports.handler = async (event) => {
         }
       );
       if (!r.ok) return bad(r.reason);
-      return ok(r);
+      /* r14: manual pricing response carries no unapproved trio. */
+      const enr = r.enrollment && typeof r.enrollment === 'object'
+        ? Object.assign({}, r.enrollment,
+            pricingVerifiedOf(r.enrollment) ? {} : { pricing: null, pricingEvidence: null })
+        : r.enrollment;
+      return ok(Object.assign({}, r, { enrollment: enr }));
     }
 
     if (action === 'enroll') {
@@ -969,9 +1039,13 @@ exports.handler = async (event) => {
 
 // Test hooks (not part of the deployed surface).
 exports._test = {
+  hlContractWrites,
+  HL_CONTRACT_FIELD_IDS,
   normalizeContact,
   pricingVerifiedOf,
   markManualPricingUnverified,
+  blankStoredTrio: staleTrio.blankStoredTrio,
+  blankIfUnapproved: staleTrio.blankIfUnapproved,
   allRecordKeys,
   contactMatchesQuery,
   tagFacetsOf,

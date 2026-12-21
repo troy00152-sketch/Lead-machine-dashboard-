@@ -473,9 +473,28 @@ function normalizeTestNumber(v) {
 function assertBuyerSafeNotes(deal) {
   const notes = String((deal && deal.notes) || '');
   if (!notes) return;
-  if (/assignment fee|\bmao\b|\blao\b|\barv\b|after[- ]repair|seller('s)? (contract )?price|our profit|565-7810|452-6497|burgundy hill/i.test(notes)) {
+  if (/assignment fee|\bmao\b|\blao\b|\barv\b|after[- ]repair|seller('s)? (contract )?price|our profit|565-7810|452-6497|burgundy hill|\$\s?\d|\b(worth|value|valued)\b[^.]*\d|\d+(\.\d+)?\s?k\b/i.test(notes)) {
     throw new Error('deal.notes contains internal economics or private contact details — never shown to buyers. Remove it and re-run.');
   }
+}
+// Copy gate, independent of the send gate: buyer copy states an
+// ARV (and repairs) ONLY when complete fresh server evidence on
+// the deal matches this address/figure/lot/repairs. A bare
+// deal.arv — stored, cached, client or forged-flag — renders
+// nothing. The handler re-derives evidence before any send; this
+// keeps direct renders honest too.
+function approvedArvFor(deal) {
+  const d = deal || {};
+  if (!(Number(d.arv) > 0)) return null;
+  const fullAddress = [cleanStr(d.address, 200), cleanStr(d.city, 80),
+    [cleanStr(d.state, 4), String(d.zip || '').slice(0, 5)].filter(Boolean).join(' ')]
+    .filter(Boolean).join(', ');
+  const ok = require('./cc-offer-loi.js').evidenceComplete(d.pricingEvidence, {
+    address: fullAddress, arv: Math.round(Number(d.arv)),
+    isLot: typeof d.isLot === 'boolean' ? d.isLot : undefined,
+    repairs: d.repairs != null ? d.repairs : undefined,
+  });
+  return ok ? d.pricingEvidence : null;
 }
 function renderSmsBlast(deal, opts) {
   assertBuyerSafeNotes(deal);
@@ -505,11 +524,9 @@ function renderSmsBlast(deal, opts) {
   let msg = '🏠 OFF-MARKET DEAL: ' + address + (loc ? ', ' + loc : '')
     + (specs.length ? ' — ' + specs.join('/') : '') + '.';
   msg += ' Asking ' + money(price) + '.';
-  if (d.arv) {
-    const arv = Math.round(Number(d.arv));
-    if (Number.isFinite(arv) && arv > 0) msg += ' ARV ' + money(arv) + '.';
-  }
-  const repairs = Math.round(Number(d.repairs));
+  const approvedEv = approvedArvFor(d);
+  if (approvedEv) msg += ' ARV ' + money(approvedEv.arv) + '.';
+  const repairs = (approvedEv && d.repairs != null) ? Math.round(Number(approvedEv.repairs)) : NaN;
   if (!isLotDeal && Number.isFinite(repairs) && repairs > 0) msg += ' Est. repairs ' + money(repairs) + '.';
   if (d.notes) msg += ' ' + cleanStr(d.notes, 200);
   if (d.roomLink) msg += ' See photos + details: ' + cleanStr(d.roomLink, 300) + '.';
@@ -541,8 +558,9 @@ function renderEmailBlast(deal, buyer) {
     if (d.sqft) specs.push(Number(d.sqft).toLocaleString('en-US') + ' sqft');
     if (d.propType && d.propType !== 'Single Family') specs.push(d.propType);
   }
-  const arvLine = (d.arv && Number.isFinite(Math.round(Number(d.arv))) && Math.round(Number(d.arv)) > 0)
-    ? `After-repair value (ARV): ${money(d.arv)}` : null;
+  const approvedEv = approvedArvFor(d);
+  const arvLine = approvedEv
+    ? `After-repair value (ARV): ${money(approvedEv.arv)}` : null;
 
   const text = [
     'Direct Property Buyers — Off-Market Deal',
@@ -573,7 +591,7 @@ function renderEmailBlast(deal, buyer) {
     `<p>New off-market deal: <strong>${esc(address)}${loc ? ', ' + esc(loc) : ''}</strong>${specs.length ? ' — ' + esc(specs.join(' / ')) : ''}.</p>`,
     '<table style="border-collapse: collapse; width: 100%; margin: 14px 0 6px;">',
     `<tr><td style="padding: 6px 10px; border-bottom: 1px solid #d8dee9; font-size: 11px; font-weight: 700; color: #0f2a4a; width: 34%;">ASKING PRICE</td><td style="padding: 6px 10px; border-bottom: 1px solid #d8dee9;">${esc(money(price))}</td></tr>`,
-    ...(arvLine ? [`<tr><td style="padding: 6px 10px; border-bottom: 1px solid #d8dee9; font-size: 11px; font-weight: 700; color: #0f2a4a;">AFTER-REPAIR VALUE</td><td style="padding: 6px 10px; border-bottom: 1px solid #d8dee9;">${esc(money(d.arv))}</td></tr>`] : []),
+    ...(arvLine ? [`<tr><td style="padding: 6px 10px; border-bottom: 1px solid #d8dee9; font-size: 11px; font-weight: 700; color: #0f2a4a;">AFTER-REPAIR VALUE</td><td style="padding: 6px 10px; border-bottom: 1px solid #d8dee9;">${esc(money(approvedEv.arv))}</td></tr>`] : []),
     '</table>',
     ...(d.notes ? [`<p>${esc(cleanStr(d.notes, 200))}</p>`] : []),
     ...(d.roomLink ? [`<p>Photos + details: <a href="${esc(cleanStr(d.roomLink, 300))}">${esc(cleanStr(d.roomLink, 300))}</a></p>`] : []),
@@ -746,6 +764,14 @@ async function handle(event, deps = {}) {
     body.deal.market = canonicalMarket(body.deal.market);
   }
 
+  // MAO/LAO are internal economics — never carried into a buyer
+  // send, log summary or response, approved or not.
+  if (body.deal && typeof body.deal === 'object') {
+    delete body.deal.mao; delete body.deal.lao;
+    if (!(Number(body.deal.arv) > 0)) {
+      delete body.deal.pricingEvidence; body.deal.repairs = null;
+    }
+  }
   // ARV GATE (r13): strip any ARV the server cannot re-derive as
   // stampable approved evidence for this exact address/figure.
   // deps.verifyOffer is injectable for tests (server code only).
@@ -1508,7 +1534,7 @@ exports._test = {
   handle, readEnv, windowOpen, etDateString,
   normDealKey, dedupeKey, digits10, normEmail, validEmail,
   selectSmsPhone, selectEmail, buyerOptedOut, buyerSmsOptedIn, buyerEmailOptedIn, buyerOptInInfo, assertBuyerSafeNotes,
-  renderSmsBlast, renderEmailBlast, subjectFor, validPhotoUrl, normalizeTestNumber,
+  renderSmsBlast, renderEmailBlast, subjectFor, approvedArvFor, validPhotoUrl, normalizeTestNumber,
   BUYER_PHONE, SELLER_GV_PHONE, TELNYX_MARKETS, canonicalMarket,
   DEFAULT_DAILY_CAP, DEFAULT_RUN_CAP, LOG_STORE, logStoreOptions,
 };

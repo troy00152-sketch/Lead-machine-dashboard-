@@ -121,6 +121,7 @@ try {
 }
 
 const lib = require('./telnyx-lib');
+const staleTrio = require('./cc-stale-trio');
 
 // cc-watchdog.js (built in parallel) owns the notification flags the
 // Conversations topbar badge reads. Required lazily so this module
@@ -972,7 +973,13 @@ async function loadEnrollmentContact(event, key) {
       // normalize to yyyy-mm-dd on display.
       originalAgreementDate: cleanStr(rec.originalAgreementDate || rec.original_agreement_date, 40),
       contractDate: cleanStr(rec.contractDate || rec.contract_date, 40),
-      pricing: (rec.pricing && typeof rec.pricing === 'object') ? rec.pricing : null,
+      // r15 stale-trio: stored trio reaches the panel ONLY while
+      // approved+fresh+unrevoked; otherwise blank (null) so the
+      // client clears its copy instead of re-rendering stale numbers.
+      pricing: staleTrio.pricingApprovedOf(rec) ? rec.pricing : null,
+      pricingVerified: staleTrio.pricingApprovedOf(rec),
+      pricingRequalificationRequired: !staleTrio.pricingApprovedOf(rec)
+        && (staleTrio.hasStoredTrio(rec) || rec.pricingClearedAt != null),
       // Dec 10, 2026 CC-only: the panel's Contact / General Info /
       // assignee fields live on the enrollment (cc-enroll-api
       // update + normalizeContact field list) — ride them here so
@@ -1772,6 +1779,8 @@ exports.handler = async (event) => {
         contact.originalAgreementDate = enrolled.originalAgreementDate || '';
         contact.contractDate = enrolled.contractDate || '';
         contact.pricing = enrolled.pricing || null;
+        contact.pricingVerified = enrolled.pricingVerified === true;
+        contact.pricingRequalificationRequired = enrolled.pricingRequalificationRequired === true;
       }
       if (!contact.address1) contact.address1 = extractAddressFromMessages(thread.messages);
       if (contact.name) thread.name = contact.name;

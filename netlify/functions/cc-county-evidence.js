@@ -42,6 +42,38 @@ function parseAddress(address) {
   if (city && m && city.toUpperCase() === m[1].toUpperCase()) city = '';
   return { street, city, state: m ? m[1].toUpperCase() : '', zip: (m && m[2]) || '' };
 }
+/* Reproducibility (Dec 20): county anchor sets changed load-to-load
+   when GIS feature order changed — dedupe kept the FIRST copy of a
+   house and the 40-cap sort had no total-order tie-break, so equal
+   distance/date rows entered/left the cap by fetch order. Total
+   order everywhere; most-complete copy wins dedupe. */
+function anchorTie(a, b) {
+  return String((a && a.address) || '').toLowerCase().localeCompare(String((b && b.address) || '').toLowerCase()) ||
+    ((Number(a && a.amount) || 0) - (Number(b && b.amount) || 0)) ||
+    String((b && b.date) || '').localeCompare(String((a && a.date) || '')) ||
+    String((a && (a.sourceRef || a.apn || a.parcel || a.deedRef || a.source)) || '')
+      .localeCompare(String((b && (b.sourceRef || b.apn || b.parcel || b.deedRef || b.source)) || ''));
+}
+function etDayOf(ms) {
+  try { return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms)); }
+  catch (e) { return new Date(ms).toISOString().slice(0, 10); }
+}
+/* Normalized evidence cache key: surface forms of one house
+   ('123 Main Street, Greenville, NC 27834' vs '123 MAIN ST
+   Greenville NC' vs street/city/state fields) must hit ONE entry,
+   or each form re-fetches flaky GIS and re-rolls the anchor set. */
+const _SUF = { street:'st', avenue:'ave', road:'rd', drive:'dr', lane:'ln', court:'ct', place:'pl', boulevard:'blvd', circle:'cir', trail:'trl', parkway:'pkwy', highway:'hwy', terrace:'ter', west:'w', east:'e', north:'n', south:'s', northwest:'nw', northeast:'ne', southwest:'sw', southeast:'se' };
+function evidenceCacheKey(query) {
+  const q = Object.assign({}, query || {});
+  if (!q.street && q.address) Object.assign(q, parseAddress(q.address));
+  const norm = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean)
+    .map((t) => _SUF[t] || t.replace(/^(\d+)(?:st|nd|rd|th)$/, '$1')).join('-');
+  const street = norm(String(q.street || '').replace(/#.*$/, ' ').replace(/\b(?:apt|unit|ste|suite)\b.*$/i, ' '));
+  const city = norm(q.city), state = String(q.state || '').toLowerCase().trim();
+  const zip = String(q.zip || '').replace(/\D/g, '').slice(0, 5);
+  const county = norm(String(q.county || '').replace(/\bcounty\b/i, ''));
+  return 'ev5-county11:' + [street, city, state, zip || 'nozip', county || 'nocounty'].join('-');
+}
 async function fetchJson(url, opts, fetchFn, timeoutMs) {
   const f = fetchFn || fetch;
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -116,21 +148,27 @@ function verifyAnchor(a, nowMs) {
 }
 function finalizeAnchors(list, subjectAddr, nowMs, subjectFacts) {
   const subj = String(subjectAddr || '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
-  const seen = new Set(), out = [];
+  const byKey = new Map();
+  const completeness = (a) => ['date','beds','baths','sqft','distance','sourceRef','apn','source']
+    .filter((f) => a[f] != null && a[f] !== '').length + (verifyAnchor(a, nowMs).verified ? 4 : 0);
   for (const a of list || []) {
     if (!a || !a.address) continue;
     const key = String(a.address).toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
-    if (!key || key === subj || seen.has(key)) continue;
-    seen.add(key);
-    const v = verifyAnchor(a, nowMs);
-    out.push(Object.assign({}, a, { date: v.date || a.date || null, verified: v.verified, verifyMissing: v.missing }));
+    if (!key || key === subj) continue;
+    const prev = byKey.get(key);
+    if (!prev || completeness(a) > completeness(prev) ||
+        (completeness(a) === completeness(prev) && anchorTie(a, prev) < 0)) byKey.set(key, a);
   }
+  const out = [...byKey.values()].map((a) => {
+    const v = verifyAnchor(a, nowMs);
+    return Object.assign({}, a, { date: v.date || a.date || null, verified: v.verified, verifyMissing: v.missing });
+  });
   const fresh = out.filter(a => !a.date || a.date >= new Date((nowMs || Date.now()) - 10 * 365.25 * 864e5).toISOString().slice(0, 10));
   /* Phase10: spec-complete anchors first so the 40-cap cannot crowd
      out qualified comps with nearer spec-less sales (CT condo pool). */
   const specScore = a => (a.beds != null && a.baths != null && a.sqft > 0 ? 2 : (a.sqft > 0 ? 1 : 0));
   const typeScore = a => (subjectFacts && subjectFacts.propertyType && a.propertyType === subjectFacts.propertyType ? 1 : 0); /* Phase11 CT condo pool */
-  fresh.sort((x, y) => (y.verified - x.verified) || (typeScore(y) - typeScore(x)) || (specScore(y) - specScore(x)) || ((x.distance == null ? 99 : x.distance) - (y.distance == null ? 99 : y.distance)) || String(y.date || '').localeCompare(String(x.date || '')));
+  fresh.sort((x, y) => (y.verified - x.verified) || (typeScore(y) - typeScore(x)) || (specScore(y) - specScore(x)) || ((x.distance == null ? 99 : x.distance) - (y.distance == null ? 99 : y.distance)) || String(y.date || '').localeCompare(String(x.date || '')) || anchorTie(x, y));
   return fresh.slice(0, 40);
 }
 async function arcgisQuery(url, params, fetchFn, timeoutMs) {
@@ -736,7 +774,7 @@ async function alEvidence(q, fetchFn) {
             body: JSON.stringify({ tenantUrl: 'eringcapture.jccal.org', expressUrl: 'https://jeffersonexpress.capturecama.com', reserved: '', parcelno: r.apn }) }, fetchFn, 7000);
         const deeds = Array.isArray(d) ? d : [];
         const best = deeds.filter(x => num(x.SalePrice) > 5000 && validSaleDate(x.SaleDate))
-          .sort((a, b) => String(b.SaleDate).localeCompare(String(a.SaleDate)))[0];
+          .sort((a, b) => String(b.SaleDate).localeCompare(String(a.SaleDate)) || ((Number(b.SalePrice) || 0) - (Number(a.SalePrice) || 0)) || String(a.InstrNum || '').localeCompare(String(b.InstrNum || '')))[0];
         return best ? { r, best } : null;
       }));
       for (const x of batch.filter(Boolean)) {
@@ -867,7 +905,7 @@ function parseDuvalPao(html, apn) {
 async function duvalPaoEnrich(records, fetchFn) {
   const out = records.slice();
   const idx = out.map((r, i) => [r, i]).filter(([r]) => String(r.apn || '').replace(/[^0-9]/g, '').length >= 6)
-    .sort((a, b) => (a[0].distance == null ? 99 : a[0].distance) - (b[0].distance == null ? 99 : b[0].distance)).slice(0, 16);
+    .sort((a, b) => ((a[0].distance == null ? 99 : a[0].distance) - (b[0].distance == null ? 99 : b[0].distance)) || anchorTie(a[0], b[0])).slice(0, 16);
   for (let i = 0; i < idx.length; i += 16) {
     await Promise.all(idx.slice(i, i + 16).map(async ([r, j]) => {
       const re = String(r.apn).replace(/[^0-9]/g, '');
@@ -1035,14 +1073,21 @@ async function enrichEvidence(r, q, fetchFn) {
 async function evidenceFor(query, fetchFn, event) {
   /* r5: 7-day Blobs cache — county evidence is slow/flaky live;
      proven anchors/facts must not vanish on a transient timeout. */
-  const _cacheKey = 'ev4-county11:' + String((query && (query.address || ((query.street||'') + ',' + (query.city||'') + ',' + (query.state||'') + ' ' + (query.zip||'')))) || '')
-    .toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  const _cacheKey = evidenceCacheKey(query);
   let _store = null;
   try { if (event && !fetchFn) { const _b = require('@netlify/blobs'); if (_b.connectLambda) _b.connectLambda(event); _store = _b.getStore('cc-county-evidence-cache'); } } catch (e) {} /* r7: event.siteID/token never exist — cache silently never worked live */
   if (_store) { try { const c = await _store.get(_cacheKey, { type: 'json' });
-    if (c && c.verifiedAnchorCount >= 3 && Date.now() - (c._cachedAt || 0) < 7 * 864e5) return c; } catch (e) {} }
+    /* >=3 verified: 7-day hold (existing). Thin (1-2 verified or
+       facts-only): same-ET-day hold — thin sets used to re-fetch
+       flaky GIS every load and flip the comp set intraday. A
+       zero-anchor/no-facts result is never served from cache: a
+       transient timeout must not freeze a house empty. */
+    if (c && c.verifiedAnchorCount >= 3 && Date.now() - (c._cachedAt || 0) < 7 * 864e5) return c;
+    if (c && (c.verifiedAnchorCount >= 1 || c.subjectFacts) && c._cachedAt &&
+        etDayOf(c._cachedAt) === etDayOf(Date.now())) return c;
+  } catch (e) {} }
   const _result = await evidenceForUncached(query, fetchFn);
-  if (_store && _result && _result.verifiedAnchorCount >= 3) {
+  if (_store && _result && (_result.verifiedAnchorCount >= 1 || _result.subjectFacts)) {
     try { await _store.setJSON(_cacheKey, Object.assign({}, _result, { _cachedAt: Date.now() })); } catch (e) {} }
   return _result;
 }
@@ -1087,8 +1132,8 @@ exports.handler = async (event) => {
   if (!ccAuth.isAdmin(event)) return json(401, { error: 'Not signed in.' });
   const q = event.queryStringParameters || {};
   if (!q.street && !q.address) return json(400, { error: 'street or address required' });
-  try { return json(200, await evidenceFor(q)); }
+  try { return json(200, await evidenceFor(q, null, event)); } /* event: Blobs cache must engage on this route too */
   catch (e) { return json(200, { found: false, adapter: 'screen', anchors: [], verifiedAnchorCount: 0,
     status: 'Screen — county evidence lookup failed (' + e.message + '), nothing invented' }); }
 };
-module.exports = { evidenceFor, verifyAnchor, finalizeAnchors, parseAddress, ADAPTERS, STATES, STATE_GIS, STATE_SCREEN, NON_DISCLOSURE, parseSaleDate, enrichEvidence, flEnrich, inEnrich, pittEnrich, stampSameRecord, parseDuvalPao, duvalPaoEnrich, jeffersonCaptureEnrich, parseMarionPrc, marionPrcEnrich, franklinOhEvidence, COUNTY_GIS, stateGisEvidence, handler: exports.handler };
+module.exports = { evidenceFor, evidenceCacheKey, anchorTie, verifyAnchor, finalizeAnchors, parseAddress, ADAPTERS, STATES, STATE_GIS, STATE_SCREEN, NON_DISCLOSURE, parseSaleDate, enrichEvidence, flEnrich, inEnrich, pittEnrich, stampSameRecord, parseDuvalPao, duvalPaoEnrich, jeffersonCaptureEnrich, parseMarionPrc, marionPrcEnrich, franklinOhEvidence, COUNTY_GIS, stateGisEvidence, handler: exports.handler };

@@ -2993,13 +2993,14 @@ function panelIconStrip() {
 function dossierAddress() {
   var rc = resolvedThreadContact();
   var c = state.selectedContact || {};
-  var parts = [rc.address1 || c.address1 || '', c.city || '', c.state || '', c.postalCode || ''].filter(Boolean);
+  var parts = [rc.address1 || c.address1 || '', c.city || rc.city || '', [c.state || rc.state || '', c.postalCode || rc.zip || ''].filter(Boolean).join(' ')].filter(Boolean);
   return parts.join(', ');
 }
 function dossierNumbers() {
   var c = state.selectedContact || {};
   var p = (c.pricing && typeof c.pricing === 'object') ? c.pricing : {};
-  return { arv: p.arv || null, mao: p.mao || null, lao: p.lao || null, repairs: p.repairs || null, contractPrice: c.contractPrice || null, asking: null };
+  var ok = panelValuationApproved(dossierAddress(), p.arv);
+  return { arv: ok ? (p.arv || null) : null, mao: ok ? (p.mao || null) : null, lao: ok ? (p.lao || null) : null, repairs: p.repairs || null, contractPrice: c.contractPrice || null, asking: null };
 }
 function dossierSection() {
   var d = state.dossier || {};
@@ -3016,7 +3017,7 @@ function dossierSection() {
   } else if (d.briefBusy) {
     html += '<div class="note">Reading the dossier…</div>';
   } else if (d.brief && d.brief.lines) {
-    html += d.brief.lines.map(function (l) { return '<div style="font-size:13px;margin:4px 0">' + esc(l) + '</div>'; }).join('') +
+    html += d.brief.lines.map(function (l) { return '<div style="font-size:13px;margin:4px 0">' + esc(panelScrubValuationText(l, addr)) + '</div>'; }).join('') +
       '<div class="note">' + (d.brief.source === 'gemini' ? 'Gemini brief · OLIVE numbers' : 'Fallback brief from dossier facts (Gemini unavailable) · OLIVE numbers') + ' · ' + (d.brief.eventCount || 0) + ' events</div>';
   } else {
     html += '<div class="note">One tap: last touch, motivation, condition, numbers + next move.</div>';
@@ -3031,7 +3032,7 @@ function dossierSection() {
   (d.events || []).filter(function (e) { return e.meta && e.meta.status === 'pending'; }).forEach(function (e) {
     var p = e.meta.proposed;
     html += '<div style="border:1px solid #f5c542;border-radius:10px;padding:10px;margin:8px 0;font-size:12px"><b>🎙️ Voice note PROPOSED — your approval needed</b><div>' + esc(e.body || '') + '</div>' +
-      (p ? '<div>OLIVE recalc: repairs $' + Number(p.repairs).toLocaleString() + ' · MAO $' + Number(p.mao).toLocaleString() + ' · LAO $' + Number(p.lao).toLocaleString() + '</div>' : '') +
+      (p ? (panelValuationApproved(addr) ? '<div>OLIVE recalc: repairs $' + Number(p.repairs).toLocaleString() + ' · MAO $' + Number(p.mao).toLocaleString() + ' · LAO $' + Number(p.lao).toLocaleString() + '</div>' : '<div>OLIVE recalc: repairs $' + Number(p.repairs).toLocaleString() + ' · ' + PANEL_UNAPPROVED_HOLD + '</div>') : '') +
       '<div style="display:flex;gap:8px;margin-top:6px"><button type="button" class="btn small primary" data-voice-approve="' + esc(e.id) + '">✅ Approve</button><button type="button" class="btn small" data-voice-reject="' + esc(e.id) + '">✖ Reject</button></div></div>';
   });
   if (d.showTimeline) {
@@ -3040,7 +3041,7 @@ function dossierSection() {
       html += '<div style="margin-top:8px;max-height:320px;overflow:auto">' + (d.events.length
         ? d.events.slice().reverse().map(function (e) {
             return '<div style="font-size:12px;margin:6px 0;border-left:3px solid var(--border,#444);padding-left:8px"><b>' + esc(e.title || e.type) + '</b> <span style="color:var(--muted)">' + esc(fmtTime(e.at)) + ' · ' + esc(e.source || '') + '</span>' +
-              (e.body ? '<div>' + esc(String(e.body).slice(0, 300)) + '</div>' : '') + '</div>';
+              (e.body ? '<div>' + esc(panelScrubValuationText(String(e.body).slice(0, 300), addr)) + '</div>' : '') + '</div>';
           }).join('')
         : '<div class="note">No touchpoints logged yet for this address.</div>') + '</div>';
     }
@@ -3225,12 +3226,13 @@ function allFieldsSection() {
     panelField('pAssignmentFee', 'Assignment fee ($)', panelVal(c, 'assignment_fee', '')) +
     panelField('pAssigneeTotal', 'End buyer total price ($)', panelVal(c, 'assignee_total_price', '')) +
     panelField('pAssigneeEmd', 'End buyer deposit ($)', panelVal(c, 'assignee_emd', '')) +
-    panelField('pLao', 'LAO — opening offer ($)', p.lao) +
-    panelField('pMao', 'MAO — most we can pay ($)', p.mao) +
+    panelField('pLao', 'LAO — opening offer ($)', panelValuationApproved(panelCompsAddress(resolvedThreadContact()), p.arv) ? p.lao : '') +
+    panelField('pMao', 'MAO — most we can pay ($)', panelValuationApproved(panelCompsAddress(resolvedThreadContact()), p.arv) ? p.mao : '') +
     panelField('pLegal', 'Legal description', legal) +
     panelField('pApn', 'Parcel number (APN)', c.apn) +
     panelDateField('pContractDate', 'Contract date', panelVal(c, 'contract date', c.contractDate)) +
-    panelField('pArv', 'ARV — value after repairs ($)', p.arv) +
+    panelField('pArv', 'ARV — value after repairs ($)', panelValuationApproved(panelCompsAddress(resolvedThreadContact()), p.arv) ? p.arv : '') +
+    ((p.arv || p.mao || p.lao) && !panelValuationApproved(panelCompsAddress(resolvedThreadContact()), p.arv) ? panelUnapprovedHoldHtml() : '') +
     panelCompsSection() +
     panelField('pClosing', 'Closing', c.closingDate || '') +
     '</div>' +
@@ -3362,7 +3364,8 @@ function panelContractFields() {
 }
 function panelPricing() {
   function v(id) { var el = document.getElementById(id); return el ? el.value : ''; }
-  return { arv: v('pArv'), mao: v('pMao'), lao: v('pLao') };
+  var trio = { arv: v('pArv'), mao: v('pMao'), lao: v('pLao') };
+  return panelValuationApproved(null, trio.arv) ? trio : { arv: '', mao: '', lao: '' };
 }
 /* facts (optional, Dec 10, 2026): engine-returned property facts
    from a comps run (panelCompsFacts) riding this same save, so the
@@ -3395,8 +3398,22 @@ async function savePanelFields(facts, pricingOverride) {
     // old path only wrote them via the EXTRA custom-field save below,
     // which silently dropped them whenever no HL contact was linked.
     originalAgreementDate: v('pOrigAgreement'), contractDate: v('pContractDate'),
-    pricing: pricingOverride || { arv: v('pArv'), mao: v('pMao'), lao: v('pLao') },
+    pricing: pricingOverride || { arv: v('pArv'), mao: v('pMao'), lao: v('pLao') }, /* blank-unapproved stripped below */
   };
+  /* r15 stale-trio: an explicit clear override (SCREEN/QUARANTINE/
+     INSUFFICIENT/revoked verdict from a comps run) sends
+     pricingClear + verdict so the server BLANKS the stored trio and
+     blank-clears HL. Blank inputs on a plain save still ride as a
+     blank trio: the server sweeps an already-unapproved stored trio
+     but never destroys a still-verified one on a legal edit. The
+     {} override (legal fill) sends no pricing at all. */
+  if (pricingOverride && pricingOverride._clear) {
+    cf.pricing = { arv: '', mao: '', lao: '' };
+    cf.pricingClear = true;
+    cf.valuationVerdict = pricingOverride._verdict || 'SCREEN';
+  } else if (pricingOverride && !Object.keys(pricingOverride).length) {
+    delete cf.pricing;
+  }
   cf.name = (cf.firstName + ' ' + cf.lastName).trim();
   if (facts && typeof facts === 'object') {
     ['propertyType', 'isLot', 'lotAcres', 'beds', 'baths', 'sqft'].forEach(function (k) {
@@ -3424,7 +3441,8 @@ async function savePanelFields(facts, pricingOverride) {
     // saved values instead of the pre-save ones.
     var c = state.selectedContact || {};
     Object.keys(cf).forEach(function (k) { if (k !== 'pricing') c[k] = cf[k]; });
-    c.pricing = cf.pricing;
+    if (cf.pricingClear) c.pricing = null; /* cleared trio never re-renders */
+    else if (cf.pricing && (cf.pricing.arv || cf.pricing.mao || cf.pricing.lao)) c.pricing = cf.pricing;
     // Dec 3, 2026 — CC self-sufficiency: a save on a thread-only
     // contact upserts the CC record server-side (created:true). The
     // panel's in-memory contact was null for that thread, so install
@@ -3581,7 +3599,7 @@ function openrouterSection() {
   var busy = g.busy ? ' disabled' : '';
   var panel = '';
   if (g.status === 'ok' && g.text) {
-    panel = '<div class="openrouter-result">' + esc(g.text) + '</div>';
+    panel = '<div class="openrouter-result">' + esc(panelScrubValuationText(g.text)) + '</div>';
     // L14(5) Deep Read: label the answering model on screen. The
     // server returns it (openrouter-assist `model`, from
     // cc-model-router) and the page used to drop it — no AI surface
@@ -3631,17 +3649,19 @@ function buildAssistDeal() {
   if (rc.state) deal.state = rc.state;
   if (rc.postalCode || rc.zip) deal.zip = rc.postalCode || rc.zip;
   var pc = state.panelComps || {}, gd = pc.gemini || {};
-  var pricing = rc.pricing || {};
-  deal.arv = gd.arv || pc.arv || pricing.arv || rc.arv || null;
-  deal.mao = gd.mao || pc.mao || pricing.mao || rc.mao || null;
-  deal.lao = gd.lao || pc.lao || pricing.lao || rc.lao || null;
+  var pricing = (state.selectedContact && state.selectedContact.pricing) || {};
+  var _arv = gd.arv || pc.arv || pricing.arv || null;
+  var _ok = panelValuationApproved(pc.address || panelCompsAddress(rc), _arv);
+  deal.arv = _ok ? _arv : null;
+  deal.mao = _ok ? (gd.mao || pc.mao || pricing.mao || null) : null;
+  deal.lao = _ok ? (gd.lao || pc.lao || pricing.lao || null) : null;
   deal.repairs = gd.repairs || pc.repairs || 30000;
   deal.legalDescription = rc.legalDescription || (gd.subject && gd.subject.legal) || null;
   deal.apn = rc.apn || (gd.subject && gd.subject.apn) || null;
   deal.listing = pc.geminiListing || gd.listing || null;
-  deal.compsBasis = gd.basis || pc.basis || null;
+  deal.compsBasis = panelScrubValuationText(gd.basis || pc.basis || '', pc.address, deal.arv) || null;
   deal.compsConfidence = gd.confidence || pc.confidence || null;
-  deal.screenOnly = gd.stampable !== true;
+  deal.screenOnly = !panelValuationApproved(pc.address, deal.arv);
   deal.anchors = (gd.best3 || pc.best || []).slice(0,3).map(function(a){return {address:a.address,amount:a.amount,adjustedAmount:a.adjustedAmount||null,date:a.date||null};});
   var op = (state.openrouter && state.openrouter.offerPrice) || '';
   var ot = (state.openrouter && state.openrouter.offerTerms) || '';
@@ -3754,6 +3774,96 @@ async function runOpenRouter(action) {
    can never render (or stamp) under the new one. */
 var panelRunSeq = 0;
 var assistRunSeq = 0;
+/* CONTAINMENT (r15 residual, local): conversations trio renders ONLY
+   on a fresh server valuationApproved flag for THIS house + THIS ARV
+   AND a resolved listing check (exact-address not-found). Screen /
+   stampable / stored / cached / hand-typed never approve. In-memory
+   only, cleared on house switch and every new run. Comp sale prices
+   stay visible as evidence; free text is scrubbed while unapproved. */
+var panelApprovedState = null; /* {addr, arv} | null */
+var PANEL_UNAPPROVED_HOLD = 'Valuation not approved \u2014 ARV/MAO/LAO withheld until server approval and listing check.';
+function panelPayloadApproved(d) {
+  return !!(d && (d.valuationApproved === true || d.serverApproved === true || d.underwritingApproved === true));
+}
+function panelListingResolved(g) {
+  var li = g && g.geminiListing;
+  return !!(li && li.listed !== true && li.status === 'not-found');
+}
+function panelAddrParts(addr) {
+  var raw = String(addr || '').trim();
+  var zipM = raw.match(/\b(\d{5})(?:-\d{4})?\b/);
+  var segs = raw.split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+  var tail = segs.slice(1).join(' ');
+  var stM = tail.match(/\b([A-Za-z]{2})\b\s*(\d{5})?\s*$/);
+  var city = (segs.length >= 2 && !/^[A-Za-z]{2}(\s+\d{5})?$/.test(segs[1])) ? segs[1].toLowerCase() : '';
+  return { street: panelStreetKey(raw), city: city,
+    state: stM ? stM[1].toUpperCase() : '', zip: zipM ? zipM[1] : '' };
+}
+function panelAddrSameHouse(a, b) {
+  var x = panelAddrParts(a), y = panelAddrParts(b);
+  if (!x.street || x.street !== y.street) return false;
+  if (!x.city || !y.city || x.city !== y.city) return false;
+  if (!x.state || !y.state || x.state !== y.state) return false;
+  if (x.zip && y.zip && x.zip !== y.zip) return false;
+  return true;
+}
+function panelSetApproved(addr, d, fromCache, g) {
+  panelApprovedState = (!fromCache && !(d && d.cached === true) && panelPayloadApproved(d)
+      && +d.arv > 0 && addr && panelListingResolved(g))
+    ? { addr: String(addr), arv: Math.round(+d.arv) } : null;
+  return !!panelApprovedState;
+}
+function panelClearApproved() { panelApprovedState = null; }
+/* r15 stale-trio closure (client): approval lost/expired/revoked or
+   SCREEN/QUARANTINE/INSUFFICIENT verdict blanks EVERY client copy —
+   approval state, trio inputs, selectedContact.pricing, panelComps
+   trio, and the shared Gemini localStorage cache for this house —
+   so the old trio cannot reappear on re-render, copy, or export.
+   Server blanking rides savePanelFields' pricingClear signal. */
+function panelGeminiCacheEvict(addr) {
+  try {
+    var norm = panelGeminiCacheKeyV2(addr, 0).split(':').slice(2).join(':').split('|')[0];
+    var dead = [];
+    for (var i = 0; i < localStorage.length; i++) {
+      var k = localStorage.key(i);
+      if (k && k.indexOf('ccGeminiCompsCacheV20shared:') === 0
+          && k.split(':').slice(2).join(':').split('|')[0] === norm) dead.push(k);
+    }
+    dead.forEach(function (k) { localStorage.removeItem(k); });
+    return dead.length;
+  } catch (e) { return 0; }
+}
+function panelClearStaleTrio(addr) {
+  panelClearApproved();
+  ['pArv', 'pMao', 'pLao'].forEach(function (id) {
+    var el = document.getElementById(id); if (el) el.value = '';
+  });
+  if (state.selectedContact) state.selectedContact.pricing = null;
+  if (state.panelComps) {
+    state.panelComps.arv = null; state.panelComps.mao = null; state.panelComps.lao = null;
+    if (state.panelComps.gemini) {
+      state.panelComps.gemini.arv = null; state.panelComps.gemini.mao = null; state.panelComps.gemini.lao = null;
+    }
+    state.panelComps.stamped = false;
+  }
+  if (addr) panelGeminiCacheEvict(addr);
+}
+function panelValuationApproved(addr, arv) {
+  if (!panelApprovedState) return false;
+  var a = addr;
+  if (!a) { try { a = panelCompsAddress(resolvedThreadContact()); } catch (e) { a = ''; } }
+  if (!a || !panelAddrSameHouse(panelApprovedState.addr, a)) return false;
+  if (arv != null && +arv > 0 && Math.round(+arv) !== panelApprovedState.arv) return false;
+  return true;
+}
+function panelScrubValuationText(t, addr, arv) {
+  var str = String(t == null ? '' : t);
+  if (panelValuationApproved(addr, arv)) return str;
+  return str.replace(/\$[\d,]+(?:\.\d+)?\s*[kK]?\b/g, '[withheld]');
+}
+function panelUnapprovedHoldHtml() {
+  return '<div data-valuation-hold="1" class="panel-comps-warn" style="font-weight:800">\u26d4 ' + PANEL_UNAPPROVED_HOLD + '</div>';
+}
 function panelStreetKey(addr) {
   var street = String(addr || '').split(',')[0].toLowerCase()
     .replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/)
@@ -3769,6 +3879,7 @@ function panelCompsStale(g, addr) {
   return false;
 }
 function resetPanelHouseState() {
+  panelClearApproved();
   panelRunSeq++;
   assistRunSeq++;
   state.panelComps = freshPanelComps();
@@ -3841,9 +3952,11 @@ function panelCompsFacts(subject, isLot, lotAcres) {
 function panelCompsLotBanner(g) {
   if (!g || !g.isLot) return '';
   var anchor = (g.lotMarketValue)
-    ? ' County market value $' + Number(g.lotMarketValue).toLocaleString()
-      + (g.lotAcres ? ' on ' + Number(g.lotAcres).toFixed(2) + ' acres' : '') + ' anchor'
-      + (g.arv ? ' alongside comp value $' + Number(g.arv).toLocaleString() : '') + '.'
+    ? (panelValuationApproved(g.address, g.arv)
+      ? ' County market value $' + Number(g.lotMarketValue).toLocaleString()
+        + (g.lotAcres ? ' on ' + Number(g.lotAcres).toFixed(2) + ' acres' : '') + ' anchor'
+        + (g.arv ? ' alongside comp value $' + Number(g.arv).toLocaleString() : '') + '.'
+      : ' ' + PANEL_UNAPPROVED_HOLD)
     : '';
   return '🌱 Vacant Land — land math, not house ARV. Repairs $0 automatically (lot, no house repairs).' + anchor;
 }
@@ -4029,7 +4142,7 @@ function panelCompsAllRows(g) {
       : r.starred ? '⭐ Exact match — starred, in Screen ARV math'
       : (r.kind === 'exact' ? 'Exact bed/bath — not starred/picked, not in math'
       : (r.exactMatch ? 'Exact bed/bath but excluded — context only, not in math' : 'Not exact — context only, not in math'));
-    if (r.reason && !r.starred) label += ' · ' + r.reason;
+    if (r.reason && !r.starred) label += ' · ' + panelScrubValuationText(r.reason, g.address, g.arv);
     return '<div class="panel-comps-row"' + (r.starred ? ' style="background:rgba(46,204,113,0.12);border-radius:6px;padding:2px 6px"' : '') + '>' +
       '<span style="font-weight:700">' + (r.starred ? '⭐ ' : '') + esc(r.address) + '</span>' +
       '<span><b>' + (r.amount != null ? '$' + Number(r.amount).toLocaleString() : '—') + '</b>' +
@@ -4061,12 +4174,13 @@ function panelFrontierStrip(g) {
   var arv = withheld ? null : ((g && g.arv) || pricing.arv || null);
   var mao = withheld ? null : ((g && g.mao) || pricing.mao || null);
   var lao = withheld ? null : ((g && g.lao) || pricing.lao || null);
+  if (!panelValuationApproved((g && g.address) || null, arv)) { arv = null; mao = null; lao = null; withheld = true; }
   var sam;
   if (mao && lao) {
     sam = '<div class="panel-comps-note">🤖 Sam\u2019s offer range' + (arv ? ' (ARV $' + Number(arv).toLocaleString() + ')' : '') + ': open at <b>$' + Number(lao).toLocaleString() + '</b> → ceiling <b>$' + Number(mao).toLocaleString() + '</b> (do not go over). Trade closing speed or closing costs before price.'
       + (((typeof panelScreenDisclosure === 'function') && panelScreenDisclosure(g)) ? '<br><strong style="color:#ffcc66">⚠️ ' + esc(panelScreenDisclosure(g)) + '</strong>' : '') + '</div>';
   } else if (withheld) {
-    sam = '<div class="panel-comps-note">🤖 Sam\u2019s offer range is on hold — no offer numbers yet. Run comps first.</div>';
+    sam = '<div class="panel-comps-note">🤖 Sam\u2019s offer range is on hold — ' + PANEL_UNAPPROVED_HOLD + '</div>';
   } else {
     sam = '<div class="panel-comps-note">🤖 Sam\u2019s offer range: no numbers on this contact yet — run comps above and the opening offer and ceiling fill in here. Sam never invents numbers.</div>';
   }
@@ -4105,7 +4219,7 @@ function panelGeminiListingHtml(g) {
   var money = function (n) { return '$' + Number(n).toLocaleString(); };
   var li = g && g.geminiListing;
   if (li === undefined || li === null) {
-    return (g && g.gemini) ? '<div class="panel-comps-note">🔎 Checking listing…</div>' : '';
+    return (g && (g.gemini || g.status)) ? '<div class="panel-comps-note">🔎 Checking listing… trio withheld until the listing check resolves.</div>' : '';
   }
   if (li.listed) {
     return '<div class="panel-comps-warn" style="font-weight:800">⛔ LISTED — PASS (listed-first) · ' + money(li.price)
@@ -4153,6 +4267,7 @@ function panelVerifiedSelectedCount(g) {
   return n;
 }
 function panelScreenDisclosure(g) {
+  if (g && panelValuationApproved(g.address, g.arv || (g.gemini && g.gemini.arv))) return '';
   return panelVerifiedSelectedCount(g) >= 3 ? ''
     : 'Screen ARV — Not Approved — supporting sale evidence unverified';
 }
@@ -4182,19 +4297,22 @@ function panelGeminiHtml(g) {
   if (!d) return panelGeminiListingHtml(g);
   if (d.status === 'busy') return '<div class="panel-comps-note">✨ ' + (g.geminiFallback ? 'Paid comp feed disconnected — owned canonical/county read…' : 'Gemini is reading these sales…') + '</div>' + panelGeminiListingHtml(g);
   if (d.status !== 'ok') {
-    return '<div class="panel-comps-note">✨ Gemini second read: ' + esc(d.error || 'unavailable right now — the numbers above still stand.')
+    return '<div class="panel-comps-note">✨ Gemini second read: ' + esc(panelScrubValuationText(d.error || 'unavailable right now.', g.address))
       + (d.diag ? '<br><span style="font-size:11px">' + esc(d.diag) + '</span>' : '') + '</div>' + panelGeminiListingHtml(g);
   }
   var money = function (n) { return (n != null && Number(n) > 0) ? '$' + Number(n).toLocaleString() : 'withheld'; }; /* never $0/negative */
+  var _ok = panelValuationApproved(g.address, d.arv);
   var ownedRead = !d.geminiUsed && !d.model; var html = '<div style="margin-top:10px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px">'
-    + '<div style="font-weight:800;font-size:13px">✨ ' + (ownedRead ? 'Owned deterministic read — LOW confidence, numbers to work off (not exact)' : g.geminiFallback ? 'Gemini-found anchors, owned math — LOW confidence (not exact)' : 'Gemini second read, owned math') + ' <span style="color:var(--muted);font-weight:400">· ' + esc(d.modeLabel || d.mode) + ' · ' + esc(d.model || '') + '</span></div>'
+    + '<div style="font-weight:800;font-size:13px">✨ ' + (ownedRead ? 'Owned deterministic read — LOW confidence' : g.geminiFallback ? 'Gemini-found anchors, owned math — LOW confidence (not exact)' : 'Gemini second read, owned math') + ' <span style="color:var(--muted);font-weight:400">· ' + esc(d.modeLabel || d.mode) + ' · ' + esc(d.model || '') + '</span></div>'
     + (((typeof panelScreenDisclosureHtml === 'function')) ? panelScreenDisclosureHtml(g) : '')
-    + '<div class="panel-comps-num">' + (((typeof panelScreenDisclosure === 'function') && panelScreenDisclosure(g)) ? esc(panelScreenDisclosure(g)) + ' — ' : '') + (ownedRead ? 'Owned ARV' : 'Gemini-anchor ARV') + ' <b>' + money(d.arv) + '</b>'
-    + ((d.arvLow && d.arvHigh) ? ' <span style="color:var(--muted)">range ' + money(d.arvLow) + '–' + money(d.arvHigh) + '</span>' : '')
-    + ' <span style="color:var(--muted)">· ' + esc(g.geminiFallback ? 'low' : d.confidence) + ' confidence · one reconciled read (same numbers every button today)</span></div>'
-    + '<div class="panel-comps-num">MAO ceiling <b>' + money(d.mao) + '</b> · LAO opening <b>' + money(d.lao) + '</b>' + (((typeof panelScreenDisclosure === 'function') && panelScreenDisclosure(g)) ? ' <span style="color:#ffcc66;font-weight:700">' + esc(panelScreenDisclosure(g)) + '</span>' : '')
-    + ' <span style="color:var(--muted)">· ' + money(d.repairs) + ' repairs</span></div>'
-    + '<div class="panel-comps-num" style="color:var(--muted)">Spread (ceiling − opening): <b style="color:var(--text)">' + money((d.mao != null && d.lao != null) ? d.mao - d.lao : null) + '</b> <span>lowball opening, never over the ceiling — hefty assignment</span></div>';
+    + (_ok
+      ? '<div class="panel-comps-num">' + (ownedRead ? 'Owned ARV' : 'Gemini-anchor ARV') + ' <b>' + money(d.arv) + '</b>'
+        + ((d.arvLow && d.arvHigh) ? ' <span style="color:var(--muted)">range ' + money(d.arvLow) + '–' + money(d.arvHigh) + '</span>' : '')
+        + ' <span style="color:var(--muted)">· ' + esc(g.geminiFallback ? 'low' : d.confidence) + ' confidence · one reconciled read (same numbers every button today)</span></div>'
+        + '<div class="panel-comps-num">MAO ceiling <b>' + money(d.mao) + '</b> · LAO opening <b>' + money(d.lao) + '</b>'
+        + ' <span style="color:var(--muted)">· ' + money(d.repairs) + ' repairs</span></div>'
+        + '<div class="panel-comps-num" style="color:var(--muted)">Spread (ceiling − opening): <b style="color:var(--text)">' + money((d.mao != null && d.lao != null) ? d.mao - d.lao : null) + '</b> <span>lowball opening, never over the ceiling — hefty assignment</span></div>'
+      : panelUnapprovedHoldHtml());
   if (d.subject) {
     var sj = d.subject, sjParts = [];
     if (sj.beds != null || sj.baths != null) sjParts.push((sj.beds != null ? sj.beds : '—') + 'bd/' + (sj.baths != null ? sj.baths : '—') + 'ba' + (sj.bathsAssumed ? ' (baths assumed 1)' : ''));
@@ -4205,9 +4323,9 @@ function panelGeminiHtml(g) {
     html += '<div class="panel-comps-note">🏠 ' + sjParts.join(' · ') + (sj.legalStatus ? '<br><span style="font-size:11px">' + esc(sj.legalStatus) + '</span>' : '') + '</div>';
   }
   html += panelGeminiListingHtml(g);
-  if (d.basis) html += '<div class="panel-comps-note">Basis: ' + esc(d.basis) + ' — ARV is after-repair value; distressed sales shown separately, never blended in.</div>';
-  if (d.distressedRead) html += '<div class="panel-comps-note">Distressed/as-is read: ' + esc(d.distressedRead) + '</div>';
-  if (d.unsafe) html += '<div class="panel-comps-warn">⚠️ ' + esc(d.unsafe) + '</div>';
+  if (d.basis) html += '<div class="panel-comps-note">Basis: ' + esc(panelScrubValuationText(d.basis, g.address, d.arv)) + ' — ARV is after-repair value; distressed sales shown separately, never blended in.</div>';
+  if (d.distressedRead) html += '<div class="panel-comps-note">Distressed/as-is read: ' + esc(panelScrubValuationText(d.distressedRead, g.address, d.arv)) + '</div>';
+  if (d.unsafe) html += '<div class="panel-comps-warn">⚠️ ' + esc(panelScrubValuationText(d.unsafe, g.address, d.arv)) + '</div>';
   html += (d.best3 || []).map(function (b, i) {
     var adjNote = (b.adjustmentNotes && b.adjustmentNotes.length) ? b.adjustmentNotes.join('; ') : '';
     return '<div class="panel-comps-row"><span style="font-weight:800;color:var(--green)">⭐ #' + (i + 1) + '</span>'
@@ -4217,17 +4335,17 @@ function panelGeminiHtml(g) {
       + ((b.why || adjNote) ? '<span style="color:var(--muted);font-size:12px">' + esc([b.why || '', adjNote].filter(Boolean).join(' · ')) + '</span>' : '') + '</div>';
   }).join('');
   if ((d.excluded || []).length) {
-    html += '<div class="panel-comps-note">Excluded: ' + d.excluded.map(function (x) { return esc(x.address) + ' (' + esc(x.reason) + ')'; }).join(' · ') + '</div>';
+    html += '<div class="panel-comps-note">Excluded: ' + d.excluded.map(function (x) { return esc(x.address) + ' (' + esc(panelScrubValuationText(x.reason, g.address, d.arv)) + ')'; }).join(' · ') + '</div>';
   }
-  if (d.read) html += '<div class="panel-comps-note">' + esc(d.read) + '</div>';
-  if ((d.verify || []).length) html += '<div class="panel-comps-note">Verify: ' + d.verify.map(esc).join(' · ') + '</div>';
+  if (d.read) html += '<div class="panel-comps-note">' + esc(panelScrubValuationText(d.read, g.address, d.arv)) + '</div>';
+  if ((d.verify || []).length) html += '<div class="panel-comps-note">Verify: ' + d.verify.map(function (v) { return esc(panelScrubValuationText(v, g.address, d.arv)); }).join(' · ') + '</div>';
   /* Money rule P0, one copy everywhere: ONLY stampable===true
      (exact3/Troy) stamps the contact. doNotStamp/thin/pool/widened
      never stamp — anchorCount>=3 alone is NOT a stamp. Legal/APN
      found always fills fields. */
-  html += '<div class="panel-comps-note">' + (d.stampable !== true
-    ? 'Screen-only ' + (d.headlineHeld ? 'headline-lock' : d.closeMatchThin ? 'close-match' : 'widened/thin/pool') + ' read — NOT stamped. Contact ARV/MAO/LAO unchanged; hand-check before offering. Money stamps only when stampable (exact3/Troy).'
-    : 'Money rule: stampable exact3/Troy read stamps ARV/MAO/LAO on this contact.')
+  html += '<div class="panel-comps-note">' + (!_ok
+    ? PANEL_UNAPPROVED_HOLD + ' NOT stamped. Stored ARV/MAO/LAO cleared.'
+    : 'Money rule: server-approved read with listing check resolved stamps ARV/MAO/LAO on this contact.')
     + (((typeof panelScreenDisclosure === 'function') && panelScreenDisclosure(g)) ? ' ' + esc(panelScreenDisclosure(g)) + '.' : '') + '</div></div>';
   return html;
 }
@@ -4262,11 +4380,13 @@ function panelGeminiCacheGet(addr, repairs){
 }
 function panelGeminiCacheSet(addr, repairs, d, fallback){
   if(!d || d.status !== 'ok' || !(+d.arv > 0) || d.stampable !== true) return; /* P0 withheld/thin/pool never caches (Ya Chen) */
+  if(!panelPayloadApproved(d)) { panelGeminiCacheEvict(addr); return; } /* r15: unapproved trio never caches; stale cache evicted */
   if (typeof panelGeminiPayloadEvidenceOk === 'function' && !panelGeminiPayloadEvidenceOk(addr, d)) return; /* B2 unverified stampable never caches */
   try{
     var k = panelGeminiCacheKeyV2(addr, repairs);
     if(localStorage.getItem(k)) return; /* first same-day read wins */
-    localStorage.setItem(k, JSON.stringify({ ts: Date.now(), d: d, fallback: !!fallback }));
+    var clean = Object.assign({}, d); delete clean.valuationApproved; delete clean.serverApproved; delete clean.underwritingApproved; /* approval never caches */
+    localStorage.setItem(k, JSON.stringify({ ts: Date.now(), d: clean, fallback: !!fallback }));
   }catch(e){}
 }
 /* Legal/APN found = fields filled (Dec 17 Matthew Indy: panel said
@@ -4304,8 +4424,7 @@ async function panelApplyLegal(out, sj, runPhone){
        current pricing explicitly (blank/stale inputs on a thin or
        listed run must not blank a headline). No pricing yet = plain
        save, inputs are blank either way. */
-    var keepPricing = (c.pricing && (c.pricing.arv || c.pricing.mao || c.pricing.lao)) ? c.pricing : null;
-    await savePanelFields(null, keepPricing);
+    await savePanelFields(null, {}); /* legal save never rewrites pricing */
     if(state.panelComps === out) renderContactPanel();
     return true;
   }catch(e){ return false; }
@@ -4342,31 +4461,30 @@ async function panelStampGeminiFallback(out, d, runPhone){
     out.mao = cm.mao; out.lao = cm.lao; out.tier = cm.tier; out.tierLabel = panelCompsTierLabel(out.arv);
     out.canonicalArv = out.arv; out.canonicalStampable = d.stampable === true;
     if(out.status === 'thin' || out.status === 'norecord') out.status = 'ok';
-    if(d.closeMatchThin){
-      /* CLOSE-MATCH THIN (Dec 17 Kinston): 1-2 verified anchors price
-         LOW labeled on screen only — never stamped, never repairs
-         contact fields to a thin number. */
-      out.message='Close-match thin — LOW confidence numbers above are screen-only, not stamped. Hand-check before offering.';
-      renderContactPanel();
-      return;
-    }
-    if(d.stampable !== true){
-      /* P0 STAMP GATE: only stampable===true (exact3/Troy) writes
-         contact ARV/MAO/LAO. doNotStamp/thin/pool/widened/headline-
-         held NEVER stamp — anchorCount>=3 does not override, and
-         there is no headline-repair write either: screen-only means
-         the contact fields are not touched at all. */
+    /* CONTAINMENT STAMP GATE (r15): stamp/display only on fresh
+       server valuationApproved + resolved listing not-found.
+       Listing still pending = wait; the listing leg re-calls this. */
+    if (out.geminiListing == null && panelPayloadApproved(d) && !out._geminiFromCache) {
       out.stamped = false;
-      out.message = d.headlineHeld
-        ? 'Headline stands on screen — NOT stamped (stampable exact3/Troy only). Contact ARV/MAO/LAO unchanged.'
-        : 'Screen-only ' + (d.closeMatchThin ? 'close-match' : 'widened/thin/pool') + ' read — NOT stamped. Contact ARV/MAO/LAO unchanged; hand-check before offering.';
+      out.message = 'Checking listing\u2026 trio withheld until the listing check resolves.';
       renderContactPanel();
       return;
     }
-    /* Stampable exact3/Troy only (P0 gate above). Verified stamped
-       already = keep; listed = never. */
-    if(d.stampable !== true) return;
-    if(out.status === 'listed') return;
+    if (!panelSetApproved(out.address, d, !!out._geminiFromCache, out) || out.status === 'listed') {
+      out.stamped = false;
+      /* r15 stale-trio: approval not earned/lost on this run — blank
+         the stored trio server-side (+ HL blank-clear) and every
+         client/cache copy. A listing-pending wait never reaches
+         here (handled above); this is a final unapproved verdict. */
+      var _verdict = out.status === 'listed' ? 'LISTED'
+        : (d && (d.valuationVerdict || d.verdict)) || 'SCREEN';
+      panelClearStaleTrio(out.address);
+      out.message = PANEL_UNAPPROVED_HOLD + ' NOT stamped. Stored ARV/MAO/LAO cleared.';
+      renderContactPanel();
+      await savePanelFields(null, { _clear: true, _verdict: String(_verdict) });
+      if (state.panelComps === out) renderContactPanel();
+      return;
+    }
     /* Canonical stampable read stamps even if the provisional average
        already wrote the contact — average is never the record. */
     if(!state.selectedThread || state.selectedThread.phone !== runPhone) return;
@@ -4415,6 +4533,8 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
   /* ALWAYS-NUMBERS FALLBACK (Troy, Dec 12, 2026 — 5611 Stantonsburg Rd):
      no verified sales (Realie cap/no record/thin) still fires Gemini
      live-search with the address alone, labeled fallback. Never blank. */
+  panelClearApproved(); /* every run re-earns approval fresh */
+  out._geminiFromCache = false;
   out.geminiFallback = !sales.length;
   out.gemini = { status: 'busy' };
   out.geminiListing = null; /* Checking listing… until parallel call lands */
@@ -4426,14 +4546,17 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
     if (!geminiCurrent()) return;
     out.geminiListing = (d && d.listing) || { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' };
     renderContactPanel();
+    if (out.gemini && out.gemini.status === 'ok') return panelStampGeminiFallback(out, out.gemini, runPhone);
   }).catch(function () {
     if (!geminiCurrent()) return;
     out.geminiListing = { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' };
+    panelClearApproved();
     renderContactPanel();
   });
   var cachedGemini = panelGeminiCacheGet(out.address, out.repairs);
   if (cachedGemini) {
     if (!geminiCurrent()) return Promise.resolve();
+    out._geminiFromCache = true; /* cached never approves/stamps trio */
     out.gemini = (out.geminiFallback || cachedGemini.fallback)
       ? Object.assign({}, cachedGemini.d, { confidence: 'low' }) : cachedGemini.d;
     renderContactPanel();
@@ -4477,33 +4600,33 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
 }
 function panelCompsResultHtml(g) {
   if (!g || !g.status) {
-    return '<div class="panel-comps-note">Runs comparable sales for the property address above — best 3 sales, Screen ARV, MAO + LAO — a sale is verified only where the comp audit trail says so.</div>';
+    return '<div class="panel-comps-note">Runs comparable sales for the property address above — best 3 sales — ARV/MAO/LAO only on server approval + listing check — a sale is verified only where the comp audit trail says so.</div>';
   }
   if (g.status === 'busy') {
     return '<div class="panel-comps-note">Loading comparable sales…</div>';
   }
+  var listingWarn0 = g.listingNote ? '<div class="panel-comps-note">' + ((g.listingChecked && /not listed|no live listing/.test(g.listingNote)) ? '✓ ' : '⚠️ ') + esc(g.listingNote) + '</div>' : '';
   if (g.status === 'noaddr' || g.status === 'error') {
-    return '<div class="panel-comps-note">' + esc(g.message || 'Comparable sales unavailable right now — try again in a moment.') + '</div>' + (typeof panelGeminiHtml === 'function' ? panelGeminiHtml(g) : '');
+    return '<div class="panel-comps-note">' + esc(panelScrubValuationText(g.message || 'Comparable sales unavailable right now — try again in a moment.', g.address, g.arv)) + '</div>' + listingWarn0 + (typeof panelGeminiHtml === 'function' ? panelGeminiHtml(g) : '');
   }
   if (g.status === 'norecord') {
-    return '<div class="panel-comps-note">' + esc(g.message || 'No ownership records found for this address.') + '</div>' + (typeof panelGeminiHtml === 'function' ? panelGeminiHtml(g) : '');
+    return '<div class="panel-comps-note">' + esc(panelScrubValuationText(g.message || 'No ownership records found for this address.', g.address, g.arv)) + '</div>' + listingWarn0 + (typeof panelGeminiHtml === 'function' ? panelGeminiHtml(g) : '');
   }
-  var src = g.source ? '<div class="panel-comps-note">Source: ' + esc(g.source) + (g.confidence ? ' · ' + esc(g.confidence) + ' confidence' : '') + (g.basis ? ' · basis: ' + esc(g.basis) + ' (distressed sales never anchor ARV)' : '') + (g.confidenceText ? ' — ' + esc(g.confidenceText) : '') + ((g.distressedContext && g.distressedContext.length) ? '<br>⚠️ Distressed/as-is context excluded from ARV: ' + g.distressedContext.map(function (c) { return esc(c.address) + ' · $' + Number(c.amount).toLocaleString(); }).join(' · ') : '') + '</div>' : '';
+  var _ok = panelValuationApproved(g.address, g.arv);
+  var src = g.source ? '<div class="panel-comps-note">Source: ' + esc(g.source) + (g.confidence ? ' · ' + esc(g.confidence) + ' confidence' : '') + (g.basis ? ' · basis: ' + esc(panelScrubValuationText(g.basis, g.address, g.arv)) + ' (distressed sales never anchor ARV)' : '') + (g.confidenceText ? ' — ' + esc(panelScrubValuationText(g.confidenceText, g.address, g.arv)) : '') + ((g.distressedContext && g.distressedContext.length) ? '<br>⚠️ Distressed/as-is context excluded from ARV: ' + g.distressedContext.map(function (c) { return esc(c.address) + ' · $' + Number(c.amount).toLocaleString(); }).join(' · ') : '') + '</div>' : '';
   if (g.status === 'listed') {
-    return '<div class="panel-comps-warn">⛔ LISTED — PASS — ' + esc(g.message || 'Listed with a realtor') + '<br><span>Listed-first: no offer. Numbers below are reference only.</span></div>' +
+    return '<div class="panel-comps-warn">⛔ LISTED — PASS — ' + esc(panelScrubValuationText(g.message || 'Listed with a realtor', g.address, g.arv)) + ((g.listingPrice || (g.geminiListing && g.geminiListing.price)) ? ' · $' + Number(g.listingPrice || g.geminiListing.price).toLocaleString() : '') + ((g.listingMls || (g.geminiListing && g.geminiListing.mls)) ? ' · MLS#' + esc(g.listingMls || g.geminiListing.mls) : '') + '<br><span>Listed-first: no offer.</span></div>' +
       (g.isFallback ? '<div class="panel-comps-warn">📐 Close-match fallback — LOW confidence, NOT exact matches.</div>' : '') +
       panelCompsAllRows(g) +
       (((typeof panelScreenDisclosureHtml === 'function')) ? panelScreenDisclosureHtml(g) : '') +
-      (g.arv ? '<div class="panel-comps-num">' + (((typeof panelScreenDisclosure === 'function') && panelScreenDisclosure(g)) ? esc(panelScreenDisclosure(g)) + ' (reference)' : 'ARV (reference)') + ' <b>$' + Number(g.arv).toLocaleString() + '</b></div>' +
-        '<div class="panel-comps-num">MAO (reference) <b>$' + Number(g.mao).toLocaleString() + '</b> <span style="color:var(--muted)">· ' + esc(g.tierLabel) + ', $' + Number(g.repairs).toLocaleString() + ' repairs</span>' + (((typeof panelScreenDisclosure === 'function') && panelScreenDisclosure(g)) ? ' <span style="color:#ffcc66;font-weight:700">' + esc(panelScreenDisclosure(g)) + '</span>' : '') + '</div>' +
-        '<div class="panel-comps-num">LAO (reference) <b>$' + Number(g.lao).toLocaleString() + '</b>' + (((typeof panelScreenDisclosure === 'function') && panelScreenDisclosure(g)) ? ' <span style="color:#ffcc66;font-weight:700">' + esc(panelScreenDisclosure(g)) + '</span>' : '') + '</div>' : '') +
+      panelUnapprovedHoldHtml() +
       '<div class="panel-comps-note">Listed — do not offer. Existing ARV/MAO/LAO on this contact left unchanged (not stamped).</div>' + (typeof panelGeminiHtml === 'function' ? panelGeminiHtml(g) : '') + src;
   }
   if (g.status === 'thin') {
     return '<div class="panel-comps-warn">⛔ THIN COMPS — do not offer on this set. Only ' + g.best.length + ' usable sale(s) found. Verify against county records and add comps before any number is quoted.' +
-      (g.subjectLine ? '<br><span>🏠 ' + esc(g.subjectLine) + '</span>' : '') +
-      (g.message ? '<br><span>' + esc(g.message) + '</span>' : '') +
-      (g.arv ? '<br><span>ARV $' + Number(g.arv).toLocaleString() + ' is screen only — not an offer basis. MAO/LAO withheld.</span>' : '<br><span>MAO/LAO withheld.</span>')
+      (g.subjectLine ? '<br><span>🏠 ' + esc(panelScrubValuationText(g.subjectLine, g.address, g.arv)) + '</span>' : '') +
+      (g.message ? '<br><span>' + esc(panelScrubValuationText(g.message, g.address, g.arv)) + '</span>' : '') +
+      '<br><span>' + PANEL_UNAPPROVED_HOLD + '</span>'
       + (((typeof panelScreenDisclosure === 'function') && panelScreenDisclosure(g)) ? '<br><span style="color:#ffcc66;font-weight:800">⚠️ ' + esc(panelScreenDisclosure(g)) + '</span>' : '') + '</div>' +
       panelCompsAllRows(g) +
       (g.listingNote ? '<div class="panel-comps-note">' + ((g.listingChecked && /not listed|no live listing/.test(g.listingNote)) ? '✓ ' : '⚠️ ') + esc(g.listingNote) + '</div>' : '') +
@@ -4512,17 +4635,19 @@ function panelCompsResultHtml(g) {
   /* status 'ok' — full 3, not listed: numbers + repairs input. */
   var listingWarn = g.listingNote ? '<div class="panel-comps-note">' + ((g.listingChecked && /not listed|no live listing/.test(g.listingNote)) ? '✓ ' : '⚠️ ') + esc(g.listingNote) + '</div>' : '';
   return (g.isLot ? '<div class="panel-comps-warn">' + esc(panelCompsLotBanner(g)) + '</div>' : '') +
-    (g.isFallback ? '<div class="panel-comps-warn">📐 ' + esc(g.fallbackLabel || (g.isCloseMatch ? 'Close-match estimate — subject bed/bath unknown, LOW confidence' : 'Appraiser fallback — closest bed/bath sales, adjusted, LOW confidence')) + '. NOT exact matches. ARV/MAO/LOA below are numbers to work off on the call.</div>' : '') +
+    (g.isFallback ? '<div class="panel-comps-warn">📐 ' + esc(g.fallbackLabel || (g.isCloseMatch ? 'Close-match estimate — subject bed/bath unknown, LOW confidence' : 'Appraiser fallback — closest bed/bath sales, adjusted, LOW confidence')) + '. NOT exact matches.</div>' : '') +
     (((typeof panelScreenDisclosureHtml === 'function')) ? panelScreenDisclosureHtml(g) : '') +
-    '<div style="font-weight:800;font-size:13px;margin-top:8px">⭐ ' + (g.isLot ? 'Sold-lot matches' : (g.isFallback ? (g.isCloseMatch ? 'Close-match picks (subject bed/bath unknown, not exact)' : 'Appraiser fallback picks (not exact)') : 'Exact matches')) + ' — starred three, average $' + Number(g.arv).toLocaleString()
+    '<div style="font-weight:800;font-size:13px;margin-top:8px">⭐ ' + (g.isLot ? 'Sold-lot matches' : (g.isFallback ? (g.isCloseMatch ? 'Close-match picks (subject bed/bath unknown, not exact)' : 'Appraiser fallback picks (not exact)') : 'Exact matches')) + ' — starred three' + (_ok ? ', average $' + Number(g.arv).toLocaleString() : '')
     + (((typeof panelScreenDisclosure === 'function') && panelScreenDisclosure(g)) ? ' · ' + esc(panelScreenDisclosure(g)) : '') + '</div>' +
     panelCompsAllRows(g) +
-    '<div class="panel-comps-num">' + (g.isLot ? 'Land value' : (((typeof panelScreenDisclosure === 'function') && panelScreenDisclosure(g)) ? esc(panelScreenDisclosure(g)) : 'ARV')) + ' <b>$' + Number(g.arv).toLocaleString() + '</b> <span style="color:var(--muted)">· avg of 3 selected anchors</span></div>' +
-    '<div class="panel-comps-num">MAO (ceiling) <b id="panelCompsMao">$' + Number(g.mao).toLocaleString() + '</b> <span style="color:var(--muted)" id="panelCompsTier">· ' + esc(g.tierLabel) + '</span>' + (((typeof panelScreenDisclosure === 'function') && panelScreenDisclosure(g)) ? ' <span style="color:#ffcc66;font-weight:700">' + esc(panelScreenDisclosure(g)) + '</span>' : '') + '</div>' +
-    '<div class="panel-comps-num">LAO (opening) <b id="panelCompsLao">$' + Number(g.lao).toLocaleString() + '</b> <span style="color:var(--muted)">· 70% of MAO</span>' + (((typeof panelScreenDisclosure === 'function') && panelScreenDisclosure(g)) ? ' <span style="color:#ffcc66;font-weight:700">' + esc(panelScreenDisclosure(g)) + '</span>' : '') + '</div>' +
+    (_ok
+      ? '<div class="panel-comps-num">' + (g.isLot ? 'Land value' : 'ARV') + ' <b>$' + Number(g.arv).toLocaleString() + '</b> <span style="color:var(--muted)">· avg of 3 selected anchors</span></div>' +
+        '<div class="panel-comps-num">MAO (ceiling) <b id="panelCompsMao">$' + Number(g.mao).toLocaleString() + '</b> <span style="color:var(--muted)" id="panelCompsTier">· ' + esc(g.tierLabel) + '</span></div>' +
+        '<div class="panel-comps-num">LAO (opening) <b id="panelCompsLao">$' + Number(g.lao).toLocaleString() + '</b> <span style="color:var(--muted)">· 70% of MAO</span></div>'
+      : panelUnapprovedHoldHtml()) +
     '<label style="display:block;margin-top:8px;font-size:13px">Repairs ($) <input type="number" id="panelCompsRepairs" data-panel-comps-field="repairs" min="0" step="500" value="' + esc(g.repairs != null ? String(g.repairs) : '') + '" placeholder="Enter repairs" style="width:130px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--text);font-size:13px;margin-left:4px"></label>' +
     listingWarn +
-    '<div class="panel-comps-note" id="panelCompsSaveNote">' + (g.stamped ? 'Saved to contact — ARV/MAO/LAO on this contact.' : esc(g.message || '')) + '</div>' + (typeof panelGeminiHtml === 'function' ? panelGeminiHtml(g) : '') + src;
+    '<div class="panel-comps-note" id="panelCompsSaveNote">' + (g.stamped && _ok ? 'Saved to contact — ARV/MAO/LAO on this contact.' : esc(panelScrubValuationText(g.message || '', g.address, g.arv))) + '</div>' + (typeof panelGeminiHtml === 'function' ? panelGeminiHtml(g) : '') + src;
 }
 /* Comps address (Dec 2, 2026 — ZIP fix): the panel used to send
    "306 Tyson St, Greenville, NC" — no ZIP — and realie-comps
@@ -4602,6 +4727,11 @@ function panelCompsRepairsChanged(value) {
   var m = panelCompsMath(g.arv, rep);
   g.mao = m.mao; g.lao = m.lao; g.tier = m.tier; g.tierLabel = panelCompsTierLabel(g.arv);
   g.stamped = false;
+  var note = document.getElementById('panelCompsSaveNote');
+  if (!panelValuationApproved(g.address, g.arv)) {
+    if (note) note.textContent = PANEL_UNAPPROVED_HOLD;
+    return; /* screen trio never writes panel fields / save payload */
+  }
   var maoEl = document.getElementById('panelCompsMao');
   if (maoEl) maoEl.textContent = '$' + m.mao.toLocaleString();
   var laoEl = document.getElementById('panelCompsLao');
@@ -4612,7 +4742,6 @@ function panelCompsRepairsChanged(value) {
   if (pMao) pMao.value = String(m.mao);
   var pLao = document.getElementById('pLao');
   if (pLao) pLao.value = String(m.lao);
-  var note = document.getElementById('panelCompsSaveNote');
   if (note) note.textContent = 'Unsaved — tap Save fields to save the new MAO/LAO.';
 }
 /* VERIFIED-EXACT RANKING (Dec 5, 2026 — 303 Elizabeth St): same rule
@@ -4720,6 +4849,7 @@ async function runPanelComps() {
   /* A busy run for THIS house blocks a duplicate; a busy run left over
      from another house never blocks (or renders for) this one. */
   if (g.busy && !(typeof panelCompsStale === 'function' && panelCompsStale(g, addr))) return;
+  panelClearApproved();
   var mySeq = (typeof panelRunSeq !== 'undefined') ? ++panelRunSeq : 0;
   var base = freshPanelComps();
   base.runSeq = mySeq; base.runPhone = runPhone;

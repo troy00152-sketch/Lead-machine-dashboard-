@@ -60,6 +60,7 @@ try {
 }
 
 const lib = require('./telnyx-lib');
+const staleTrio = require('./cc-stale-trio');
 
 // Deep fix (Nov 30, 2026): shared bot-failure alerting — the hook
 // flags 'bot-no-transport' on the bell when it has no transport at
@@ -779,18 +780,23 @@ async function addTagsToEnrollment(es, key, newTags) {
 // array, passed through untouched).
 function assembleBotInput(key, thread, enrollment, inbound) {
   const rec = enrollment || {};
+  // r15 stale-trio: the bot only ever sees the trio while approval
+  // is verified+fresh+unrevoked. Stored/customField trio from an
+  // expired/revoked/SCREEN record is blanked here, never passed on.
+  const trioApproved = staleTrio.pricingApprovedOf(rec);
+  const trioFieldIds = new Set(Object.values(PRICING_FIELD_IDS));
   const customFields = [];
   if (Array.isArray(rec.customFields)) {
     for (const f of rec.customFields) {
-      if (f && f.id) customFields.push({ id: f.id, value: f.value });
+      if (f && f.id && (trioApproved || !trioFieldIds.has(f.id))) customFields.push({ id: f.id, value: f.value });
     }
   }
   const pricingSrc = rec.pricing && typeof rec.pricing === 'object' ? rec.pricing : {};
-  const pricing = {
+  const pricing = trioApproved ? {
     arv: pricingSrc.arv != null ? pricingSrc.arv : rec.arv != null ? rec.arv : null,
     mao: pricingSrc.mao != null ? pricingSrc.mao : rec.mao != null ? rec.mao : null,
     lao: pricingSrc.lao != null ? pricingSrc.lao : rec.lao != null ? rec.lao : null,
-  };
+  } : { arv: null, mao: null, lao: null };
   for (const k of ['arv', 'mao', 'lao']) {
     if (pricing[k] != null && !customFields.some((f) => f.id === PRICING_FIELD_IDS[k])) {
       customFields.push({ id: PRICING_FIELD_IDS[k], value: String(pricing[k]) });

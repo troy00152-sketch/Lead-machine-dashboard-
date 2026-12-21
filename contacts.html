@@ -2221,7 +2221,9 @@ function renderDrawer() {
     return '<span class="tagchip">' + esc(t) + '<button class="x" type="button" data-untag="' + esc(t) + '" title="Remove tag">×</button></span>';
   }).join('') || '<span class="muted">No tags</span>';
   var pricing = '';
-  if (r.pricing && (r.pricing.arv || r.pricing.mao || r.pricing.lao)) {
+  /* r15 stale-trio: drawer trio renders ONLY on a verified record;
+     stored/manual/expired numbers are blank, never re-displayed. */
+  if (r.pricingVerified === true && r.pricing && (r.pricing.arv || r.pricing.mao || r.pricing.lao)) {
     pricing = '<h3>Pricing</h3>' +
       '<div class="kv"><b>ARV</b>' + esc(r.pricing.arv || '—') + '</div>' +
       '<div class="kv"><b>MAO</b>' + esc(r.pricing.mao || '—') + '</div>' +
@@ -2265,9 +2267,9 @@ function renderDrawer() {
       fieldDateInput('dOrigAgreement', 'Original agreement date', r.originalAgreementDate) +
       fieldDateInput('dContractDate', 'Contract date', r.contractDate) +
       fieldInput('dClosing', 'Closing Date', r.closingDate) +
-      fieldInput('dArv', 'ARV — value after repairs ($)', r.pricing && r.pricing.arv) +
-      fieldInput('dMao', 'MAO — most we can pay ($)', r.pricing && r.pricing.mao) +
-      fieldInput('dLao', 'LAO — opening offer ($)', r.pricing && r.pricing.lao) +
+      fieldInput('dArv', 'ARV — value after repairs ($)', r.pricingVerified === true && r.pricing && r.pricing.arv) +
+      fieldInput('dMao', 'MAO — most we can pay ($)', r.pricingVerified === true && r.pricing && r.pricing.mao) +
+      fieldInput('dLao', 'LAO — opening offer ($)', r.pricingVerified === true && r.pricing && r.pricing.lao) +
     '</div>' +
     '<div class="muted" style="margin-top:6px">Legal description is required before any contract goes out — the contract-send hard lock. It renders in the contract from this field.</div>' +
     '<div class="muted" style="margin-top:4px">APN, ARV, MAO and LAO were missing from this detail — they save on the Command Center record.</div>' +
@@ -2344,7 +2346,7 @@ function wireDrawer() {
             apn: r.apn || '', legal: r.legalDescription || '',
             county: r.county || '', closingDate: r.closingDate || '',
           },
-          pricing: r.pricing || {},
+          pricing: r.pricingVerified === true ? (r.pricing || {}) : {}, /* r15 stale-trio */
         });
       } else {
         toast('Alabama contract sheet is not loaded on this page yet.');
@@ -2487,7 +2489,7 @@ async function saveDetailFields() {
       lead.originalAgreementDate = fields.originalAgreementDate;
       lead.contractDate = fields.contractDate;
       lead.closingDate = fields.closingDate;
-      lead.pricing = fields.pricing;
+      lead.pricing = { arv: '', mao: '', lao: '' }; /* r15: manual trio never stored on the lead */
       // Phone (Dec 3, 2026 — CC self-sufficiency): stored on
       // lead.phones — the shape contactFromLead reads — so the lead
       // merges with its thread by phone. Only the first entry is
