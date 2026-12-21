@@ -625,74 +625,105 @@ function customFieldValue(contact, fieldId, keyHints) {
   return Number.isFinite(num) ? num : null;
 }
 
-/** Ballpark from the contact's MAO/LAO fields. Both must exist, LAO <= MAO. */
-function getBallpark(contact, config) {
-  const mao = customFieldValue(contact, config.maoFieldId, ['mao']);
-  const lao = customFieldValue(contact, config.laoFieldId, ['lao']);
-  if (mao == null || lao == null) return null;
-  if (lao > mao) return null;
-  return { lao, mao };
+// ---- r13-B server-approval gate (counter / ballpark / verified) ----
+// A stored/client/manual/cache trio, a priced-verified tag, or a
+// listing-verified marker field NEVER authorizes a number. The ONLY
+// approval is complete server evidence stamped by cc-offer-loi
+// (gemini-comps exact3 evidence-complete + dedicated listing check
+// 'not-found') riding the contact as pricingEvidence, with
+// pricingVerified===true set by that stamp path, and the evidence
+// trio EXACTLY matching the ARV/MAO/LAO fields. Anything incomplete,
+// mismatched, SCREEN, lot-inconsistent (lot repairs !== 0), or
+// wrong-house returns null — fail closed on every path that states
+// or counters with a number.
+function houseNumberOf(addr) {
+  const m = String(addr || '').trim().match(/^(\d+)\b/);
+  return m ? m[1] : '';
+}
+function serverApprovedPricing(contact, config, nowMsArg) {
+  if (!contact || contact.pricingVerified !== true) return null;
+  const ev = contact.pricingEvidence;
+  if (!ev || typeof ev !== 'object') return null;
+  if (ev.approved !== true || ev.stampable !== true) return null;
+  if (ev.headlineProvenance !== 'exact3' || ev.exact3EvidenceComplete !== true) return null;
+  if (!(Number(ev.anchorCount) >= 3)) return null;
+  if (ev.listingStatus !== 'not-found') return null;
+  if (typeof ev.isLot !== 'boolean') return null;
+  const repairs = Number(ev.repairs);
+  if (!Number.isFinite(repairs) || repairs < 0) return null;
+  if (ev.isLot && repairs !== 0) return null;
+  const prov = ev.provenance;
+  if (!prov || typeof prov !== 'object') return null;
+  if (String(prov.source || '').trim().toLowerCase() !== 'gemini-comps-server') return null;
+  if (!String(prov.actor || '').trim()) return null;
+  const pev = prov.evidence;
+  const hasEvidence = (typeof pev === 'string' && pev.trim())
+    || (pev && typeof pev === 'object' && Object.keys(pev).length > 0)
+    || String(prov.evidenceRef || '').trim();
+  if (!hasEvidence) return null;
+  // Freshness (Task C, mirrors cc-evidence-freshness): approval
+  // evidence expires after one MLS publication cycle (12h);
+  // expired/future checkedAt = SCREEN, never ballpark/counter.
+  const nowMs = Number(nowMsArg) > 0 ? Number(nowMsArg) : Date.now();
+  const fresh = (t) => Number(t) > 0 && Number(t) <= nowMs && nowMs < Number(t) + 12 * 60 * 60 * 1000;
+  if (!fresh(prov.checkedAt) || !fresh(ev.checkedAt)) return null;
+  // Land: lot evidence must carry >=3 minted verified sold-land
+  // anchors; legacy/forged lot evidence without them is SCREEN.
+  if (ev.isLot) {
+    const rows = Array.isArray(ev.landAnchors) ? ev.landAnchors : [];
+    const seen = new Set(); let n = 0;
+    for (const a of rows) {
+      if (!a || !houseNumberOf(a.address) || !(Number(a.amount) > 0) || !a.date
+          || !String(a.source || '').trim() || !String(a.sourceRef || '').trim()
+          || Number(a.beds) > 0 || Number(a.baths) > 0) continue;
+      const k = String(a.address).toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (seen.has(k)) continue;
+      seen.add(k); n++;
+    }
+    if (n < 3 || ev.landEvidenceComplete !== true) return null;
+  }
+  // Contact-level provenance, when present, must be the same server stamp.
+  if (contact.pricingProvenance != null) {
+    const cp = contact.pricingProvenance;
+    if (!cp || String(cp.source || '').trim().toLowerCase() !== 'gemini-comps-server') return null;
+  }
+  const arv = customFieldValue(contact, config && config.arvFieldId, ['arv']);
+  const mao = customFieldValue(contact, config && config.maoFieldId, ['mao']);
+  const lao = customFieldValue(contact, config && config.laoFieldId, ['lao']);
+  if (!(arv > 0) || !(mao > 0) || !(lao > 0) || lao > mao || mao > arv) return null;
+  if (Math.round(Number(ev.arv)) !== Math.round(arv)
+    || Math.round(Number(ev.mao)) !== Math.round(mao)
+    || Math.round(Number(ev.lao)) !== Math.round(lao)) return null;
+  const evHouse = houseNumberOf(ev.propertyAddress);
+  const contactHouse = houseNumberOf(contact.address1 || contact.address);
+  if (!evHouse || (contactHouse && evHouse !== contactHouse)) return null;
+  return { arv: Math.round(arv), mao: Math.round(mao), lao: Math.round(lao),
+    repairs, isLot: ev.isLot, evidence: ev };
 }
 
-// Listing-verified marker contract (Nov 13, 2026, auto-pricing rollout):
-// a contact's price counts as VERIFIED only when the listed-first gate
-// actually ran and returned not-listed. The rollout stamps that with
-// either a tag ('priced-verified' / 'listing-verified') or a marker
-// custom field (id via config.pricedVerifiedFieldId, else key/name
-// match on 'listing verified' / 'priced verified' / 'listing status')
-// holding an explicit clear value. ANYTHING else — field absent, value
-// 'unknown', value 'listed' — is NOT verified. This mirrors the pricing
-// engine's rule: PRICED_LISTING_UNVERIFIED / write_eligible=false is
-// never treated as cleared.
-const PRICED_VERIFIED_TAGS = ['priced-verified', 'listing-verified'];
-const VERIFIED_FIELD_VALUES = [
-  'true', 'yes', 'verified', 'not listed', 'not_listed', 'not-listed',
-  'clear', 'cleared', 'pass',
-];
+/** Ballpark ONLY from server-approved pricing (see gate above). */
+function getBallpark(contact, config, nowMs) {
+  const approved = serverApprovedPricing(contact, config, nowMs);
+  if (!approved) return null;
+  return { lao: approved.lao, mao: approved.mao };
+}
 
-function contactListingVerified(contact, config) {
-  if (!contact) return false;
-  const tags = (contact.tags || []).map((t) => String(t).toLowerCase());
-  if (PRICED_VERIFIED_TAGS.some((t) => tags.includes(t))) return true;
-  if (Array.isArray(contact.customFields)) {
-    let field = null;
-    if (config && config.pricedVerifiedFieldId) {
-      field = contact.customFields.find((cf) => cf.id === config.pricedVerifiedFieldId);
-    }
-    if (!field) {
-      field = contact.customFields.find((cf) => {
-        const key = String(cf.key || cf.name || '').toLowerCase().replace(/_/g, ' ');
-        return key.includes('listing verified') || key.includes('priced verified')
-          || key.includes('listing status');
-      });
-    }
-    if (field) {
-      const raw = field.value !== undefined && field.value !== null && field.value !== ''
-        ? field.value : field.fieldValue;
-      if (raw !== undefined && raw !== null
-        && VERIFIED_FIELD_VALUES.includes(String(raw).trim().toLowerCase())) {
-        return true;
-      }
-    }
-  }
-  return false;
+// Listing-verified marker contract superseded by r13-B: tags/marker
+// fields are assertions, not evidence. Kept exported for callers;
+// now true ONLY on complete server-approved pricing.
+function contactListingVerified(contact, config, nowMs) {
+  return !!serverApprovedPricing(contact, config, nowMs);
 }
 
 /**
- * The lead's verified auto-priced numbers, or null. Requires ALL of:
- * MAO + LAO on file (the ballpark), an ARV on file, and the
- * listing-verified marker. The handler's priced-offer path states the
- * LAO (the opening offer) from this — and states nothing when this
- * returns null, so a number is never invented and an unverified listing
- * status is never treated as cleared.
+ * The lead's server-approved numbers, or null. Stored trio + tag,
+ * manual fields, and cached contacts without complete matching
+ * pricingEvidence all return null.
  */
-function getVerifiedPrice(contact, config) {
-  const ballpark = getBallpark(contact, config);
-  if (!ballpark) return null;
-  const arv = customFieldValue(contact, config && config.arvFieldId, ['arv']);
-  if (arv == null) return null;
-  if (!contactListingVerified(contact, config)) return null;
-  return { lao: ballpark.lao, mao: ballpark.mao, arv };
+function getVerifiedPrice(contact, config, nowMs) {
+  const approved = serverApprovedPricing(contact, config, nowMs);
+  if (!approved) return null;
+  return { lao: approved.lao, mao: approved.mao, arv: approved.arv };
 }
 
-module.exports = { HighLevelClient, customFieldValue, getBallpark, getVerifiedPrice, contactListingVerified, normalizePhoneDigits, isSmsDndPermanent, hlSealBody };
+module.exports = { HighLevelClient, customFieldValue, getBallpark, getVerifiedPrice, contactListingVerified, serverApprovedPricing, normalizePhoneDigits, isSmsDndPermanent, hlSealBody };

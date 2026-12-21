@@ -40,7 +40,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-20.final-elite-r7-livefix';
+window.CC_BUILD_STAMP = '2026-12-20.final-elite-r13-underwriting-hardening';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -932,7 +932,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-20.final-elite-r7-livefix</div></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-20.final-elite-r13-underwriting-hardening</div></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -7260,11 +7260,11 @@ function compEstablishedHeadline(addr){ try{ const pi=window.PropertyIntelligenc
      no exact3/verified provenance (compHeadlineAssertionProvenance
      gates the server assertion). troy-edit stays distinguishable;
      the 2224 seed branch below re-saves seed-exact3 on seed match. */
-  if(savedRec&&savedRec.engineVersion==='p0-6'&&(savedRec.provenance==='exact3'||savedRec.provenance==='seed-exact3')&&!(pi&&pi.seedHeadline&&pi.seedHeadline(addr))){
+  if(savedRec&&savedRec.engineVersion==='p0-11'&&(savedRec.provenance==='exact3'||savedRec.provenance==='seed-exact3')&&!(pi&&pi.seedHeadline&&pi.seedHeadline(addr))){
     savedRec=Object.assign({},savedRec,{provenance:'exact3-unverified-anchors'});
     try{window.localStorage.setItem('ccHeadlineArvV2:'+norm,JSON.stringify(savedRec));}catch(e){}
   }
-  let saved=(savedRec&&savedRec.engineVersion==='p0-6'&&(savedRec.provenance==='exact3'||savedRec.provenance==='troy-edit'||savedRec.provenance==='seed-exact3'||savedRec.provenance==='exact3-unverified-anchors'))?parseFloat(savedRec.arv)||0:0; /* P0 unprovenanced/pre-canonical localStorage headline rejected (Dec18 $156,479/$60k stale) */
+  let saved=(savedRec&&savedRec.engineVersion==='p0-11'&&(savedRec.provenance==='exact3'||savedRec.provenance==='troy-edit'||savedRec.provenance==='seed-exact3'||savedRec.provenance==='exact3-unverified-anchors'))?parseFloat(savedRec.arv)||0:0; /* P0 unprovenanced/pre-canonical localStorage headline rejected (Dec18 $156,479/$60k stale) */
   if(seed){ if(saved&&Math.round(saved)%1000===0&&Math.round(saved)!==seed.arv){window.localStorage.removeItem('ccHeadlineArvV2:'+norm);saved=0;}
     compSaveHeadline(addr,seed.arv,'seed-exact3'); return seed.arv; }
   const h=pi&&pi.priorHeadline?pi.priorHeadline(window.localStorage,addr):null;
@@ -7282,7 +7282,7 @@ function compSaveHeadline(addr,arv,provenance){ try{ const pi=window.PropertyInt
   if(prov==='exact3'&&!((typeof compVerifiedSelectedCount==='function'&&compVerifiedSelectedCount()>=3)
      ||(typeof compPickedVerifiedCount==='function'&&compPickedVerifiedCount()>=3))) prov='exact3-unverified-anchors'; /* no live audit = no exact3 write */
   if(prov==='seed-exact3'&&pi&&pi.seedHeadline&&!pi.seedHeadline(addr)) prov='exact3-unverified-anchors';
-  if(arv>0&&(prov==='exact3'||prov==='troy-edit'||prov==='seed-exact3'||prov==='exact3-unverified-anchors')) window.localStorage.setItem('ccHeadlineArvV2:'+norm,JSON.stringify({arv:Math.round(arv),provenance:prov,engineVersion:'p0-6'})); }catch(e){} }
+  if(arv>0&&(prov==='exact3'||prov==='troy-edit'||prov==='seed-exact3'||prov==='exact3-unverified-anchors')) window.localStorage.setItem('ccHeadlineArvV2:'+norm,JSON.stringify({arv:Math.round(arv),provenance:prov,engineVersion:'p0-11'})); }catch(e){} }
 /* STALE-RESTORE (Dec 18): PI Analyze underwriting (window.__pi/piOut)
    is keyed to ITS subject. Switching the comps subject must clear a
    different house's restored underwriting (Birmingham $60k under
@@ -8068,7 +8068,7 @@ function compHeadlineAssertionProvenance(addr, arv){
     const norm = (pi && pi.normAddr) ? pi.normAddr(addr) : String(addr || '').toLowerCase();
     let rec = null;
     try{ rec = JSON.parse(window.localStorage.getItem('ccHeadlineArvV2:' + norm) || 'null'); }catch(e){}
-    if(rec && rec.provenance === 'troy-edit' && rec.engineVersion === 'p0-6') return 'troy-edit';
+    if(rec && rec.provenance === 'troy-edit' && rec.engineVersion === 'p0-11') return 'troy-edit';
     const trailOtherHouse = (typeof compAuditTrail !== 'undefined' && compAuditTrail && compAuditTrail.subject
       && typeof compAuditSameHouse === 'function' && !compAuditSameHouse(compAuditTrail.subject, addr));
     if(!trailOtherHouse && (typeof compExact3EvidenceAssertable === 'function') && compExact3EvidenceAssertable()) return 'exact3';
@@ -12155,7 +12155,7 @@ function geminiCacheGet(addr, repairs){
     const raw = localStorage.getItem(geminiCacheKey(addr, repairs));
     if(!raw) return null;
     const c = JSON.parse(raw);
-    if(!c || !c.d || c.d.status !== 'ok' || !(+c.d.arv > 0) || c.d.stampable !== true || (c.d.engineVersion && c.d.engineVersion !== 'p0-6') || Date.now() - c.ts > 24*60*60*1000) return null; /* P0 withheld/thin/pool + pre-canonical poison never serves */
+    if(!c || !c.d || c.d.status !== 'ok' || !(+c.d.arv > 0) || c.d.stampable !== true || (c.d.engineVersion && c.d.engineVersion !== 'p0-12') || Date.now() - c.ts > 24*60*60*1000) return null; /* P0 withheld/thin/pool + pre-canonical poison never serves */
     /* B2: legacy stampable cache with <3 evidence-verified selected
        sales never serves as exact3 (troy-edit/2224-seed excepted). */
     if(typeof compGeminiPayloadEvidenceOk === 'function' && !compGeminiPayloadEvidenceOk(addr, c.d)) return null;

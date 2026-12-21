@@ -3,7 +3,10 @@
 // future list imports to feed the mirrored HL market workflows.
 //
 //   POST {action:'pricing', phone, pricing:{arv, mao, lao},
-//         listingVerified?}                      stamp pricing onto an
+//         listingVerified?, actor?, evidence?}   MANUAL pricing save:
+//                                                never verified/stampable
+//                                                (r13-F; requalification
+//                                                required, audit kept)
 //                                                existing enrollment
 //   POST {action:'enroll', contact:{...}}        enroll one contact
 //   POST {action:'enroll', contacts:[{...},...]} enroll a batch
@@ -55,6 +58,7 @@ const engine = require('./cc-workflow-engine');
 const ccAuth = require('./cc-auth');
 const lib = require('./telnyx-lib');
 const ccDnd = require('./cc-dnd');
+const freshness = require('./cc-evidence-freshness');
 
 let blobs = null;
 try {
@@ -140,6 +144,48 @@ function cleanTags(v) {
 // derived with cc-dnd's own rules (explicit channels win; a legacy
 // seal derives all-three-ON) so the page never disagrees with the
 // Conversations DND panel.
+// r13-F: manual/import/stored pricing never reads back verified. Only
+// evidence-backed provenance (non-manual/import/stored source + actor +
+// evidence + checkedAt) may present verified/stampable; a stored flag or
+// verified tag alone presents unverified + requalification-required.
+const VERIFIED_PRICING_TAGS = ['listing-verified', 'priced-verified', 'listing verified'];
+// r13-C: backed only while FRESH (one MLS publication cycle, 12h);
+// expired evidence presents unverified + requalification-required.
+function pricingEvidenceBacked(rec, nowMs) {
+  const p = rec && rec.pricingProvenance;
+  if (!p || typeof p !== 'object') return false;
+  const source = String(p.source || '').trim().toLowerCase();
+  if (!source || ['manual', 'import', 'stored', 'legacy', 'unknown', 'dashboard', 'panel', 'csv', 'list-import'].includes(source)) return false;
+  const hasEvidence = (typeof p.evidence === 'string' && p.evidence.trim())
+    || (p.evidence && typeof p.evidence === 'object' && Object.keys(p.evidence).length)
+    || (typeof p.evidenceRef === 'string' && p.evidenceRef.trim());
+  return !!(String(p.actor || '').trim() && hasEvidence && freshness.approvalFresh(p.checkedAt, nowMs));
+}
+function pricingVerifiedOf(rec, nowMs) {
+  return !!(rec && rec.listingVerified === true && rec.pricingVerified === true && pricingEvidenceBacked(rec, nowMs));
+}
+function markManualPricingUnverified(rec, body, fields) {
+  const src = (fields && (fields.pricingProvenance || fields.provenance)) || (body && (body.pricingProvenance || body.provenance)) || {};
+  const prior = rec.pricingProvenance && typeof rec.pricingProvenance === 'object' ? rec.pricingProvenance : {};
+  const actor = String(src.actor || (fields && fields.pricingActor) || (body && (body.actor || body.pricingActor)) || prior.actor || '').trim().slice(0, 200) || null;
+  let evidence = src.evidence != null ? src.evidence : ((fields && fields.pricingEvidence) != null ? fields.pricingEvidence : (body && body.evidence));
+  if (evidence == null) evidence = prior.evidence != null ? prior.evidence : null;
+  if (typeof evidence === 'string') evidence = evidence.trim().slice(0, 1000) || null;
+  else if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence)) evidence = null;
+  rec.pricingProvenance = {
+    source: 'manual', actor, evidence,
+    evidenceRef: String(src.evidenceRef || (body && body.evidenceRef) || prior.evidenceRef || '').trim().slice(0, 500) || null,
+    checkedAt: null, recordedAt: Date.now(),
+    ...(((body && body.listingVerified) || (fields && fields.listingVerified)) ? { assertedListingVerified: true } : {}),
+  };
+  rec.pricingVerified = false;
+  rec.listingVerified = false;
+  rec.pricingStampable = false;
+  rec.stampable = false;
+  rec.pricingRequalificationRequired = true;
+  rec.requalificationRequired = true;
+  if (Array.isArray(rec.tags)) rec.tags = rec.tags.filter((t) => !VERIFIED_PRICING_TAGS.includes(String(t).trim().toLowerCase()));
+}
 function normalizeContact(rec) {
   if (!rec || typeof rec !== 'object') return null;
   return {
@@ -162,13 +208,27 @@ function normalizeContact(rec) {
     city: String(rec.city || ''),
     state: String(rec.state || ''),
     postalCode: String(rec.postalCode || rec.zip || ''),
-    tags: Array.isArray(rec.tags) ? rec.tags.map((t) => String(t)) : [],
+    tags: (Array.isArray(rec.tags) ? rec.tags.map((t) => String(t)) : [])
+      .filter((t) => pricingVerifiedOf(rec) || !VERIFIED_PRICING_TAGS.includes(t.trim().toLowerCase())),
     market: String(rec.market || ''),
     stage: String(rec.stage || rec.status || ''),
     path: String(rec.path || ''),
     enrolledAt: rec.enrolledAt || rec.createdAt || null,
     updatedAt: rec.updatedAt || null,
     pricing: rec.pricing && typeof rec.pricing === 'object' ? rec.pricing : null,
+    pricingVerified: pricingVerifiedOf(rec),
+    listingVerified: pricingVerifiedOf(rec),
+    pricingStampable: pricingVerifiedOf(rec),
+    stampable: pricingVerifiedOf(rec),
+    pricingRequalificationRequired: !pricingVerifiedOf(rec)
+      && !!(rec.pricing && typeof rec.pricing === 'object' && Object.keys(rec.pricing).length),
+    requalificationRequired: !pricingVerifiedOf(rec)
+      && !!(rec.pricing && typeof rec.pricing === 'object' && Object.keys(rec.pricing).length),
+    pricingProvenance: rec.pricingProvenance && typeof rec.pricingProvenance === 'object' ? rec.pricingProvenance : null,
+    pricingEvidenceExpired: freshness.approvalFreshness(
+      rec.pricingProvenance && rec.pricingProvenance.checkedAt).reason === 'expired',
+    pricingEvidenceExpiresAt: freshness.expiresAtFor(
+      rec.pricingProvenance && rec.pricingProvenance.checkedAt, freshness.GOVERNING_COMPONENT),
     notes: Array.isArray(rec.notes) ? rec.notes : [],
     // Legal description — the field the contract-send hard lock
     // depends on (Troy, Nov 17): no contract goes out without it
@@ -707,7 +767,9 @@ exports.handler = async (event) => {
       }
 
       if (action === 'tag') {
-        const add = cleanTags(body.add);
+        // r13-F: verified-pricing tags are evidence outcomes, not manual
+        // labels — adding one must never make pricing verified/stampable.
+        const add = cleanTags(body.add).filter((t) => !VERIFIED_PRICING_TAGS.includes(t.trim().toLowerCase()));
         const remove = cleanTags(body.remove).map((t) => t.toLowerCase());
         let tags = Array.isArray(rec.tags) ? rec.tags.map((t) => String(t)) : [];
         tags = tags.filter((t) => !remove.includes(t.trim().toLowerCase()));
@@ -776,10 +838,13 @@ exports.handler = async (event) => {
         }
         if (f.pricing && typeof f.pricing === 'object') {
           const p = rec.pricing && typeof rec.pricing === 'object' ? rec.pricing : {};
+          let pricingTouched = false;
           for (const k of ['arv', 'mao', 'lao']) {
-            if (f.pricing[k] !== undefined) p[k] = cleanStr(f.pricing[k], 32);
+            if (f.pricing[k] !== undefined) { p[k] = cleanStr(f.pricing[k], 32); pricingTouched = true; }
           }
           rec.pricing = p;
+          // Manual drawer pricing voids verification (r13-F).
+          if (pricingTouched) markManualPricingUnverified(rec, body, f);
         }
         rec.updatedAt = Date.now();
         await writeJson(s, key, rec);
@@ -814,11 +879,24 @@ exports.handler = async (event) => {
     if (action === 'pricing') {
       const phone = body && body.phone;
       if (!phone) return bad('Missing phone.');
+      // r13-F: this is the manual/dashboard route — a client-asserted
+      // listingVerified is recorded as an assertion in provenance only,
+      // never forwarded as verification. Requalification happens only
+      // through stampPricing's evidence-backed path, not this API.
       const r = await engine.stampPricing(
         phone,
         (body && body.pricing) || {},
         event,
-        { listingVerified: !!(body && body.listingVerified), propertyAddress: (body && (body.propertyAddress || body.address)) || '' }
+        {
+          propertyAddress: (body && (body.propertyAddress || body.address)) || '',
+          provenance: {
+            source: 'manual',
+            actor: (body && (body.actor || body.pricingActor)) || null,
+            evidence: (body && (body.evidence != null ? body.evidence : body.pricingEvidence)) || null,
+            evidenceRef: (body && body.evidenceRef) || null,
+            assertedListingVerified: !!(body && body.listingVerified),
+          },
+        }
       );
       if (!r.ok) return bad(r.reason);
       return ok(r);
@@ -892,6 +970,8 @@ exports.handler = async (event) => {
 // Test hooks (not part of the deployed surface).
 exports._test = {
   normalizeContact,
+  pricingVerifiedOf,
+  markManualPricingUnverified,
   allRecordKeys,
   contactMatchesQuery,
   tagFacetsOf,

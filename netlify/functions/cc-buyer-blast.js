@@ -47,6 +47,13 @@
 //   * Copy shape follows the dashboard's existing draft
 //     (index.html bbDraftMessage): OFF-MARKET DEAL header, specs,
 //     asking price, ARV, deal-room link, reply INTERESTED.
+//   * ARV GATE (r13 E/F/G): a client/stored/manual ARV is never
+//     printed to buyers. deal.arv survives only when the server
+//     re-derives stampable approved ARV evidence for the address
+//     (cc-offer-loi verifyOffer, exact3 + listing not-found) and it
+//     matches exactly; otherwise the ARV is stripped from copy and
+//     the run is labeled arvGate:'screen-arv-withheld'. The asking
+//     price (Troy's deal price) is unchanged.
 //
 // SAFETY (same posture as cc-email-loi-send.js):
 //   1. BLAST_MODE comes ONLY from the Netlify env var (default
@@ -466,7 +473,7 @@ function normalizeTestNumber(v) {
 function assertBuyerSafeNotes(deal) {
   const notes = String((deal && deal.notes) || '');
   if (!notes) return;
-  if (/assignment fee|\bmao\b|\blao\b|seller('s)? (contract )?price|our profit|565-7810|452-6497|burgundy hill/i.test(notes)) {
+  if (/assignment fee|\bmao\b|\blao\b|\barv\b|after[- ]repair|seller('s)? (contract )?price|our profit|565-7810|452-6497|burgundy hill/i.test(notes)) {
     throw new Error('deal.notes contains internal economics or private contact details — never shown to buyers. Remove it and re-run.');
   }
 }
@@ -487,10 +494,14 @@ function renderSmsBlast(deal, opts) {
   let loc = [d.city, d.state, d.zip].filter(Boolean).join(' ');
   if (loc && d.city && address.toLowerCase().includes(String(d.city).toLowerCase())) loc = '';
   const specs = [];
-  if (d.beds) specs.push(d.beds + 'bd');
-  if (d.baths) specs.push(d.baths + 'ba');
-  if (d.sqft) specs.push(Number(d.sqft).toLocaleString('en-US') + ' sqft');
-  if (d.propType && d.propType !== 'Single Family') specs.push(d.propType);
+  const isLotDeal = d.isLot === true || (d.pricingEvidence && d.pricingEvidence.isLot === true);
+  if (isLotDeal) specs.push('Vacant Land');
+  else {
+    if (d.beds) specs.push(d.beds + 'bd');
+    if (d.baths) specs.push(d.baths + 'ba');
+    if (d.sqft) specs.push(Number(d.sqft).toLocaleString('en-US') + ' sqft');
+    if (d.propType && d.propType !== 'Single Family') specs.push(d.propType);
+  }
   let msg = '🏠 OFF-MARKET DEAL: ' + address + (loc ? ', ' + loc : '')
     + (specs.length ? ' — ' + specs.join('/') : '') + '.';
   msg += ' Asking ' + money(price) + '.';
@@ -499,7 +510,7 @@ function renderSmsBlast(deal, opts) {
     if (Number.isFinite(arv) && arv > 0) msg += ' ARV ' + money(arv) + '.';
   }
   const repairs = Math.round(Number(d.repairs));
-  if (Number.isFinite(repairs) && repairs > 0) msg += ' Est. repairs ' + money(repairs) + '.';
+  if (!isLotDeal && Number.isFinite(repairs) && repairs > 0) msg += ' Est. repairs ' + money(repairs) + '.';
   if (d.notes) msg += ' ' + cleanStr(d.notes, 200);
   if (d.roomLink) msg += ' See photos + details: ' + cleanStr(d.roomLink, 300) + '.';
   msg += ' Reply INTERESTED. — Direct Property Buyers';
@@ -522,10 +533,14 @@ function renderEmailBlast(deal, buyer) {
   const name = firstNameOf(buyer) || 'there';
   const loc = [d.city, d.state, d.zip].filter(Boolean).join(' ');
   const specs = [];
-  if (d.beds) specs.push(d.beds + 'bd');
-  if (d.baths) specs.push(d.baths + 'ba');
-  if (d.sqft) specs.push(Number(d.sqft).toLocaleString('en-US') + ' sqft');
-  if (d.propType && d.propType !== 'Single Family') specs.push(d.propType);
+  const isLotDeal = d.isLot === true || (d.pricingEvidence && d.pricingEvidence.isLot === true);
+  if (isLotDeal) specs.push('Vacant Land');
+  else {
+    if (d.beds) specs.push(d.beds + 'bd');
+    if (d.baths) specs.push(d.baths + 'ba');
+    if (d.sqft) specs.push(Number(d.sqft).toLocaleString('en-US') + ' sqft');
+    if (d.propType && d.propType !== 'Single Family') specs.push(d.propType);
+  }
   const arvLine = (d.arv && Number.isFinite(Math.round(Number(d.arv))) && Math.round(Number(d.arv)) > 0)
     ? `After-repair value (ARV): ${money(d.arv)}` : null;
 
@@ -731,6 +746,46 @@ async function handle(event, deps = {}) {
     body.deal.market = canonicalMarket(body.deal.market);
   }
 
+  // ARV GATE (r13): strip any ARV the server cannot re-derive as
+  // stampable approved evidence for this exact address/figure.
+  // deps.verifyOffer is injectable for tests (server code only).
+  if (body.deal && typeof body.deal === 'object'
+      && Number(body.deal.arv) > 0) {
+    const d = body.deal;
+    const fullAddress = [cleanStr(d.address, 200), cleanStr(d.city, 80),
+      [cleanStr(d.state, 4), String(d.zip || '').slice(0, 5)].filter(Boolean).join(' ')]
+      .filter(Boolean).join(', ');
+    const verify = deps.verifyOffer
+      || ((addr, amt, o) => require('./cc-offer-loi.js')
+        .verifyOfferServer(addr, amt, o, { geminiHandler: deps.geminiHandler }));
+    let gate = null;
+    try {
+      gate = await verify(fullAddress, null,
+        { matchArv: Math.round(Number(d.arv)), repairs: d.repairs, isLot: d.isLot === true });
+    } catch (e) { gate = null; }
+    // gate.ok alone is NOT approval (Task C): complete fresh
+    // evidence, ARV/address/lot match, land anchors for lots.
+    const approved = !!(gate && gate.ok
+      && require('./cc-offer-loi.js').evidenceComplete(gate.evidence, {
+        address: fullAddress, arv: Math.round(Number(d.arv)),
+        isLot: d.isLot === true,
+        repairs: d.repairs != null ? d.repairs : undefined,
+      }));
+    if (approved) {
+      d.arv = gate.evidence.arv;
+      d.arvGate = 'approved';
+      d.pricingEvidence = gate.evidence;
+      if (gate.evidence.isLot) { d.isLot = true; d.beds = null; d.baths = null; d.sqft = null; d.repairs = 0; }
+    } else {
+      d.arv = null;
+      d.arvGate = 'screen-arv-withheld';
+      d.arvGateCode = (gate && gate.code) || 'comps_unavailable';
+      delete d.pricingEvidence;
+      d.repairs = null; // unverified underwriting claim withheld with the ARV
+      if (d.isLot === true) { d.beds = null; d.baths = null; d.sqft = null; }
+    }
+  }
+
   // ---- TEST SEND routing (Dec 5, 2026) ----
   // 'send-test' is a separate action with its own handler (below):
   // one REAL SMS to exactly one number, bypassing BLAST_MODE. A test
@@ -926,7 +981,7 @@ async function handle(event, deps = {}) {
     const runSummary = {
       kind: 'buyer-blast-run', runId, at: new Date(ts).toISOString(), date: dateStr,
       market: market || '', channel, mode: env.mode, dealKey,
-      deal: { address, city: cleanStr(deal.city, 80), state: cleanStr(deal.state, 4), zip: String(deal.zip || '').slice(0, 5), price, assignmentFee: fee, arv: deal.arv ? Math.round(Number(deal.arv)) : null, photoUrl: photoUrl || null },
+      deal: { address, city: cleanStr(deal.city, 80), state: cleanStr(deal.state, 4), zip: String(deal.zip || '').slice(0, 5), price, assignmentFee: fee, arv: deal.arv ? Math.round(Number(deal.arv)) : null, arvGate: deal.arvGate || null, photoUrl: photoUrl || null },
       photoUrl: photoUrl || null, mms: !!photoUrl,
       planned: 0, sent: 0, skipped: skipped.length, failed: 0, windowOpen: winOpen,
       note: 'No eligible recipients — nothing sent.',
@@ -1112,7 +1167,7 @@ async function handle(event, deps = {}) {
   const runSummary = {
     kind: 'buyer-blast-run', runId, at: new Date(ts).toISOString(), date: dateStr,
     market: market || '', channel, mode: env.mode, dealKey,
-    deal: { address, city: cleanStr(deal.city, 80), state: cleanStr(deal.state, 4), zip: String(deal.zip || '').slice(0, 5), price, assignmentFee: fee, arv: deal.arv ? Math.round(Number(deal.arv)) : null, photoUrl: photoUrl || null },
+    deal: { address, city: cleanStr(deal.city, 80), state: cleanStr(deal.state, 4), zip: String(deal.zip || '').slice(0, 5), price, assignmentFee: fee, arv: deal.arv ? Math.round(Number(deal.arv)) : null, arvGate: deal.arvGate || null, photoUrl: photoUrl || null },
     photoUrl: photoUrl || null, mms: !!photoUrl,
     planned: plan.length, sent: sent.length, skipped: skipped.length, failed: failed.length,
     windowOpen: winOpen,
@@ -1134,6 +1189,7 @@ async function handle(event, deps = {}) {
     windowOpen: winOpen, dailyCap: env.dailyCap, runCap: env.runCap,
     photoUrl: photoUrl || null, mms: !!photoUrl,
     planned: plan.length, sendsRequested: plan.length,
+    arv: runSummary.deal.arv, arvGate: runSummary.deal.arvGate,
     sentToday: runSummary.sentToday,
     sent, skipped, failed, summary: {
       sends: sent.length, skipped: skipped.length, failed: failed.length,
@@ -1231,7 +1287,7 @@ async function handleTestSend(body, ctx) {
   const dealSummary = {
     address, city: cleanStr(deal.city, 80), state: cleanStr(deal.state, 4),
     zip: String(deal.zip || '').slice(0, 5), price, assignmentFee: fee,
-    arv: deal.arv ? Math.round(Number(deal.arv)) : null, photoUrl: photoUrl || null,
+    arv: deal.arv ? Math.round(Number(deal.arv)) : null, arvGate: deal.arvGate || null, photoUrl: photoUrl || null,
   };
   const sendSms = deps.sendSms || telnyx.sendSms;
   const blastFrom = (telnyx.BUYER_BLAST_SENDERS && telnyx.BUYER_BLAST_SENDERS[market]) || undefined;
@@ -1379,7 +1435,7 @@ async function handleRequestedSend(body, ctx) {
   const dealSummary = {
     address, city: cleanStr(deal.city, 80), state: cleanStr(deal.state, 4),
     zip: String(deal.zip || '').slice(0, 5), price, assignmentFee: fee,
-    arv: deal.arv ? Math.round(Number(deal.arv)) : null, photoUrl: photoUrl || null,
+    arv: deal.arv ? Math.round(Number(deal.arv)) : null, arvGate: deal.arvGate || null, photoUrl: photoUrl || null,
     roomLink,
   };
   const sendSms = deps.sendSms || telnyx.sendSms;
