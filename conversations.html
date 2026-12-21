@@ -829,6 +829,35 @@
     #dialBackspaceBtn,#dialClearBtn{min-height:48px;padding:10px 6px;white-space:nowrap;justify-self:stretch}
     #dialKeypadToggle{grid-column:1/-1;min-height:48px;padding:10px 6px;white-space:nowrap;justify-self:stretch}
   }
+
+  /* Dec 20, 2026 r17 — Troy live: SAY THIS was buried below number/
+     Call/keypad/stats in the Single-Line Dialer; seller picked up and
+     he had to scroll inside the panel to find what to say. Fix: elite
+     panel mounts at TOP of pod, SAY THIS first + sticky-pinned while
+     pod scrolls, compact seller strip under it, details collapsed by
+     default, keypad grid collapses during a live call (call box +
+     End/Mute/Hold/Speaker stay), Keypad toggle reopens grid for DTMF. */
+  #dialerPod.dialer-drop .elite-single{display:contents}
+  #dialerPod .es-head{margin:2px 0 8px;align-items:center}
+  #dialerPod .es-saythis{position:sticky;top:0;z-index:6;margin:0 0 8px;background:linear-gradient(160deg,rgba(10,46,38,.98),rgba(5,24,15,.98))}
+  #dialerPod .es-seller-strip{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;border:1px solid rgba(214,173,96,.55);border-radius:12px;padding:8px 12px;margin:0 0 8px;background:rgba(214,173,96,.1);font-size:14px}
+  #dialerPod .es-seller-strip strong{color:#fde68a;font-size:16px}
+  #dialerPod .es-seller-strip span{color:#d6c9a8;overflow-wrap:anywhere}
+  #dialerPod.es-call-live #dialKeypadWrap .keypad{display:none}
+  #dialerPod.es-call-live.es-keypad-open #dialKeypadWrap .keypad{display:grid}
+  @media (max-width:720px){
+    #dialerPod .es-say-line{font-size:19px}
+    #dialerPod .es-saythis{padding:11px}
+    #dialerPod .es-seller-strip{font-size:13px}
+  }
+
+  /* r17 Close visibility (Troy Dec 20): Close was hidden/overlapped.
+     Sticky dialer head, big red Close always visible+clickable. */
+  #dialerPod .dialer-drop-head{position:sticky;top:0;z-index:8;background:linear-gradient(160deg,rgba(10,46,38,.99),rgba(5,24,15,.99));padding:8px 2px;margin-bottom:8px;border-bottom:1px solid rgba(74,222,128,.4)}
+  #dialerPod #dialerDropClose{flex:none;min-height:44px;min-width:104px;padding:10px 18px;font-size:15px;background:rgba(244,63,94,.32);border:2px solid #fb7185;color:#fff;box-shadow:0 0 16px rgba(244,63,94,.45);position:relative;z-index:9;cursor:pointer}
+  #dialerPod #dialerDropClose:hover,#dialerPod #dialerDropClose:focus-visible{background:rgba(244,63,94,.55);outline:2px solid #fff;outline-offset:2px}
+  #dialerPod .es-saythis{top:60px}
+  @media (max-width:720px){#dialerPod #dialerDropClose{min-width:96px;min-height:48px;font-size:15px}}
 </style>
 <!-- PWA (v1): manifest, theme, iOS install support, service worker -->
 <link rel="manifest" href="/manifest.webmanifest" />
