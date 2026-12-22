@@ -1,0 +1,3 @@
+/buyer-audit-sign.html
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'
+  Cache-Control: no-store

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Buyer audit signing</title>
+</head>
+<body>
+<main>
+<h1>Buyer audit signing</h1>
+<p>Open this page only from your bookmark on the Galaxy S25 Ultra in Chrome.
+Never follow a link to it. This page makes no network requests after load
+and stores nothing. Your passphrase never leaves this device.</p>
+<p id="device-status" role="status">Checking device and browser.</p>
+
+<h2>Sign a manifest</h2>
+<p><label for="manifest">Manifest code</label></p>
+<p><textarea id="manifest" rows="5" cols="40" autocomplete="off"
+  autocorrect="off" autocapitalize="off" spellcheck="false"></textarea></p>
+<p><button id="display" type="button">Display all 36 fields</button></p>
+<div id="fields" aria-live="polite"></div>
+<p id="expiry" role="status"></p>
+<p id="status" role="status"></p>
+<p><label for="pass">Passphrase (7 words)</label></p>
+<p><input id="pass" type="password" autocomplete="off" autocorrect="off"
+  autocapitalize="off" spellcheck="false" disabled></p>
+<p><button id="sign" type="button" disabled>Approve and sign</button></p>
+<p>Result (kid.signature):</p>
+<p><output id="result"></output></p>
+<p><button id="copy-result" type="button" disabled>Copy signature line</button></p>
+
+<hr>
+<h2>Enrollment</h2>
+<p>Enrollment is locked until a fresh benchmark passes on this device in
+this page session: 5 runs at the pinned parameters, median at most
+2,000 ms, exact result every run. Parameters are never lowered.</p>
+<p><button id="bench" type="button" disabled>Run benchmark</button></p>
+<pre id="bench-out"></pre>
+<p><button id="enroll-generate" type="button" disabled>Generate enrollment words</button></p>
+<p><strong id="enroll-words"></strong></p>
+<p><button id="enroll-written" type="button" disabled>Written down</button></p>
+<p><label for="enroll-pass">Re-enter the 7 words from paper</label></p>
+<p><input id="enroll-pass" type="password" autocomplete="off" autocorrect="off"
+  autocapitalize="off" spellcheck="false" disabled></p>
+<p><button id="enroll-verify" type="button" disabled>Verify and derive pin record</button></p>
+<p id="enroll-status" role="status"></p>
+<pre id="pin-out"></pre>
+<p><button id="copy-pin" type="button" disabled>Copy public pin record</button></p>
+</main>
+<script type="module" src="buyer-audit-sign.js" integrity="sha384-u0gLsarPAWF4UPC3XXuTxIKcjanKQoqektQfn+PIrZlRFBykfFNTzyza2DGBVxct"></script>
+</body>
+</html>
