@@ -9,10 +9,10 @@
 //      artifact must be re-verified before deployment.
 //   2. No window config in the environment: step 5 answers disabled.
 //      Window config is read per request, never module-cached.
-//   3. No store reader is wired: step 11 answers INCOMPLETE with zero
-//      cells. Live store enumeration/classification wiring, D-10 leg (b)
-//      proof, W-4 deployed proof, and CW-6 deployed re-benchmark remain
-//      separate gates; nothing here claims them.
+//   3. Four RO-1 store adapters are wired in code (deployment #2
+//      preparation) but read() is first called at step 11, after
+//      auth/tier/kill-window/signature gates. Closed gate = zero
+//      store reads/writes. D-10 leg (b), W-4, CW-6 remain separate.
 //
 // Gate: exact 12-step authenticate-before-window order. Tier (step 4)
 // before kill/window (step 5), so unauthenticated 401 and Irish-tier 403
@@ -482,8 +482,40 @@ function validatePins(pins) {
 
 // ---------------------------------------------------------------------
 // Handler factory. Shipped defaults: empty pins, environment window,
-// environment gate secret, no store readers, stdout nine-field log.
+// environment gate secret, RO-1 adapters, stdout nine-field log.
 // ---------------------------------------------------------------------
+
+// RO-1: exactly four stores; excluded store omitted in v1.
+const STORE_IDS = Object.freeze(['buyer-contacted','cc-buyer-activity','cc-buyer-blast-log','deal-rooms']);
+function extractPoints(value, points=[], depth=0) {
+  if (depth>6 || points.length>=8 || value==null) return points;
+  if (Array.isArray(value)) { for (const v of value) extractPoints(v,points,depth+1); return points; }
+  if (typeof value==='object') {
+    for (const [k,v] of Object.entries(value)) {
+      const key=k.toLowerCase();
+      if (typeof v==='string' && /(phone|mobile|cell)/.test(key)) points.push({channel:'phone',value:v});
+      else if (typeof v==='string' && /email/.test(key)) points.push({channel:'email',value:v});
+      else extractPoints(v,points,depth+1);
+    }
+  }
+  return points;
+}
+function createStoreAdapters(storeFactory) {
+  return STORE_IDS.map((id)=>({ id, read: async () => {
+    // Lazy: no Blobs client constructed until step 11.
+    const factory = storeFactory || ((name)=>require('@netlify/blobs').getStore(name));
+    const store = factory(id);
+    const listed = await store.list();
+    const blobs = (listed && listed.blobs) || [];
+    const records=[];
+    for (const b of blobs) {
+      const raw = await store.get(b.key, {type:'json'});
+      records.push({points: extractPoints(raw)});
+    }
+    return records;
+  }}));
+}
+
 function createHandler(deps = {}) {
   const pins = deps.pins !== undefined ? deps.pins : PINNED_KIDS;
   const pinMap = validatePins(pins);
@@ -491,7 +523,7 @@ function createHandler(deps = {}) {
     (() => windowConfigFromEnv(process.env));
   const getGateSecret = deps.getGateSecret ||
     (() => process.env.GATE_SECRET || process.env.DASHBOARD_PASSWORD || '');
-  const stores = deps.stores || [];
+  const stores = deps.stores !== undefined ? deps.stores : createStoreAdapters();
   const nowSeconds = deps.nowSeconds || (() => Math.floor(Date.now() / 1000));
   const writeLog = deps.writeLog ||
     ((line) => process.stdout.write(JSON.stringify(line) + '\n'));
@@ -849,6 +881,8 @@ module.exports = {
   normalizeEmail,
   normalizationSelfCheck,
   classifyRecord,
+  createStoreAdapters,
+  STORE_IDS,
   suppressPartition,
   parseJsonStrict,
   b64urlDecodeStrict,

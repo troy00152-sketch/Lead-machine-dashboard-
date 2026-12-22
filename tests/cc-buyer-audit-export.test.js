@@ -625,6 +625,28 @@ async function main() {
     }
   });
 
+  await test('DEPLOY2 RO-1 adapters: four stores, zero access while closed', async () => {
+    assert.deepStrictEqual([...ep.STORE_IDS],
+      ['buyer-contacted','cc-buyer-activity','cc-buyer-blast-log','deal-rooms']);
+    assert.strictEqual(ep.PINNED_KIDS.length, 0);
+    let factoryCalls=0, reads=0, writes=0;
+    const adapters = ep.createStoreAdapters((name)=>{ factoryCalls++;
+      return { list: async()=>{reads++; return {blobs:[{key:'k1'}]};},
+               get: async()=>{reads++; return {phone:'5550102000',email:'syn@example.invalid'};},
+               set: async()=>{writes++;} }; });
+    assert.strictEqual(adapters.length,4);
+    assert.strictEqual(factoryCalls,0); // lazy, gate-closed = untouched
+    // Closed window: handler rejects at step 5, adapters never read.
+    const { handler } = makeHandler({ stores: adapters, getWindowConfig: () => null });
+    const res = await handler(goodEvent(goodBody));
+    assert.strictEqual(res.statusCode, 403);
+    assert.strictEqual(factoryCalls,0); assert.strictEqual(reads,0); assert.strictEqual(writes,0);
+    // Synthetic read path only when explicitly invoked (step 11 equivalent).
+    const recs = await adapters[0].read();
+    assert.strictEqual(factoryCalls,1); assert.ok(reads>0); assert.strictEqual(writes,0);
+    assert.strictEqual(recs[0].points.length,2);
+  });
+
   console.log('\n' + passed + ' passed, ' + failed + ' failed');
   if (failed) {
     for (const f of failures) console.log('FAILED: ' + f);
