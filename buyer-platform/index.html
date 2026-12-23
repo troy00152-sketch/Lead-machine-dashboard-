@@ -1,11 +1,126 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Buyer Intelligence — Local Preview</title>
-<style>body{font-family:system-ui;margin:24px;background:#0b1220;color:#e8eefc}section{background:#16213a;border-radius:12px;padding:16px;margin:12px 0}input,button{padding:8px;margin:4px}button:disabled{opacity:.5}.card{border:1px solid #355;padding:10px;margin:8px 0;border-radius:8px}pre{white-space:pre-wrap}</style></head>
-<body><h1>Nationwide Buyer Intelligence</h1><p>Connected local interface (synthetic seed DB, no live data) · Basis: 6,522 live IDs / 24,608 reconciled records · Sending DISABLED</p>
-<section><h2>Nationwide Search</h2><input id="zip" placeholder="ZIP"><input id="city" placeholder="City"><input id="county" placeholder="County"><input id="state" placeholder="State"><button id="search">Search</button><div id="results"></div></section>
-<section><h2>Property → Ranked Buyers</h2><input id="pzip" placeholder="Property ZIP" value="32209"><input id="pcity" value="Jacksonville"><input id="pcounty" value="Duval"><input id="pstate" value="FL"><input id="price" type="number" value="40000"><input id="beds" type="number" value="3"><input id="baths" type="number" value="1"><input id="ptype" value="single-family"><button id="match">Match</button><div id="ranked"></div></section>
-<section><h2>Buyer Profile</h2><div id="profile">Select a buyer from results: history, criteria, verification, score shown with reasons.</div></section>
-<section><h2>Consent & Distribution</h2><div id="distribution">Run Match: eligibility from consent records, absent = ineligible.</div><button disabled>Send deal (disabled)</button><p>Gate: live + proven opt-in + not DND. Sending DISABLED.</p></section>
-<section><h2>Engagement & Analytics</h2><div id="analytics"></div></section>
-<section><h2>Market Intelligence · Quality · Coverage · Import</h2><div id="intel"></div></section>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>National Buyer Intelligence — Command Center</title>
+<style>
+:root{--navy:#eaf4ff;--cyan:#22d3ee;--teal:#2dd4bf;--emerald:#34d399;--ink:#e8f1ff;--mut:#93a7c4;--line:rgba(125,211,252,.16);--bg:#040a18;--card:rgba(13,27,52,.72);--amber:#fbbf24;--red:#fb7185;--r:16px}
+*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--ink);background:radial-gradient(900px 500px at 85% -10%,rgba(20,184,166,.22),transparent 60%),radial-gradient(800px 600px at 40% 110%,rgba(14,165,233,.16),transparent 60%),linear-gradient(160deg,#030816,#07142c 55%,#04202b);background-attachment:fixed}
+a{color:inherit}.app{display:flex;min-height:100vh}
+.side{width:248px;flex:0 0 248px;background:linear-gradient(180deg,rgba(4,10,24,.96),rgba(6,18,38,.94));border-right:1px solid var(--line);color:#cfe2f7;padding:22px 14px;position:sticky;top:0;height:100vh;overflow:auto;backdrop-filter:blur(14px)}
+.brand{display:flex;gap:12px;align-items:center;padding:4px 8px 20px;border-bottom:1px solid var(--line)}
+.logo{width:42px;height:42px;border-radius:50%;border:3px solid var(--teal);border-right-color:transparent;display:grid;place-items:center;font-weight:800;color:var(--cyan);font-size:17px;box-shadow:0 0 18px rgba(45,212,191,.45)}
+.brand b{display:block;color:#fff;font-size:14px;letter-spacing:.08em;text-transform:uppercase}.brand small{color:#7dd3fc;font-size:10px;letter-spacing:.16em;text-transform:uppercase}
+.navsec{font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:#647ea6;margin:20px 10px 8px}
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav button{display:flex;align-items:center;gap:11px;width:100%;text-align:left;background:none;border:0;color:#a9c2df;padding:10px 12px;border-radius:10px;font-size:14px;font-weight:550;cursor:pointer;transition:.15s}
+.nav button:hover{background:rgba(56,189,248,.1);color:#fff}
+.nav button.active{background:linear-gradient(90deg,rgba(14,165,233,.32),rgba(45,212,191,.12));color:#7dd3fc;box-shadow:inset 0 0 0 1px rgba(56,189,248,.25),0 0 18px rgba(14,165,233,.18)}
+.nav .ico{width:20px;text-align:center;font-size:15px;color:var(--teal)}
+.sidefoot{margin-top:24px;background:rgba(56,189,248,.07);border:1px solid var(--line);border-radius:14px;padding:14px;font-size:12px;line-height:1.55;color:#a9c2df}
+.pill{display:inline-block;padding:3px 9px;border-radius:99px;font-size:11px;font-weight:700;letter-spacing:.04em;border:1px solid var(--line)}
+.pill.off{background:rgba(251,191,36,.14);color:#fcd34d}.pill.syn{background:rgba(56,189,248,.14);color:#7dd3fc}.pill.ok{background:rgba(52,211,153,.14);color:#6ee7b7}.pill.warn{background:rgba(251,191,36,.14);color:#fcd34d}.pill.bad{background:rgba(251,113,133,.14);color:#fda4af}.pill.grey{background:rgba(148,163,184,.14);color:#cbd5e1}
+main{flex:1;min-width:0;padding:28px 32px 56px;max-width:1440px;margin:0 auto;width:100%}
+.top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:8px}
+.eyebrow{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--teal);font-weight:800}
+h1{font-size:32px;margin:6px 0;letter-spacing:-.02em;color:#38bdf8;text-shadow:0 0 24px rgba(56,189,248,.35)}
+.sub{color:var(--mut);font-size:14.5px;max-width:760px;line-height:1.55}
+.back{font-size:13px;font-weight:650;color:#a5f3fc;text-decoration:none;background:rgba(56,189,248,.1);border:1px solid var(--line);padding:9px 14px;border-radius:10px}
+.view{display:none;animation:fade .25s ease}.view.on{display:block}@keyframes fade{from{opacity:0;transform:translateY(4px)}to{opacity:1}}
+.grid{display:grid;gap:16px}.g4{grid-template-columns:repeat(4,1fr)}.g3{grid-template-columns:repeat(3,1fr)}.g2{grid-template-columns:repeat(2,1fr)}
+.card{background:linear-gradient(160deg,rgba(30,58,95,.55),rgba(8,20,42,.78));border:1px solid var(--line);border-radius:var(--r);padding:20px;box-shadow:0 18px 40px -20px rgba(0,0,0,.8),inset 0 1px 0 rgba(255,255,255,.06);backdrop-filter:blur(12px)}
+.card h3{margin:0 0 4px;font-size:15px;color:#f0f7ff}.card .hint{color:var(--mut);font-size:12.5px;line-height:1.5}
+.kpi .lbl{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:#a9c2df;font-weight:750}
+.kpi .num{font-size:34px;font-weight:800;letter-spacing:-.03em;color:#fff;margin:8px 0 4px;text-shadow:0 0 18px rgba(56,189,248,.3)}
+.kpi .note{font-size:12.5px;color:var(--mut);line-height:1.5}.kpi{position:relative;overflow:hidden}
+.spark{width:100%;height:38px;margin-top:10px;filter:drop-shadow(0 0 6px rgba(34,211,238,.8))}
+.cols{display:flex;align-items:flex-end;gap:5px;height:38px;margin-top:10px}.cols i{flex:1;background:linear-gradient(180deg,var(--cyan),var(--teal));border-radius:3px 3px 0 0;box-shadow:0 0 8px rgba(45,212,191,.55);min-height:4px}
+h2.sec{font-size:20px;color:#e0f2fe;margin:28px 0 6px}
+.bar-row{display:grid;grid-template-columns:130px 1fr 44px;gap:12px;align-items:center;padding:7px 0;font-size:13px}
+.bar{height:9px;background:rgba(148,163,184,.18);border-radius:99px;overflow:hidden}.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--cyan),var(--teal));border-radius:99px;box-shadow:0 0 10px rgba(45,212,191,.7)}
+.bar.amber i{background:linear-gradient(90deg,var(--amber),#fb923c);box-shadow:0 0 10px rgba(251,191,36,.6)}
+.donut{width:140px;height:140px;border-radius:50%;display:grid;place-items:center;margin:10px auto;box-shadow:0 0 28px rgba(34,211,238,.35)}
+.donut b{background:#07142c;width:96px;height:96px;border-radius:50%;display:grid;place-items:center;font-size:22px;color:#fff}
+.gauge{width:170px;height:92px;margin:10px auto 0;border-radius:170px 170px 0 0;display:grid;place-items:end center;box-shadow:0 0 24px rgba(45,212,191,.3)}
+.gauge b{background:#07142c;width:118px;height:64px;border-radius:118px 118px 0 0;display:grid;place-items:center;font-size:22px;color:#fff}
+table{width:100%;border-collapse:collapse;font-size:13.5px}th{text-align:left;color:#7d94ba;font-size:11px;letter-spacing:.1em;text-transform:uppercase;padding:10px 8px;border-bottom:1px solid var(--line)}
+td{padding:12px 8px;border-bottom:1px solid rgba(125,211,252,.08);vertical-align:top}tr:last-child td{border-bottom:0}
+.buyer{display:flex;justify-content:space-between;gap:14px;align-items:center;background:linear-gradient(160deg,rgba(30,58,95,.5),rgba(8,20,42,.75));border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin:10px 0;transition:.15s;backdrop-filter:blur(10px)}
+.buyer:hover{border-color:rgba(45,212,191,.55);box-shadow:0 0 22px rgba(45,212,191,.18)}
+.avatar{width:44px;height:44px;border-radius:12px;background:rgba(14,165,233,.18);border:1px solid rgba(56,189,248,.4);color:#7ef0dc;display:grid;place-items:center;font-weight:800;font-size:13px;flex:0 0 44px}
+.score{text-align:center;min-width:76px}.score b{font-size:24px;color:#fff}.score small{display:block;color:var(--mut);font-size:11px}
+.btn{background:rgba(56,189,248,.16);color:#e0f2fe;border:1px solid rgba(56,189,248,.4);padding:11px 18px;border-radius:11px;font-weight:700;font-size:14px;cursor:pointer;transition:.15s}
+.btn:hover{box-shadow:0 0 16px rgba(56,189,248,.35)}.btn.teal{background:linear-gradient(135deg,#0891b2,#0d9488);color:#fff;border:0;box-shadow:0 0 18px rgba(45,212,191,.35)}.btn.ghost{background:rgba(56,189,248,.08);color:#a5f3fc}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+label{font-size:12px;font-weight:700;color:#a9c2df;letter-spacing:.04em;display:block;margin-bottom:6px}
+input,select{width:100%;padding:11px 12px;border:1px solid rgba(125,211,252,.28);border-radius:11px;font-size:14px;background:rgba(4,12,28,.75);color:#e8f1ff}
+input:focus,select:focus{outline:2px solid rgba(45,212,191,.5);border-color:var(--teal)}
+.filters{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.searchbar{display:flex;gap:12px}.searchbar input{font-size:16px;padding:14px 16px;border-radius:14px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.chip{background:rgba(56,189,248,.12);color:#bae6fd;border:1px solid rgba(56,189,248,.3);padding:5px 10px;border-radius:99px;font-size:12px;font-weight:600}
+.reasons{color:var(--mut);font-size:12.5px;line-height:1.6}
+pre{background:rgba(2,8,20,.85);border:1px solid var(--line);color:#a7f3d0;border-radius:14px;padding:16px;overflow:auto;font-size:12px;line-height:1.6;white-space:pre-wrap}
+.notice{background:rgba(251,191,36,.1);border:1px solid rgba(251,191,36,.4);color:#fde68a;border-radius:14px;padding:14px 16px;font-size:13.5px;line-height:1.55}
+.menuBtn{display:none}
+@media(max-width:1020px){.g4{grid-template-columns:repeat(2,1fr)}.g3,.filters{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:820px){.app{display:block}.side{position:fixed;z-index:60;left:0;top:0;transform:translateX(-105%);transition:.25s;width:272px;box-shadow:20px 0 50px rgba(0,0,0,.6)}.side.open{transform:none}.menuBtn{display:inline-block}main{padding:18px 16px 44px}h1{font-size:26px}.g4,.g3,.g2,.filters{grid-template-columns:1fr}.buyer{flex-wrap:wrap}.searchbar{flex-direction:column}.bar-row{grid-template-columns:96px 1fr 38px}.tblwrap{overflow-x:auto}table{min-width:560px}}
+</style></head><body>
+<div class="app">
+<aside class="side" id="sidebar">
+ <div class="brand"><div class="logo">N</div><div><b>National Buyer</b><b>Intelligence</b><small>Command Center</small></div></div>
+ <div class="navsec">Platform</div><nav class="nav" id="mainNav"></nav>
+ <div class="sidefoot"><span class="pill syn">SYNTHETIC SEED</span> <span class="pill off">Sending DISABLED</span>
+ <p>Canonical basis: 6,522 live IDs / 24,608 reconciled records (shadow). Screen counts below are the labeled synthetic seed — no live buyer data imported, nothing sends.</p>
+ <a href="/" style="color:#7ef0dc;font-weight:700;text-decoration:none">← Back to Dashboard</a></div>
+</aside>
+<main>
+ <div class="top"><div><button class="btn ghost menuBtn" id="menuBtn">☰ Menu</button>
+ <div class="eyebrow">Direct Property Buyers · Nationwide</div><h1 id="pageTitle">Buyer Intelligence Overview</h1>
+ <div class="sub" id="pageSub">Upload or select a property → analyze → identify the best nationwide buyers → rank them → distribute (disabled) → track responses.</div></div>
+ <a class="back" href="/">← Command Center Dashboard</a></div>
+ <div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 20px"><span class="pill syn">Synthetic seed data — clearly labeled</span><span class="pill off">Sending DISABLED</span><span class="pill grey">Basis 6,522 live IDs / 24,608 reconciled</span></div>
+
+ <section class="view on" data-view="overview"><div id="overview"></div></section>
+
+ <section class="view" data-view="search">
+  <div class="card"><h3>Nationwide Search</h3><p class="hint">Search the synthetic seed by ZIP, city, county or state — leave all blank for nationwide. Filters below narrow the returned set client-side; scoring logic is unchanged.</p>
+  <div class="searchbar" style="margin-top:14px"><input id="q" placeholder="Search buyers — try 32209, Jacksonville, Duval or FL" aria-label="Search buyers"><button class="btn teal" id="quickSearch">Search</button></div>
+  <div class="filters" style="margin-top:16px">
+   <div><label>ZIP</label><input id="zip" placeholder="32209"></div><div><label>City</label><input id="city" placeholder="Jacksonville"></div>
+   <div><label>County</label><input id="county" placeholder="Duval"></div><div><label>State</label><input id="state" placeholder="FL"></div>
+   <div><label>Property type</label><select id="ftype"><option value="">Any type</option><option>single-family</option></select></div>
+   <div><label>Max price at least</label><select id="fprice"><option value="">Any price</option><option value="45000">$45,000+</option><option value="60000">$60,000+</option><option value="90000">$90,000+</option></select></div>
+   <div><label>Verification</label><select id="fverify"><option value="">Any verification</option><option>verified</option><option>partial</option></select></div>
+   <div><label>Purchase history</label><select id="fhist"><option value="">Any history</option><option value="1">Has purchases</option><option value="3">3+ purchases</option></select></div>
+  </div><div style="margin-top:16px"><button class="btn" id="search">Search buyers</button></div></div>
+  <h2 class="sec">Results</h2><div id="results"><div class="card hint">Run a search to see buyer cards with match and confidence indicators.</div></div>
+ </section>
+
+ <section class="view" data-view="database"><div id="database"></div></section>
+ <section class="view" data-view="profiles"><div id="profile"><div class="card"><h3>Buyer Profiles</h3><p class="hint">Select a buyer from Search, Database or Ranked Buyers to open their intelligence report.</p></div></div></section>
+
+ <section class="view" data-view="matching">
+  <div class="card"><h3>Property → Ranked Buyers</h3><p class="hint">Enter the property. Ranking uses the existing transparent score: location/history 30 · price 25 · characteristics 15 · activity 15 · verified capacity 15. Missing evidence scores 0.</p>
+  <div class="filters" style="margin-top:14px">
+   <div><label>Property ZIP</label><input id="pzip" value="32209"></div><div><label>City</label><input id="pcity" value="Jacksonville"></div>
+   <div><label>County</label><input id="pcounty" value="Duval"></div><div><label>State</label><input id="pstate" value="FL"></div>
+   <div><label>Price ($)</label><input id="price" type="number" value="40000"></div><div><label>Beds</label><input id="beds" type="number" value="3"></div>
+   <div><label>Baths</label><input id="baths" type="number" value="1"></div><div><label>Type</label><input id="ptype" value="single-family"></div>
+  </div><div style="margin-top:16px"><button class="btn teal" id="match">Match &amp; rank buyers</button></div></div>
+  <div id="matchSummary" style="margin-top:16px"></div>
+ </section>
+
+ <section class="view" data-view="ranked"><h2 class="sec" style="margin-top:0">Ranked Buyers</h2><div id="ranked"><div class="card hint">Run Property Matching first — ranked buyers appear here with scores, confidence and reasons.</div></div></section>
+
+ <section class="view" data-view="distribution">
+  <div class="notice"><b>Sending is DISABLED.</b> Distribution is preparation only. Gate: live + proven opt-in + not DND. Absent consent = ineligible. No message can leave this platform.</div>
+  <div class="card" style="margin-top:16px"><h3>Consent &amp; Distribution</h3><div id="distribution" style="margin:12px 0;line-height:1.7">Run Property Matching: eligibility is computed from consent records.</div>
+  <button class="btn" disabled>Send deal (disabled)</button><p class="hint" style="margin-top:10px">Gate: live + proven opt-in + not DND. Sending DISABLED.</p></div>
+  <div id="consentTable" style="margin-top:16px"></div>
+ </section>
+
+ <section class="view" data-view="engagement"><div id="engagement"></div></section>
+ <section class="view" data-view="market"><div id="market"></div></section>
+ <section class="view" data-view="analytics"><div class="card"><h3>Engagement &amp; Analytics</h3><div id="analytics" style="margin-top:12px"></div></div></section>
+ <section class="view" data-view="quality"><h2 class="sec" style="margin-top:0">Market Intelligence · Quality · Coverage · Import</h2><div id="intel"></div></section>
+ <section class="view" data-view="settings"><div id="settings"></div></section>
+</main></div>
 <script src="buyer-platform.js"></script><script src="engagement.js"></script><script src="evidence.js"></script><script src="quality.js"></script><script src="market-intelligence.js"></script>
 <script src="data-interface.js"></script><script src="platform.js"></script><script src="ui.js"></script></body></html>
