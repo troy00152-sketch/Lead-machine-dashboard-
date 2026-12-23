@@ -1,0 +1,13 @@
+'use strict';
+const assert=require('assert');const fs=require('fs');const path=require('path');
+const P=require('./platform.js');
+let n=0;const t=(name,f)=>{f();n++;console.log('ok',n,name);};
+const prop={zip:'32209',city:'Jacksonville',county:'Duval',state:'FL',price:40000,beds:3,baths:1,type:'single-family'};
+t('single entry basis/sending disabled',()=>{assert.deepStrictEqual(P.basis,{liveIds:6522,reconciled:24608});assert.strictEqual(P.sending.send,false);});
+t('workflow property->ranked->distribution disabled->track',()=>{const w=P.workflow(prop);assert.strictEqual(w.ranked[0].canonicalId,'CB-AAA111');assert.strictEqual(w.send,false);assert.strictEqual(w.distribution.send,false);assert.ok(w.analytics.total>=2);});
+t('search/profile/consent gate',()=>{assert.ok(P.search({zip:'32209'}).length>=1);assert.ok(P.profile('CB-AAA111'));assert.strictEqual(P.eligible('CB-AAA111'),true);assert.strictEqual(P.eligible('CB-FFF666'),false);assert.strictEqual(P.eligible('CB-GGG777'),false);});
+t('evidence/quality/market/coverage integrated',()=>{assert.strictEqual(P.provenance({}).source,'unknown');assert.strictEqual(P.quality().autoMerge,false);assert.ok(P.market().gaps);assert.ok(P.coverage());});
+t('import manifest integrated, no live claim',()=>{const m=P.importManifest();assert.ok(m.manifest);assert.notStrictEqual(m.manifest.sampleMatchesLiveBasis,true);});
+t('index loads single entry all modules',()=>{const h=fs.readFileSync(path.join(__dirname,'index.html'),'utf8');for(const f of['buyer-platform.js','engagement.js','evidence.js','quality.js','market-intelligence.js','data-interface.js','platform.js','ui.js'])assert.ok(h.includes(f),f);assert.ok(h.includes('Sending DISABLED'));});
+t('no fabricated superiority',()=>{const b=P.benchmark();assert.strictEqual(b.superiorityClaim,false);});
+console.log(`acceptance ${n}/${n} PASS`);

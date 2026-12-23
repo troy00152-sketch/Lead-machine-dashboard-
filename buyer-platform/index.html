@@ -1,0 +1,11 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Buyer Intelligence — Local Preview</title>
+<style>body{font-family:system-ui;margin:24px;background:#0b1220;color:#e8eefc}section{background:#16213a;border-radius:12px;padding:16px;margin:12px 0}input,button{padding:8px;margin:4px}button:disabled{opacity:.5}.card{border:1px solid #355;padding:10px;margin:8px 0;border-radius:8px}pre{white-space:pre-wrap}</style></head>
+<body><h1>Nationwide Buyer Intelligence</h1><p>Connected local interface (synthetic seed DB, no live data) · Basis: 6,522 live IDs / 24,608 reconciled records · Sending DISABLED</p>
+<section><h2>Nationwide Search</h2><input id="zip" placeholder="ZIP"><input id="city" placeholder="City"><input id="county" placeholder="County"><input id="state" placeholder="State"><button id="search">Search</button><div id="results"></div></section>
+<section><h2>Property → Ranked Buyers</h2><input id="pzip" placeholder="Property ZIP" value="32209"><input id="pcity" value="Jacksonville"><input id="pcounty" value="Duval"><input id="pstate" value="FL"><input id="price" type="number" value="40000"><input id="beds" type="number" value="3"><input id="baths" type="number" value="1"><input id="ptype" value="single-family"><button id="match">Match</button><div id="ranked"></div></section>
+<section><h2>Buyer Profile</h2><div id="profile">Select a buyer from results: history, criteria, verification, score shown with reasons.</div></section>
+<section><h2>Consent & Distribution</h2><div id="distribution">Run Match: eligibility from consent records, absent = ineligible.</div><button disabled>Send deal (disabled)</button><p>Gate: live + proven opt-in + not DND. Sending DISABLED.</p></section>
+<section><h2>Engagement & Analytics</h2><div id="analytics"></div></section>
+<section><h2>Market Intelligence · Quality · Coverage · Import</h2><div id="intel"></div></section>
+<script src="buyer-platform.js"></script><script src="engagement.js"></script><script src="evidence.js"></script><script src="quality.js"></script><script src="market-intelligence.js"></script>
+<script src="data-interface.js"></script><script src="platform.js"></script><script src="ui.js"></script></body></html>
