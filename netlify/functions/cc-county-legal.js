@@ -194,7 +194,14 @@ function exactMatch(rec, q, query, opts) {
     if (DIRS.has(t) || Object.values(SUFFIXES).includes(t)) continue;
     recName.push(t);
   }
-  if (recName.join('') !== q.name.join('')) return false; /* BROOK HAVEN == BROOKHAVEN (Pitt) */
+  /* Dec 23 (2207 E 3rd St, Greenville): county writes THIRD,
+     lead writes 3RD — ordinal word/number forms are the same
+     street. Normalize both sides before comparing. */
+  const ORD = { FIRST:'1ST', SECOND:'2ND', THIRD:'3RD', FOURTH:'4TH', FIFTH:'5TH',
+    SIXTH:'6TH', SEVENTH:'7TH', EIGHTH:'8TH', NINTH:'9TH', TENTH:'10TH',
+    ELEVENTH:'11TH', TWELFTH:'12TH' };
+  const normOrd = (arr) => arr.map(t => ORD[t] || t).join('');
+  if (normOrd(recName) !== normOrd(q.name)) return false; /* BROOK HAVEN == BROOKHAVEN (Pitt) */
   const qzip = String((query && query.zip) || '').replace(/\D/g, '').slice(0, 5);
   const rzip = String(rec.zip || '').replace(/\D/g, '').slice(0, 5);
   if (!(opts && opts.ignoreZip) && qzip && rzip && qzip !== rzip) return false;

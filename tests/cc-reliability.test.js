@@ -4,9 +4,10 @@ const lib=require('../netlify/functions/cc-reliability-lib');
 let n=0; const t=(name,fn)=>{fn();n++;console.log('ok',name);};
 const anchor={verifiedSold:true,amount:100000,date:'2026-11-01'};
 t('complete needs 3 verified + arv + mao',()=>{
-  assert.equal(lib.classifyComps({anchors:[anchor,anchor,anchor],arv:150000,mao:80000}).status,'complete');
-  assert.equal(lib.classifyComps({anchors:[anchor],arv:150000,mao:80000}).status,'review');
+  assert.equal(lib.classifyComps({anchors:[anchor,anchor,anchor],arv:150000,mao:80000,lao:56000,approved:true}).status,'complete');
+  assert.equal(lib.classifyComps({anchors:[anchor],arv:150000,mao:80000,lao:56000,approved:true}).status,'review');
   assert.equal(lib.classifyComps({anchors:[{amount:1,date:'x'}],arv:1,mao:1}).status,'review');
+  assert.equal(lib.classifyComps({anchors:[anchor,anchor,anchor],arv:150000,mao:80000,lao:56000,approved:false}).status,'review');
 });
 t('error = failed, never invented',()=>{
   assert.equal(lib.classifyComps({error:'source down'}).status,'failed');

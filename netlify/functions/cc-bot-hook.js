@@ -537,6 +537,13 @@ function isBotDecisionEntry(e) {
   if (e.type === 'bot-error' || e.type === 'bot-missed' || e.type === 'opt-out-seal-failed') return false;
   const d = String(e.decision || '');
   if (/error|failed/i.test(d)) return false;
+  // After-hours is a DEFERRAL, not a decision (Dec 23, 2026 — Yusuf
+  // Abdullah 9:57 PM / Jasper Kiel 11:05 PM never answered): the 8 AM
+  // rescue enqueued them, then this entry made hasBotDecisionFor true,
+  // so the retry drain dropped the queue entry and processInbound
+  // returned 'already-evaluated' — the rescue could never fire. The
+  // bot never evaluated the message; it only noted the clock.
+  if (/after-hours/i.test(d)) return false;
   return e.type === 'bot-local' || e.type === 'bot-actions' || e.type === 'bot-skipped' || e.type === 'opt-out-seal';
 }
 // isBotErrorEntry (Dec 5, 2026): the mirror of isBotDecisionEntry —
@@ -1352,7 +1359,7 @@ async function processInbound(key, event, knownInbound) {
       // NOT a decision, so the sweep retry still picks it up — but
       // the bell must carry it now, deduped hourly per thread, or
       // the failure stays invisible until someone reads the store.
-      if (result && !isBotDecisionEntry({ type: 'bot-local', decision: 'bot-local: ' + (result.outcome || '') })) {
+      if (result && result.outcome !== 'after-hours' && !isBotDecisionEntry({ type: 'bot-local', decision: 'bot-local: ' + (result.outcome || '') })) {
         try {
           await alerts.flagNotification(event, {
             type: 'bot-error',

@@ -409,3 +409,14 @@
 
 [functions."cc-reliability-api"]
   timeout = 26
+
+# CC Comps queue processor (Dec 23, 2026 — permanent daily, staged
+# locally, deploy only on Troy final okay). Every 20 min, ONE house
+# per invocation (26s function limit), oldest first, bounded retry,
+# daily cap COMPS_QUEUE_DAILY_CAP (default 72). Gates RELIABILITY_LIVE=1
+# AND COMPS_QUEUE_LIVE=1; either closed = no comps run, no spend.
+# Screen numbers stored labeled; complete only on server-approved
+# exact3 + listing not-found. No seller/buyer sends exist here.
+[functions."cc-comps-scheduled"]
+  schedule = "*/20 * * * *"
+  timeout = 26

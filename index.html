@@ -7370,6 +7370,19 @@ function leadValuationApproved(l, arvOpt){
 function compUnapprovedHoldHtml(){
   return '<div data-valuation-hold="1" style="background:#3d2e0d;border:1px solid #e6a200;border-radius:8px;padding:10px 12px;font-size:13px;font-weight:800;color:#ffcc66;margin:8px 0">⛔ ' + COMP_UNAPPROVED_HOLD + '</div>';
 }
+/* SCREEN TRIO (Troy Dec 23, 2026 — same rule as Conversations):
+   low-confidence Screen ARV/MAO/LAO from real anchors SHOWS,
+   labeled NOT APPROVED / not stamped / do-not-quote. Stamp,
+   copy, offer gates stay approved-only. Listed/zero-anchor: none. */
+function compScreenTrioHtml(d, dispArv, dispMao, dispLao, repairs){
+  /* Dec 23: appraised-fallback screen trio (see conversations.html). */
+  if(!d || !(+dispArv > 0) || !((d.best3 && d.best3.length) || d.ownedFallback)) return compUnapprovedHoldHtml();
+  const money = n => (n != null && Number(n) > 0) ? '$' + Number(n).toLocaleString() : '—';
+  return '<div data-screen-trio="1" style="font-size:15px;margin-top:6px;color:#ffcc66;font-weight:800">Screen ARV (NOT APPROVED) <b>' + money(dispArv) + '</b>'
+    + ' <span style="font-weight:400;font-size:12px">· low confidence · ' + ((d.best3 && d.best3.length) ? d.best3.length + ' anchor(s)' : 'county appraised fallback, 0 anchors') + ' · not stamped</span></div>'
+    + '<div data-screen-trio="1" style="font-size:13px;margin-top:2px">Screen MAO ceiling <b>' + money(dispMao) + '</b> · Screen LAO opening <b>' + money(dispLao) + '</b>'
+    + ' <span style="color:var(--muted);font-size:12px">· ' + money(repairs) + ' repairs · do not quote/copy until approved + listing checked</span></div>';
+}
 /* Free-text (basis/read/confidence/audit reasons) can embed the withheld
    valuation dollars — scrub $ amounts while unapproved. Comp sale-price
    fields render separately as evidence and are not scrubbed. */
@@ -12346,7 +12359,7 @@ function fireGeminiListingCheck(addr){
   ccFetchTimeout('/.netlify/functions/gemini-comps', {
     method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({ mode: 'listing', subject: { address: addr } }),
-  }, 15000).then(r => r.json().catch(() => null)).then(d => {
+  }, 25000) /* Dec 23: 15s client kill beat the server listing race */.then(r => r.json().catch(() => null)).then(d => {
     const li = (d && d.listing) || { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' };
     if(!listingCurrent()) return; /* stale — another house owns the panel */
     geminiListingState.li = li;
@@ -12613,7 +12626,7 @@ async function runGeminiComps(){
           + '<div style="font-size:13px;margin-top:2px">MAO ceiling <b>' + money(dispMao) + '</b> · LAO opening <b style="color:var(--green)">' + money(dispLao) + '</b>'
           + ' <span style="color:var(--muted);font-size:12px">· ' + money(geminiRepairs) + ' repairs · ' + (compTier(dispArv)*100).toFixed(1) + '% tier on displayed ARV</span></div>'
           + '<div style="font-size:13px;margin-top:2px;color:var(--muted)">Spread (ceiling − opening): <b style="color:var(--text)">' + money((dispMao != null && dispLao != null) ? dispMao - dispLao : null) + '</b> <span style="font-size:12px">lowball opening, never over the ceiling — hefty assignment</span></div>'
-        : compUnapprovedHoldHtml())
+        : compScreenTrioHtml(d, dispArv, dispMao, dispLao, geminiRepairs))
       + listingLine
       + (d.subject ? '<div style="color:var(--muted);font-size:12px;margin-top:4px">🏠 APN ' + esc(d.subject.apn || 'NOT FOUND') + ' · Legal: ' + esc(d.subject.legal || 'NOT FOUND') + (d.subject.legalStatus ? '<br>' + esc(d.subject.legalStatus) : '') + '</div>' : '')
       + (d.basis ? '<div style="color:var(--muted);font-size:12px;margin-top:4px">Basis: ' + esc(compScrubValuationText(d.basis)) + ' — ARV is after-repair value; distressed sales shown separately, never blended in.</div>' : '')

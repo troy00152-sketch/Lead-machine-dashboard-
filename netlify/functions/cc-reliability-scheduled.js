@@ -19,9 +19,12 @@ async function runScheduled(event,deps={}){
   const alerts=metrics.jobs.filter(j=>j.status==='stale'||j.status==='failed'||j.status==='started-not-completed')
     .map(j=>j.id+':'+j.status);
   const dueRetry=state.queue.items.filter(i=>i.nextRetryAt&&Date.parse(i.nextRetryAt)<=now.getTime()).length;
+  const awaitingOld=state.queue.items.filter(i=>i.status==='awaiting'&&now.getTime()-Date.parse(i.enqueuedAt||now)>86400000).length;
+  if(awaitingOld)alerts.push('comps-awaiting-over-24h:'+awaitingOld);
+  if(dueRetry)alerts.push('comps-retry-due:'+dueRetry);
   state.ledger=lib.recordRun(state.ledger,{id,job:'reliability',status:'completed',
     completedAt:new Date().toISOString(),alerts,dueRetry});
-  await lib.saveState(store,state);
+  await lib.saveLedger(store,state);
   return {statusCode:200,body:JSON.stringify({ok:true,ran:true,alerts,dueRetry,metrics})};
 }
 exports.handler=event=>runScheduled(event);

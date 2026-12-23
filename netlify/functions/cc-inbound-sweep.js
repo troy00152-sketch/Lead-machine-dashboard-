@@ -251,6 +251,16 @@ async function sweepBotRetries(event, opts) {
       }
       if (timed.error) throw timed.error;
       const res = timed.value || {};
+      // After-hours deferral (Dec 23, 2026): not a decision and not a
+      // failure — never burn attempts or write an exhausted trail for
+      // it (that trail would block the 8 AM rescue). Drop the queue
+      // entry; sweepUnevaluatedInbounds re-enqueues when the window
+      // opens.
+      if (res.action === 'bot-local' && res.outcome === 'after-hours') {
+        try { await q.delete(key); } catch (e) {}
+        summary.dropped += 1; summary.deferred = (summary.deferred || 0) + 1;
+        continue;
+      }
       // Ground truth is the thread: a decision now exists (or a reply
       // was sent)? The result action is only a fallback when the
       // fresh read fails — and 'bot-error' / 'opt-out-seal-failed'
@@ -339,7 +349,12 @@ function preHoursRescueEligible(thread, m, now) {
   if (msgs.some((x) => x && x.dir === 'out' && (x.at || 0) > (m.at || 0))) return false;
   if (msgs.some((x) => x && x.dir === 'in' && (x.at || 0) > (m.at || 0))) return false; // latest inbound only
   const log = Array.isArray(thread.botLog) ? thread.botLog : [];
-  const decisions = log.filter((e) => e && e.messageId && String(e.messageId) === String(m.id));
+  // Only real bot outcomes count. Sweep/hook trails (bot-missed,
+  // already-evaluated, bot-evaluating, bot-retry-exhausted) carry the
+  // messageId too — counting them here meant one enqueue attempt
+  // permanently disqualified the rescue (Dec 23, 2026).
+  const decisions = log.filter((e) => e && e.messageId && String(e.messageId) === String(m.id)
+    && (e.type === 'bot-local' || e.type === 'bot-actions' || e.type === 'bot-skipped' || e.type === 'opt-out-seal'));
   return decisions.every((e) => /after-hours/i.test(String(e.decision || '')));
 }
 const UNEVALUATED_MAX_THREADS = 50;

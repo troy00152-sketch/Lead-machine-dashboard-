@@ -82,7 +82,7 @@ async function subjectCountyLegal(address, event) {
     let street=parts[0], city=parts[1]||'';
     if(!city){ const m=String(address).match(/^(.+?\b(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Ct|Court|Pl|Place|Blvd|Way|Ter|Cir))\s+([A-Za-z ]+?)\s+([A-Z]{2})\b/i);
       if(m){street=m[1];city=m[2].trim();} else { const m2=String(address).match(/^(\d+\s+\S+)\s+([A-Za-z ]+?)\s+(NC|SC|FL|AL|IN)\b/i); if(m2){street=m2[1];city=m2[2].trim();} } }
-    const NC_COUNTY={'greenville':'Pitt','kinston':'Lenoir','washington':'Beaufort','pantego':'Beaufort'};
+    const NC_COUNTY={'greenville':'Pitt','kinston':'Lenoir','washington':'Beaufort','pantego':'Beaufort','chocowinity':'Beaufort','aurora':'Beaufort','bath':'Beaufort','belhaven':'Beaufort'};
     const r = await countyLegal.lookup({ street, city,
       county: NC_COUNTY[city.toLowerCase()]||'',
       state: stZip ? stZip[1].toUpperCase() : '', zip: (stZip && stZip[2]) || '' }, null, event); /* round10 pass event so county cache/appraised actually stores */
@@ -924,9 +924,9 @@ function buildShortGroundingPrompt(subject, opts) {
 
 // ---- Dedicated listing call (parallel with comps, every run) ----
 const LISTING_ATTEMPTS = [
-  { model: 'gemini-3.5-flash', capMs: 12000 },
-  { model: 'gemini-3.5-flash-lite', capMs: 8000 },
-  { model: 'gemini-pro-latest', capMs: 10000 },
+  { model: 'gemini-3.5-flash', capMs: 18000 },
+  { model: 'gemini-3.5-flash-lite', capMs: 14000 },
+  { model: 'gemini-pro-latest', capMs: 16000 },
 ];
 function buildListingPrompt(address) {
   return [
@@ -942,19 +942,44 @@ function buildListingPrompt(address) {
 }
 function parseListingRead(text) {
   if (!text) return null;
-  const m = String(text).match(/\{[\s\S]*\}/);
-  let j;
-  try { if (!m) throw new Error('truncated'); j = JSON.parse(m[0]); } catch (e) { return null; }
-  const inner = (j && typeof j.listing === 'object' && j.listing) ? j.listing : j;
-  if (!inner || typeof inner.found !== 'boolean') return null;
-  return parseListing(inner);
+  /* Dec 23: greedy \{[\s\S]*\} broke on any trailing prose/brace and
+     found:"false" (string) read unparseable — every attempt failed
+     and the house stayed "listing not checked". Balanced-object
+     extraction + boolean coercion; gateListing still decides. */
+  const str = String(text);
+  for (let i = str.indexOf('{'); i >= 0; i = str.indexOf('{', i + 1)) {
+    let depth = 0, inStr = false, esc = false;
+    for (let j = i; j < str.length; j++) {
+      const c = str[j];
+      if (esc) { esc = false; continue; }
+      if (c === '\\' && inStr) { esc = true; continue; }
+      if (c === '"') inStr = !inStr;
+      else if (!inStr && c === '{') depth++;
+      else if (!inStr && c === '}' && --depth === 0) {
+        let j2; try { j2 = JSON.parse(str.slice(i, j + 1)); } catch (e) { break; }
+        const inner = (j2 && typeof j2.listing === 'object' && j2.listing) ? j2.listing : j2;
+        if (!inner) break;
+        if (typeof inner.found === 'string')
+          inner.found = /^(true|yes)$/i.test(inner.found.trim());
+        if (typeof inner.found !== 'boolean') break;
+        return parseListing(inner);
+      }
+    }
+  }
+  return null;
 }
 async function tryListing(apiKey, address, deadline) {
+  /* Dec 23: sequential flash(12s)->lite(8s)->pro(10s) outlived the
+     Comps-tab 15s client timeout, so listing read "not checked"
+     even when the server would have answered. Race flash+lite in
+     parallel (first parseable wins, same as grounding/Trulia);
+     Pro only if both fail with budget left. Caps fit the 24s
+     function budget; exact-address gate unchanged. */
   const attempts = [];
   const prompt = buildListingPrompt(address);
-  for (const att of LISTING_ATTEMPTS) {
+  const one = async (att) => {
     const left = Math.min(att.capMs, deadline - Date.now());
-    if (left < 2500) { attempts.push({ model: att.model, error: 'skipped: budget' }); break; }
+    if (left < 2500) { attempts.push({ model: att.model, error: 'skipped: budget' }); return null; }
     const ctrl = new AbortController();
     const t0 = Date.now();
     const timer = setTimeout(() => ctrl.abort(), left);
@@ -974,21 +999,28 @@ async function tryListing(apiKey, address, deadline) {
         let detail = '';
         try { const e = await res.json(); detail = String((e && e.error && (e.error.status + ': ' + e.error.message)) || '').slice(0, 220); } catch (x) { /* ignore */ }
         attempts.push({ model: att.model, httpStatus: res.status, error: detail || undefined, ms: Date.now() - t0 });
-        continue;
+        return null;
       }
       const data = await res.json();
       const cand = data && data.candidates && data.candidates[0];
       const text = ((cand && cand.content && cand.content.parts) || []).map((x) => x.text || '').join('');
       const listing = parseListingRead(text);
-      if (!listing) { attempts.push({ model: att.model, error: 'unparseable listing', ms: Date.now() - t0 }); continue; }
+      if (!listing) { attempts.push({ model: att.model, error: 'unparseable listing', ms: Date.now() - t0 }); return null; }
       const chunks = (cand.groundingMetadata && cand.groundingMetadata.groundingChunks) || [];
       const sources = chunks.map((c) => c.web && c.web.uri).filter(Boolean).slice(0, 8);
       attempts.push({ model: att.model, status: 'ok', ms: Date.now() - t0 });
-      return { listing, model: att.model, sources, attempts };
+      return { read: listing, listing, model: att.model, sources };
     } catch (e) {
       clearTimeout(timer);
       attempts.push({ model: att.model, error: (e && e.name === 'AbortError') ? 'timeout' : String((e && e.message) || e), ms: Date.now() - t0 });
+      return null;
     }
+  };
+  const { winner } = await firstOk(LISTING_ATTEMPTS.slice(0, 2).map(one));
+  if (winner) return { listing: winner.listing, model: winner.model, sources: winner.sources, attempts };
+  if (deadline - Date.now() > 4000 && geminiCreditState(attempts) !== 'exhausted') {
+    const pro = await one(LISTING_ATTEMPTS[2]);
+    if (pro) return { listing: pro.listing, model: pro.model, sources: pro.sources, attempts };
   }
   return { listing: null, attempts };
 }
@@ -1922,12 +1954,21 @@ function tierAnchors(subject, fed, t, ppsf, now) {
   return fed.filter(r => {
     /* r5: county deed anchors carry no bed/bath — audit-verified
        recorded sales must not be tier-filtered out for missing specs
-       (spec-unproven, solidExact stays false, never exact-stamped). */
+       (spec-unproven, solidExact stays false, never exact-stamped).
+       Dec 23 flip fix (Busac $140K->$213K): missing specs used to
+       PASS the exact tiers, so how many anchors happened to get
+       bed/bath enrichment that run decided which set locked T0/T1
+       and the ARV flipped run to run. Exact tiers (T0/T1) now
+       require PROVEN exact specs/GLA/distance; spec-unproven
+       verified sales still price in widened tiers (T2+, labeled
+       Screen) — enrichment can only promote a sale into exact,
+       never silently reprice an exact lock it was never part of. */
     const _evOk = auditSaleEvidence(r).verified;
-    if (subject.beds != null && ((r.beds == null && !_evOk) || (r.beds != null && Math.abs(Number(r.beds) - Number(subject.beds)) > t.bedTol))) return false;
-    if (subject.baths != null && ((r.baths == null && !_evOk) || (r.baths != null && Math.abs(Number(r.baths) - Number(subject.baths)) > t.bathTol))) return false;
-    if (subject.sqft && r.sqft && Math.abs(r.sqft - subject.sqft) > t.sqftTol * subject.sqft) return false;
-    if (r.distance != null && Number(r.distance) > t.maxDist) return false;
+    const _exactTier = t.tier <= 1;
+    if (subject.beds != null && ((r.beds == null && (!_evOk || _exactTier)) || (r.beds != null && Math.abs(Number(r.beds) - Number(subject.beds)) > t.bedTol))) return false;
+    if (subject.baths != null && ((r.baths == null && (!_evOk || _exactTier)) || (r.baths != null && Math.abs(Number(r.baths) - Number(subject.baths)) > t.bathTol))) return false;
+    if (subject.sqft && ((!(r.sqft > 0) && _exactTier) || (r.sqft && Math.abs(r.sqft - subject.sqft) > t.sqftTol * subject.sqft))) return false;
+    if ((r.distance == null && _exactTier) || (r.distance != null && Number(r.distance) > t.maxDist)) return false;
     const tm = r.date ? Date.parse(r.date) : NaN;
     if (!isFinite(tm) || tm > now + 31 * 864e5 || now - tm > t.maxMonths * 30.44 * 864e5) return false;
     if (ppsf > 0 && r.sqft > 0 && r.amount / r.sqft < 0.5 * ppsf) return false;
@@ -3223,9 +3264,21 @@ exports.handler = async (event) => {
        takes 5-6s+ live and starting it after grounding aborted it
        against the function budget (Welverly NOT FOUND). */
     const legalPromise = subjectCountyLegal(subject.address, event).catch(() => null);
-    const evidencePromise = (countyEvidence && process.env.CC_COUNTY_EVIDENCE_OFF !== '1')
-      ? Promise.race([countyEvidence.evidenceFor({ address: subject.address, city: subject.city || '', state: subject.state || '', zip: subject.zip || '', county: subject.county || '' }, null, event).catch(() => null),
-          new Promise(r => setTimeout(() => r(null), 17000))]) : Promise.resolve(null);
+    /* Dec 23 (2175 Broadway Ave blank race): evidence took 18-22s
+       (PAO enrichment stragglers) and this 17s race discarded
+       anchors/facts already in hand — house blanked 2 of 5 runs.
+       Evidence now self-bounds enrichment at 16s and salvages
+       partials; if the core legs still run long, grace-wait the
+       SAME promise up to 21s total instead of throwing it away
+       (a retry would re-pay the whole leg). Sentinel separates
+       "timed out" from a legitimately empty/null result. */
+    const evidenceStart = Date.now();
+    const EVIDENCE_TIMEOUT = { __evidenceTimeout: true };
+    const rawEvidencePromise = (countyEvidence && process.env.CC_COUNTY_EVIDENCE_OFF !== '1')
+      ? countyEvidence.evidenceFor({ address: subject.address, city: subject.city || '', state: subject.state || '', zip: subject.zip || '', county: subject.county || '' }, null, event, { deadlineMs: 16000 }).catch(() => null)
+      : Promise.resolve(null);
+    const evidencePromise = Promise.race([rawEvidencePromise,
+      new Promise(r => setTimeout(() => r(EVIDENCE_TIMEOUT), 17000))]);
     const room = await canonicalFromDealRoom(event, subject.address);
     if (room && room.address && !/\b\d{5}(?:-\d{4})?\b/.test(subject.address)) {
       const rz = String(room.address).match(/\b(\d{5})(?:-\d{4})?\b/);
@@ -3277,7 +3330,14 @@ exports.handler = async (event) => {
     const establishedEarly = troyEdit ? null : establishedFor(headlineRecEarly, opts.systemArv, room, subject, opts.systemArvProvenance, opts.systemArvAnchors);
     if (establishedEarly && establishedEarly.arv > 0 && !(opts.systemArv > 0))
       opts.systemArv = Math.round(establishedEarly.arv);
-    const countyEv = await evidencePromise.catch(() => null);
+    let countyEv = await evidencePromise.catch(() => null);
+    if (countyEv === EVIDENCE_TIMEOUT) {
+      /* Grace-wait the same leg to 21s total (function limit 26s,
+         Comps-tab client 24s) — never discard finished evidence. */
+      const graceMs = Math.max(0, 21000 - (Date.now() - evidenceStart));
+      countyEv = await Promise.race([rawEvidencePromise,
+        new Promise(r => setTimeout(() => r(null), graceMs))]).catch(() => null);
+    }
     if (countyEv && countyEv.subjectFacts) {
       const f = countyEv.subjectFacts;
       if (subject.beds == null && f.beds > 0) subject.beds = f.beds;
@@ -3287,6 +3347,11 @@ exports.handler = async (event) => {
       if (subject.units == null && f.units > 0) subject.units = f.units;
       if (!subject.yearBuilt && f.yearBuilt) subject.yearBuilt = f.yearBuilt;
       if (!subject.apn && f.apn) subject.apn = normApn(f.apn) || null;
+      /* Dec 23 (43 Cherry): evidence subjectFacts carried county
+         appraised $146,907 but handler never copied it, so the
+         appraised fallback depended on the 6s legal race and the
+         house blanked when legal lost. Copy it — fallback only. */
+      if (!(subject.appraisedValue > 0) && f.appraisedValue > 0) subject.appraisedValue = f.appraisedValue;
       if (!subject.county && countyEv.county) subject.county = countyEv.county;
       if (f._factSource) subject._factSource = f._factSource;
     }
@@ -3350,7 +3415,10 @@ exports.handler = async (event) => {
       // guardRead(requireVerified) rejects any anchor without date+
       // bed/bath+sqft+sourceUrl, same ZIP, exact bed/bath, sqft ±20%.
       // ARV is deterministic lowest-anchor math, never Gemini's number.
-      const groundingDeadline = Date.now() + budgetMs;
+      /* Cap grounding inside the function budget: a long evidence
+         leg (Broadway grace-wait) must not push grounding past
+         the 26s limit / 24s client kill. */
+      const groundingDeadline = Math.min(Date.now() + budgetMs, evidenceStart + 23000);
       let g = await tryGrounding(apiKey, buildPrompt(subject, verified, Object.assign({ grounding: true }, opts)), groundingDeadline, buildShortGroundingPrompt(subject, opts));
       let widened = false;
       if (!g.read || (g.read.best3 || []).length < 3) {
@@ -3412,12 +3480,13 @@ exports.handler = async (event) => {
       let owned = await tryPool('zip');
       if (owned) owned = adjustPoolRead(subject, owned, (cl && cl.appraisedValue) || subject.appraisedValue, cl);
       let ownedKind = owned ? 'same-ZIP market pool anchors' : null;
-      if (!owned && cl && cl.appraisedValue > 0) {
-        const arvC = Math.round(cl.appraisedValue);
+      const _appraisedFb = (cl && cl.appraisedValue > 0) ? cl.appraisedValue : subject.appraisedValue;
+      if (!owned && _appraisedFb > 0) {
+        const arvC = Math.round(_appraisedFb);
         owned = { deterministic: true, thin: true, closeMatchThin: true, countyAppraised: true,
           noAnchor: false, doNotStamp: true, arv: arvC, arvLow: arvC, arvHigh: arvC,
           best3: [], anchorCount: 0, confidence: 'low', priorArv: null,
-          basis: 'county appraised value close-match — ' + (cl.county || 'county') +
+          basis: 'county appraised value close-match — ' + ((cl && cl.county) || subject.county || 'county') +
             ' GIS appraised $' + arvC.toLocaleString() + ', LOW confidence, NOT stamped',
           verify: ['No evidence-verified sold anchor in owned evidence (paid comp feed disconnected, Troy Dec 20) — numbers off the free county appraised value, LOW, NOT stamped; hand-check comps before offering.'] };
         ownedKind = 'county appraised value';
@@ -3538,6 +3607,7 @@ exports.handler = async (event) => {
     }
     payload.countyEvidence = countyEv ? { adapter: countyEv.adapter, county: countyEv.county, source: countyEv.source,
       verifiedAnchorCount: countyEv.verifiedAnchorCount, approvedPath: countyEv.approvedPath, status: countyEv.status,
+      enrichmentPartial: !!countyEv.enrichmentPartial,
       subjectFacts: countyEv.subjectFacts } : null;
     payload.auditTrail = canonicalAuditTrail(subject, det, verified, groundingDropped);
     attachFactorBreakdowns(payload, subject, verified);
@@ -3692,4 +3762,4 @@ exports.handler = async (event) => {
   return json(200, corsHeaders, payload);
 };
 
-exports._test = { valuationApprovedFor, listingBlocksApproval, stripValuationApproval, anchorTie, effectiveNowMs, stableRowKey, propertyClassOf, compQualification, saleClassification, trustedSaleSource, payloadAnchorsRevalidate, freezePayloadValid, guardRead, verifiedSelectedDistinct, distinctAnchors, attachFactorBreakdowns, canonicalAuditTrail, auditSaleEvidence, compEvidenceClass, compFactorBreakdown, compMissingFactors, compMarketContext, compSelectionExplanation, COMP_EVIDENCE_LABEL, exact3EvidenceComplete, isTroyEditRecord, provenanceClaimTrusted, historicalHeadline, downgradeServedProvenance, ensureCanonicalAudit, auditAddrKey, subjectVerificationFor, priorVerifiedFacts, ENGINE_VERSION, cachePayloadValid, canonicalIdentity, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, canonicalFreezeKeys, canonicalFreezeGet, freezePayloadValid, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, parseCityState, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { valuationApprovedFor, listingBlocksApproval, stripValuationApproval, anchorTie, effectiveNowMs, stableRowKey, propertyClassOf, compQualification, saleClassification, trustedSaleSource, payloadAnchorsRevalidate, freezePayloadValid, guardRead, verifiedSelectedDistinct, distinctAnchors, attachFactorBreakdowns, canonicalAuditTrail, auditSaleEvidence, compEvidenceClass, compFactorBreakdown, compMissingFactors, compMarketContext, compSelectionExplanation, COMP_EVIDENCE_LABEL, exact3EvidenceComplete, isTroyEditRecord, provenanceClaimTrusted, historicalHeadline, downgradeServedProvenance, ensureCanonicalAudit, auditAddrKey, subjectVerificationFor, priorVerifiedFacts, ENGINE_VERSION, cachePayloadValid, canonicalIdentity, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, canonicalFreezeKeys, canonicalFreezeGet, freezePayloadValid, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, tryListing, tierAnchors, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, parseCityState, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };

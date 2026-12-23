@@ -15,14 +15,14 @@ function memStore(){const m={};return{get:async k=>m[k]||null,setJSON:async(k,v)
   // 2 comps runner synthetic: good=3 verified, thin=0
   const anchor={verifiedSold:true,amount:120000,date:'2026-11-01',address:'9 Comp St'};
   const runner=async item=>item.address.startsWith('1 Good')
-    ?{best3:[anchor,anchor,anchor],arv:150000,mao:80000,confidence:'high'}
+    ?{best3:[anchor,anchor,anchor],arv:150000,mao:80000,lao:56000,valuationApproved:true,confidence:'high'}
     :{best3:[],arv:null,mao:null,fallback:'radius widened to 2mi, still 0 verified'};
   out=await integ.processDueQueue(runner,{env,store,synthetic:true});
   t('queue processed both',()=>assert.equal(out.processed,2));
   let state=await lib.loadState(store);
   const good=state.queue.items.find(i=>i.address.startsWith('1 Good'));
   const thin=state.queue.items.find(i=>i.address.startsWith('2 Thin'));
-  t('complete only with evidence+ARV+MAO',()=>{assert.equal(good.status,'complete');assert.equal(good.arv,150000);});
+  t('complete only with evidence+ARV+MAO',()=>{assert.equal(good.status,'complete');assert.equal(good.arv,150000);assert.equal(good.lao,56000);assert.equal(good.approved,true);});
   t('thin -> review w/ reason, no invented numbers',()=>{
     assert.equal(thin.status,'review');assert.equal(thin.arv,null);
     assert.match(thin.reason,/only 0 verified/);assert.match(thin.reason,/fallback/);});

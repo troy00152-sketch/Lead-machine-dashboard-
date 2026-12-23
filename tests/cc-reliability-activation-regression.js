@@ -37,6 +37,24 @@ let n=0; const ok=name=>{n++;console.log('ok',name);};
   delete require.cache[blobsPath];
   ok('blobStore connectLambda(event) before getStore');
 
+  // Dec 23 live 503: consistency:'strong' throws in prod (no
+  // uncachedEdgeURL, Dec 5 lesson). Mock prod behavior; blobStore
+  // must not request strong, and reads must succeed.
+  require.cache[blobsPath]={id:blobsPath,filename:blobsPath,loaded:true,exports:{
+    connectLambda:()=>{},
+    getStore:opts=>{
+      if(opts&&opts.consistency==='strong')
+        throw new Error("Netlify Blobs has failed to perform a read using strong consistency because the environment has not been configured with a 'uncachedEdgeURL' property");
+      return {opts,async get(){return null;},async setJSON(){}};
+    },
+  }};
+  const prodStore=lib.blobStore(fakeEvent);
+  assert.notEqual(prodStore.opts.consistency,'strong');
+  const state=await lib.loadState(prodStore);
+  assert.deepEqual(state,{ledger:{runs:[]},queue:{items:[]}});
+  delete require.cache[blobsPath];
+  ok('blobStore never requests strong consistency (prod 503 regression)');
+
   // API: gate open + working store -> enabled:true
   const secret='test-secret';
   const expiry=String(Math.floor(Date.now()/1000)+3600);

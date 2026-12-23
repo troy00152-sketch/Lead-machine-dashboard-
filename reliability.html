@@ -13,6 +13,8 @@ td,th{padding:8px;border-bottom:1px solid #24365a;text-align:left}</style></head
 <h2>Job health</h2><div id="jobs"></div>
 <h2>Comps review queue</h2><div id="queue"></div>
 <script>
+const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money=v=>v>0?'$'+Number(v).toLocaleString():'—';
 fetch('/.netlify/functions/cc-reliability-api',{credentials:'same-origin',cache:'no-store'})
 .then(async r=>{const d=await r.json().catch(()=>({}));return{status:r.status,d};}).then(({status,d})=>{
   if(!d.enabled){
@@ -28,15 +30,16 @@ fetch('/.netlify/functions/cc-reliability-api',{credentials:'same-origin',cache:
   const m=d.metrics;document.getElementById('note').textContent='Date '+m.date;
   const cards=[['Received',m.received],['Processed',m.processed],['Retries',m.retries],['Comps complete',m.complete],
     ['Awaiting',m.awaiting],['Failed',m.failed],['Manual review',m.review],
-    ['ARV/MAO complete %',m.arvMaoCompletionRate]];
+    ['ARV/MAO complete %',m.arvMaoCompletionRate],['Due now',m.dueNow||0],
+    ['Oldest awaiting (hrs)',m.oldestAwaitingHours||0],['Comps run today',m.compsToday||0]];
   document.getElementById('cards').innerHTML=cards.map(c=>
     '<div class="card"><div class="big">'+c[1]+'</div><div class="muted">'+c[0]+'</div></div>').join('');
   document.getElementById('jobs').innerHTML='<table><tr><th>Job</th><th>Status</th><th>Last completed</th></tr>'+
-    m.jobs.map(j=>'<tr><td>'+j.label+'</td><td>'+j.status+'</td><td>'+(j.lastCompletedAt||'—')+'</td><td>'+(j.lastError||'—')+'</td></tr>').join('')+'</table>';
+    m.jobs.map(j=>'<tr><td>'+esc(j.label)+'</td><td>'+esc(j.status)+'</td><td>'+esc(j.lastCompletedAt||'—')+'</td><td>'+esc(j.lastError||'—')+'</td></tr>').join('')+'</table>';
   const q=(d.queue||[]).filter(i=>i.status!=='complete');
   document.getElementById('queue').innerHTML=q.length?
-    '<table><tr><th>Property</th><th>Status</th><th>Reason</th></tr>'+
-    q.map(i=>'<tr><td>'+i.address+'</td><td>'+i.status+'</td><td>'+(i.reason||'awaiting comps')+'</td></tr>').join('')+'</table>'
+    '<table><tr><th>Property</th><th>Status</th><th>Screen ARV/MAO/LAO (not approved)</th><th>Reason</th></tr>'+
+    q.map(i=>'<tr><td>'+esc(i.address)+'</td><td>'+esc(i.status)+'</td><td>'+money(i.screenArv)+' / '+money(i.screenMao)+' / '+money(i.screenLao)+'</td><td>'+esc(i.reason||'awaiting comps')+'</td></tr>').join('')+'</table>'
     :'<p class="muted">Nothing waiting.</p>';
 }).catch(e=>{document.getElementById('note').textContent='Could not load: '+e;});
 </script></body></html>

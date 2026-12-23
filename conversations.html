@@ -4083,6 +4083,28 @@ function panelScrubValuationText(t, addr, arv) {
 function panelUnapprovedHoldHtml() {
   return '<div data-valuation-hold="1" class="panel-comps-warn" style="font-weight:800">\u26d4 ' + PANEL_UNAPPROVED_HOLD + '</div>';
 }
+/* SCREEN TRIO (Troy Dec 23, 2026: "fix it in screen... make sure
+   my comping works"): the engine already computes a low-confidence
+   Screen ARV/MAO/LAO from real anchors (Busac: $140K/$88K/$61.6K
+   off 1124 Busac verified sold) but the panel withheld every
+   number, so comping read broken on every house. Screen numbers
+   now SHOW in-panel, labeled NOT APPROVED / low confidence /
+   not stamped / do-not-quote. Stamp, copy, offer and Sam-ladder
+   gates stay approved-only — nothing here authorizes an offer.
+   Listed PASS and zero-anchor houses still show no trio. */
+function panelScreenTrioHtml(g, d) {
+  /* Dec 23: county-appraised fallback (43 Cherry, 0 anchors) computed
+     numbers the screen withheld because best3 was empty. Show the
+     labeled Screen trio for owned-fallback reads too — basis line
+     says appraised, never comp-approved. Zero-evidence still holds. */
+  if (!d || !(+d.arv > 0) || !((d.best3 && d.best3.length) || d.ownedFallback)) return panelUnapprovedHoldHtml();
+  if (g && g.geminiListing && g.geminiListing.listed) return panelUnapprovedHoldHtml();
+  var money = function (n) { return (n != null && Number(n) > 0) ? '$' + Number(n).toLocaleString() : '—'; };
+  return '<div data-screen-trio="1" class="panel-comps-num" style="color:#ffcc66;font-weight:800">Screen ARV (NOT APPROVED) <b>' + money(d.arv) + '</b>'
+    + ' <span style="font-weight:400">· low confidence · ' + ((d.best3 && d.best3.length) ? d.best3.length + ' anchor(s)' : 'county appraised fallback, 0 anchors') + ' · not stamped</span></div>'
+    + '<div data-screen-trio="1" class="panel-comps-num">Screen MAO ceiling <b>' + money(d.mao) + '</b> · Screen LAO opening <b>' + money(d.lao) + '</b>'
+    + ' <span style="color:var(--muted)">· ' + money(d.repairs) + ' repairs · do not quote/copy until approved + listing checked</span></div>';
+}
 function panelStreetKey(addr) {
   var street = String(addr || '').split(',')[0].toLowerCase()
     .replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/)
@@ -4544,7 +4566,7 @@ function panelGeminiHtml(g) {
         + '<div class="panel-comps-num">MAO ceiling <b>' + money(d.mao) + '</b> · LAO opening <b>' + money(d.lao) + '</b>'
         + ' <span style="color:var(--muted)">· ' + money(d.repairs) + ' repairs</span></div>'
         + '<div class="panel-comps-num" style="color:var(--muted)">Spread (ceiling − opening): <b style="color:var(--text)">' + money((d.mao != null && d.lao != null) ? d.mao - d.lao : null) + '</b> <span>lowball opening, never over the ceiling — hefty assignment</span></div>'
-      : panelUnapprovedHoldHtml());
+      : panelScreenTrioHtml(g, d));
   if (d.subject) {
     var sj = d.subject, sjParts = [];
     if (sj.beds != null || sj.baths != null) sjParts.push((sj.beds != null ? sj.beds : '—') + 'bd/' + (sj.baths != null ? sj.baths : '—') + 'ba' + (sj.bathsAssumed ? ' (baths assumed 1)' : ''));
@@ -4576,7 +4598,7 @@ function panelGeminiHtml(g) {
      never stamp — anchorCount>=3 alone is NOT a stamp. Legal/APN
      found always fills fields. */
   html += '<div class="panel-comps-note">' + (!_ok
-    ? PANEL_UNAPPROVED_HOLD + ' NOT stamped. Stored ARV/MAO/LAO cleared.'
+    ? 'Screen numbers above are NOT approved and NOT stamped. Stored ARV/MAO/LAO cleared. Approval needs 3 qualified verified sold comps + listing check.'
     : 'Money rule: server-approved read with listing check resolved stamps ARV/MAO/LAO on this contact.')
     + (((typeof panelScreenDisclosure === 'function') && panelScreenDisclosure(g)) ? ' ' + esc(panelScreenDisclosure(g)) + '.' : '') + '</div></div>';
   return html;
