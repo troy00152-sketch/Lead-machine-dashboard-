@@ -393,7 +393,7 @@
 # >=4 verified purchases stack into Blobs staging vault. No sending,
 # tracing or distribution code exists in the hunter functions.
 [functions."cc-buyer-hunter-scheduled"]
-  schedule = "0 12,13 * * *"
+  schedule = "0 12,13,14 * * *"
   timeout = 26
 
 [functions."cc-buyer-hunter-api"]
