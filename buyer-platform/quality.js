@@ -1,5 +1,6 @@
 'use strict';
 // Quality/competitive review: measurable local metrics only. No fabricated data.
+(function(){
 const STATES=['AL','AK','AZ','AR','CA','CO','CT','DE','FL','GA','HI','ID','IL','IN','IA','KS','KY','LA','ME','MD','MA','MI','MN','MS','MO','MT','NE','NV','NH','NJ','NM','NY','NC','ND','OH','OK','OR','PA','RI','SC','SD','TN','TX','UT','VT','VA','WA','WV','WI','WY','DC'];
 function qualityAudit(profiles,nowDays){
  const live=profiles.filter(p=>p.status==='live');
@@ -24,3 +25,4 @@ function buildIndex(profiles){const idx={zip:{},city:{},county:{},state:{}};
 function indexedSearch(idx,q){for(const k of['zip','city','county','state'])if(q[k])return (idx[k][q[k]]||[]).slice();return null;}
 const Q={qualityAudit,buildIndex,indexedSearch,STATES};
 if(typeof module!=='undefined')module.exports=Q;if(typeof window!=='undefined')window.Q=Q;
+})();
