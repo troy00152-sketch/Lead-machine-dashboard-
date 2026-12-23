@@ -383,3 +383,18 @@
 [functions."cc-backup-scheduled"]
   schedule = "0 7 * * *"
   timeout = 26
+
+# Autonomous National Buyer Hunter (Option B, Dec 22, 2026 — staged,
+# NOT activated). Fires 12:00+13:00 UTC daily; cc-buyer-hunter-scheduled
+# runs only the fire landing at 8:00 AM America/New_York, once per ET
+# date (DST-safe), and only when env BUYER_HUNTER_LIVE=1 (Troy's
+# separate authorization). Gate closed = no fetch, no Blobs access.
+# Caps 500/run, 200/county, free county/GIS only, $0; repeat buyers
+# >=4 verified purchases stack into Blobs staging vault. No sending,
+# tracing or distribution code exists in the hunter functions.
+[functions."cc-buyer-hunter-scheduled"]
+  schedule = "0 12,13 * * *"
+  timeout = 26
+
+[functions."cc-buyer-hunter-api"]
+  timeout = 26

@@ -290,7 +290,29 @@ function renderVault(){
  }
 }
 
-buildNav();renderOverview();renderHunter();renderVault();renderDatabase();renderConsent();renderEngagement();renderAnalytics();renderMarket();renderIntel();renderSettings();
+/* Option B live display: autonomous hunter API (Blobs). Gate closed or
+   unreachable -> labeled synthetic seed above stays; nothing fabricated.
+   Live records are candidates/probable only, unscored/no-contact/send=false. */
+function renderLiveHunter(d){
+ const rows=(d.vault||[]).map(r=>`<tr><td><b>${esc(r.vaultId)}</b></td><td>${esc(r.name)}</td><td>${esc(r.county)} County, ${esc(r.state)}</td><td>${esc(r.verifiedPurchases||'')} verified purchases</td><td>${esc(r.purchase&&r.purchase.address||'')}</td><td>${esc(r.stage)}${r.duplicateOf?`<br><span class="reasons">Possible duplicate of ${esc(r.duplicateOf)} — flag only, never auto-merge</span> <button class="btn ghost" data-live-resolve="${esc(r.vaultId)}:keep-separate">Keep separate</button> <button class="btn ghost" data-live-resolve="${esc(r.vaultId)}:hold-duplicate">Hold duplicate</button>`:''}</td><td>${classPill(window.SV?SV.classify(r):'candidate')}</td></tr>`).join('');
+ const runs=(d.runs||[]).map(r=>`<tr><td>${esc(r.dateET)}</td><td>${r.seen}</td><td>${r.stacked}</td><td>${r.duplicates}</td><td>${r.excludedBelowThreshold}</td><td>$${r.spend}</td></tr>`).join('');
+ const a=d.analytics||{};
+ const html=`<div class="notice"><b>Autonomous hunter LIVE</b> — daily 8:00 AM ET, repeat buyers only (4+ verified purchases), caps 500/run · 200/county · $0. Candidates stack unscored/no-contact; GIS sale is not proof of cash; sending/tracing disabled.</div>
+ <div class="grid g4" style="margin-top:16px">${kpi('Live vault',a.vaultTotal,'Repeat buyers stacked automatically.')}${kpi('Live runs',a.liveRuns,'Seen '+(a.seen||0)+' · stacked '+(a.stacked||0)+'.')}${kpi('Ledger buyers',a.ledgerBuyers,(a.ledgerAtThreshold||0)+' at 4+ threshold.')}${kpi('Duplicates unresolved',a.duplicatesUnresolved,'Manual review only — never auto-merge.')}</div>
+ <h2 class="sec">Live staging vault</h2><div class="card"><div class="tblwrap"><table><thead><tr><th>Vault ID</th><th>Candidate</th><th>Market</th><th>Pattern</th><th>Latest purchase</th><th>Stage</th><th>Class</th></tr></thead><tbody>${rows||'<tr><td colspan="7">No repeat buyers stacked yet.</td></tr>'}</tbody></table></div></div>
+ <h2 class="sec">Live run history</h2><div class="card"><div class="tblwrap"><table><thead><tr><th>Date (ET)</th><th>Seen</th><th>Stacked</th><th>Duplicates</th><th>Below 4+</th><th>Spend</th></tr></thead><tbody>${runs||'<tr><td colspan="6">No live runs yet.</td></tr>'}</tbody></table></div><p class="hint">${esc(a.caveat||'')}</p></div>`;
+ ['hunter','vault'].forEach(id=>{const el=$(id);if(el)el.innerHTML=html;
+  if(el&&el.querySelectorAll)el.querySelectorAll('[data-live-resolve]').forEach(b=>b.onclick=async()=>{
+   const[vid,dec]=b.dataset.liveResolve.split(':');
+   await fetch('/.netlify/functions/cc-buyer-hunter-api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'resolve-duplicate',vaultId:vid,decision:dec})});
+   loadLiveHunter();});});
+}
+function loadLiveHunter(){
+ if(typeof fetch==='undefined')return;
+ fetch('/.netlify/functions/cc-buyer-hunter-api').then(r=>r.ok?r.json():null)
+  .then(d=>{if(d&&d.enabled)renderLiveHunter(d);}).catch(()=>{});
+}
+buildNav();renderOverview();renderHunter();renderVault();renderDatabase();renderConsent();renderEngagement();renderAnalytics();renderMarket();renderIntel();renderSettings();loadLiveHunter();
 const sb=$('search');if(sb)sb.onclick=doSearch;
 const qs=$('quickSearch');if(qs)qs.onclick=()=>{const v=($('q')&&$('q').value||'').trim();
  if($('zip'))$('zip').value=/^\d{5}$/.test(v)?v:'';

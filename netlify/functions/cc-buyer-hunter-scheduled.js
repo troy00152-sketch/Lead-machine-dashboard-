@@ -1,0 +1,30 @@
+'use strict';
+/* Autonomous Buyer Hunter — Netlify Scheduled Function (Option B).
+   Schedule (netlify.toml): "0 12,13 * * *" UTC; in-code ET gate runs
+   only the 8:00 AM America/New_York fire, once per ET date (DST-safe).
+   Separate wrapper on purpose: scheduled functions have no public URL.
+   Gate: BUYER_HUNTER_LIVE='1' required (Troy's separate authorization);
+   closed = no fetch, no Blobs access, no spend. No send/trace code. */
+const lib = require('./cc-buyer-hunter-lib');
+
+async function runScheduled(event, deps = {}) {
+  const env = deps.env || process.env;
+  const headers = (event && event.headers) || {};
+  if (headers['x-nf-event'] !== 'schedule')
+    return { statusCode: 403, body: JSON.stringify({ error: 'Scheduled only' }) };
+  if (!lib.liveEnabled(env))
+    return { statusCode: 200, body: JSON.stringify({ ok: true, ran: false, reason: 'live_gate_closed' }) };
+  const now = deps.now || new Date();
+  const et = lib.etParts(now);
+  if (et.hour !== 8)
+    return { statusCode: 200, body: JSON.stringify({ ok: true, ran: false, reason: 'not_8am_et', et }) };
+  const store = deps.store || lib.blobStore(event);
+  const state = await lib.loadState(store);
+  if ((state.runs || []).some(r => r.dateET === et.date))
+    return { statusCode: 200, body: JSON.stringify({ ok: true, ran: false, reason: 'already_ran_today_et', et }) };
+  const run = await lib.runHunt(state, deps.fetchImpl || fetch, now);
+  await lib.saveState(store, state);
+  return { statusCode: 200, body: JSON.stringify({ ok: true, ran: true, run }) };
+}
+exports.handler = event => runScheduled(event);
+module.exports = { handler: exports.handler, runScheduled };
