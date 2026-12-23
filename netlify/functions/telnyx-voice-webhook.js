@@ -39,9 +39,9 @@
 // Signature verification: identical Ed25519 scheme to
 // telnyx-webhook.js ('telnyx-signature-ed25519' + 'telnyx-timestamp',
 // signed content "<timestamp>|<raw body>", TELNYX_PUBLIC_KEY base64).
-// Until the key is configured we log a warning and still process (the
-// store is internal-only; the API that reads it is lm_auth-gated) —
-// same pre-launch posture as the messaging webhook.
+// FAIL CLOSED (Dec 23, 2026): missing/malformed key or bad
+// signature = refused (503/400), nothing processed — same posture
+// as the messaging webhook. Never unverified.
 'use strict';
 
 const crypto = require('crypto');
@@ -2238,18 +2238,46 @@ async function applyCallEvent(evt, event) {
 }
 
 // ---- signature verification (Ed25519 — same as telnyx-webhook.js) ----
-function verifySignature(rawBody, headers) {
-  const pubB64 = process.env.TELNYX_PUBLIC_KEY;
-  if (!pubB64) return { configured: false, valid: true }; // see header note
-  const sigB64 = headers['telnyx-signature-ed25519'];
-  const ts = headers['telnyx-timestamp'];
+const TELNYX_TIMESTAMP_TOLERANCE_SEC = 300; // Telnyx-documented 5-min replay window
+function verifySignature(rawBody, headers, nowSec) {
+  // FAIL CLOSED (Dec 23, 2026 security): a missing or malformed
+  // TELNYX_PUBLIC_KEY must never mean "process unverified" — anyone
+  // who finds the URL could forge inbound texts / call events.
+  // Missing key -> configured:false, valid:false (handler answers
+  // 503, nothing is processed). Malformed key/signature -> invalid.
+  const pubB64 = String(process.env.TELNYX_PUBLIC_KEY || '').trim();
+  if (!pubB64) return { configured: false, valid: false };
+  const h = headers || {};
+  const sigB64 = h['telnyx-signature-ed25519'] || h['Telnyx-Signature-Ed25519'];
+  const ts = h['telnyx-timestamp'] || h['Telnyx-Timestamp'];
   if (!sigB64 || !ts) return { configured: true, valid: false };
+  // REPLAY FRESHNESS (Dec 23, 2026): a valid signature alone never
+  // expires — a captured payload could be re-POSTed forever. Telnyx
+  // signs at delivery (retries are immediate and re-signed) and its
+  // docs say reject telnyx-timestamp more than 5 minutes from the
+  // server clock. Non-numeric or out-of-window -> invalid (handler
+  // 400, nothing processed); fail-closed missing-key 503 unchanged.
+  // In-window duplicates still rely on applyEvent/applyCallEvent
+  // dedupe (message id / call-leg state) — this bounds replay to
+  // 5 minutes instead of forever.
+  const tsSec = /^\d+$/.test(String(ts).trim()) ? Number(ts) : NaN;
+  const now = Number.isFinite(nowSec) ? nowSec : Math.floor(Date.now() / 1000);
+  if (!Number.isFinite(tsSec) || Math.abs(now - tsSec) > TELNYX_TIMESTAMP_TOLERANCE_SEC) {
+    return { configured: true, valid: false, error: 'stale or malformed telnyx-timestamp (replay window)' };
+  }
   try {
     const rawKey = Buffer.from(pubB64, 'base64');
+    // A real Telnyx Ed25519 public key is exactly 32 bytes and
+    // round-trips through base64; anything else is a bad env value.
+    if (rawKey.length !== 32 || rawKey.toString('base64') !== pubB64) {
+      return { configured: true, valid: false, error: 'TELNYX_PUBLIC_KEY is not a 32-byte base64 Ed25519 key' };
+    }
+    const sig = Buffer.from(String(sigB64), 'base64');
+    if (sig.length !== 64) return { configured: true, valid: false };
+    // Wrap the raw 32-byte Ed25519 key in an SPKI DER envelope.
     const der = Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), rawKey]);
     const key = crypto.createPublicKey({ key: der, format: 'der', type: 'spki' });
     const data = Buffer.from(String(ts) + '|' + rawBody, 'utf8');
-    const sig = Buffer.from(sigB64, 'base64');
     return { configured: true, valid: crypto.verify(null, data, key, sig) };
   } catch (e) {
     return { configured: true, valid: false, error: String((e && e.message) || e) };
@@ -2269,8 +2297,11 @@ exports.handler = async (event) => {
 
     const sig = verifySignature(raw, event.headers || {});
     if (!sig.configured) {
-      console.warn('[telnyx-voice-webhook] TELNYX_PUBLIC_KEY not set — processing unverified webhook (pre-launch).');
-    } else if (!sig.valid) {
+      // Fail closed: no key configured = no webhook is trusted.
+      console.error('[telnyx-voice-webhook] TELNYX_PUBLIC_KEY not set — refusing unverified webhook (503). Set it in Netlify env.');
+      return respond(503, { error: 'Webhook signature verification not configured' });
+    }
+    if (!sig.valid) {
       return respond(400, { error: 'Invalid webhook signature' });
     }
 

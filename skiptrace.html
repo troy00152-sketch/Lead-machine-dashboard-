@@ -48,7 +48,7 @@ progress{width:100%;height:18px}
 <div class="card"><h3>Sources</h3><div id="sources"></div></div>
 <table><thead><tr><th>House</th><th>Property</th><th>Owner</th><th>Best number</th><th>Category</th><th>Conf.</th><th>Source / date</th><th>Eligibility</th></tr></thead>
 <tbody id="rows"></tbody></table>
-<script src="cc-imagery.js"></script>
+<script src="cc-imagery.js" defer></script>
 <script>
 const $=id=>document.getElementById(id);
 const CATS=['VERIFIED OWNER MOBILE','POSSIBLE OWNER MOBILE','MOBILE — OWNER NOT CONFIRMED','LANDLINE','DISCONNECTED','NO MATCH FOUND','NEEDS REVIEW'];
@@ -105,7 +105,7 @@ function renderStats(s){
   $('stats').innerHTML=items.map(([k,v])=>'<div class="card"><b>'+v+'</b><span>'+k+'</span></div>').join('');
 }
 async function refresh(){try{const d=await api('?action=stats');renderStats(d.stats);
-  $('sources').innerHTML=d.sources.map(s=>'<div>'+(s.enabled?'✅':'⛔')+' '+s.name+' — '+s.cost+'</div>').join('');
+  $('sources').innerHTML=d.sources.map(s=>'<div>'+(s.enabled?'✅':'⛔')+' '+esc(s.name)+' — '+esc(s.cost)+'</div>').join('');
  }catch(e){$('msg').textContent=e.message;}}
 $('importBtn').onclick=async()=>{
   const f=$('file').files[0];if(!f){$('msg').textContent='Pick a CSV first.';return;}
@@ -164,9 +164,9 @@ async function search(){
   try{const d=await api('?'+p);if(seq!==searchSeq)return;renderStats(d.stats);
     $('rows').innerHTML=d.records.map((r,i)=>{const ph=(r.phones||[])[0];
       return '<tr>'+picSlot(r,i)+'<td>'+esc(r.address)+'<br>'+esc(r.city)+', '+esc(r.state)+' '+esc(r.zip)+(r.parcel?'<br>APN '+esc(r.parcel):'')+'</td><td>'+esc(r.owner)+'</td><td>'+
-      (ph?ph.number+' ('+ph.type+')':'—')+'</td><td><span class="'+badge(r.status)+'">'+r.status+'</span></td><td>'+
-      (ph?ph.confidence+'%':'—')+'</td><td>'+(ph?ph.source+'<br>'+String(ph.discoveredAt).slice(0,10):r.source)+'</td><td>'+
-      (ph?ph.eligibility:'No number — trace via PropertyReach Core 60K, then import')+'</td></tr>';}).join('')
+      (ph?esc(ph.number)+' ('+esc(ph.type)+')':'—')+'</td><td><span class="'+badge(r.status)+'">'+esc(r.status)+'</span></td><td>'+
+      (ph?esc(ph.confidence)+'%':'—')+'</td><td>'+(ph?esc(ph.source)+'<br>'+esc(String(ph.discoveredAt||'').slice(0,10)):esc(r.source))+'</td><td>'+
+      (ph?esc(ph.eligibility):'No number — trace via PropertyReach Core 60K, then import')+'</td></tr>';}).join('')
       ||'<tr><td colspan="8">No stored properties match. Import a traced CSV first.</td></tr>';
     $('msg').textContent=d.total+' matching properties.';document.querySelectorAll('.house-pic').forEach(el=>picObserver?picObserver.observe(el):loadPic(el.id.replace('pic','')));
   }catch(e){if(seq===searchSeq)$('msg').textContent=e.message;}

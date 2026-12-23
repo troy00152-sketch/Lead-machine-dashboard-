@@ -142,24 +142,26 @@ function arcgisUrl(src, limit) {
   return src.endpoint.replace(/\/$/, '') + '/query?' + q.toString();
 }
 async function fetchAll(fetchImpl) {
-  const rows = [], perSource = {};
-  for (const src of HUNTER.SOURCES) {
-    if (rows.length >= CAPS.perRun) { perSource[src.id] = { skipped: 'run_cap_reached' }; continue; }
-    if (src.status.startsWith('blocked')) { perSource[src.id] = { skipped: 'source_blocked' }; continue; }
-    if (!src.saleFields) { perSource[src.id] = { skipped: 'proxy_only_not_a_purchase' }; continue; }
-    if (!ARCGIS[src.id]) { perSource[src.id] = { skipped: 'bulk_source_no_query_api' }; continue; }
+  /* Parallel (Dec 23, 2026 no-run audit): sequential 20s-timeout
+     fetches x3 queryable sources could exceed the 26s scheduled
+     timeout, killing the invocation before saveState — runs stayed
+     0 with no record. 7s/source in parallel bounds fetch at ~7s. */
+  const perSource = {};
+  const results = await Promise.all(HUNTER.SOURCES.map(async (src) => {
+    if (src.status.startsWith('blocked')) { perSource[src.id] = { skipped: 'source_blocked' }; return []; }
+    if (!src.saleFields) { perSource[src.id] = { skipped: 'proxy_only_not_a_purchase' }; return []; }
+    if (!ARCGIS[src.id]) { perSource[src.id] = { skipped: 'bulk_source_no_query_api' }; return []; }
     try {
-      const limit = Math.min(CAPS.perCounty, CAPS.perRun - rows.length);
-      const res = await fetchImpl(arcgisUrl(src, limit), { signal: AbortSignal.timeout(20000) });
+      const res = await fetchImpl(arcgisUrl(src, CAPS.perCounty), { signal: AbortSignal.timeout(7000) });
       if (!res.ok) throw new Error('http_' + res.status);
       const body = await res.json();
       if (body.error) throw new Error('arcgis_' + (body.error.code || 'error'));
-      const taken = (body.features || []).slice(0, limit).map(f => f.attributes || {});
-      taken.forEach(attrs => rows.push({ src: src.id, attrs }));
+      const taken = (body.features || []).slice(0, CAPS.perCounty).map(f => f.attributes || {});
       perSource[src.id] = { fetched: taken.length };
-    } catch (e) { perSource[src.id] = { error: String((e && e.message) || e) }; }
-  }
-  return { rows: rows.slice(0, CAPS.perRun), perSource };
+      return taken.map(attrs => ({ src: src.id, attrs }));
+    } catch (e) { perSource[src.id] = { error: String((e && e.message) || e) }; return []; }
+  }));
+  return { rows: results.flat().slice(0, CAPS.perRun), perSource };
 }
 
 /* One hunt over injected state+fetch (synthetic-testable, no I/O here). */
@@ -178,6 +180,14 @@ async function runHunt(state, fetchImpl, now) {
     stacked: gate.stackable.length, accepted: intake.accepted, duplicates: intake.duplicates,
     excludedBelowThreshold: gate.excluded.length, skipped, perSource,
     traced: 0, contacted: 0, spend: 0, send: false, at: (now || new Date()).toISOString() };
+  /* All queryable sources errored + zero rows = failed hunt, NOT a
+     completed day (Dec 23 audit): recording it consumed the ET date
+     via already_ran_today and vault/runs read as a silent no-run.
+     Leave state.runs untouched so the catch-up fire can retry. */
+  const queryable = Object.values(perSource).filter(v => v.fetched != null || v.error);
+  if (!rows.length && queryable.length && queryable.every(v => v.error)) {
+    return { ...run, failed: true, reason: 'all_sources_failed' };
+  }
   state.runs = state.runs || []; state.runs.push(run);
   return run;
 }

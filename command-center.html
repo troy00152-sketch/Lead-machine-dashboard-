@@ -333,7 +333,9 @@ a{color:var(--accent)}
       if (logoImg) {
         // Empty logo = neutral client: hide the img instead of leaving
         // Troy's hardcoded logo src visible on a stranger's subdomain.
-        if (cfg.logo) { logoImg.src = cfg.logo; logoImg.style.display = ''; }
+        if (cfg.logo) { /* sidebar shows <=200px: use the 600px variant of Troy's logo (325KB->50KB) */
+          logoImg.src = (cfg.logo === '/assets/dpb-logo.png') ? '/assets/dpb-logo-600.png' : cfg.logo;
+          logoImg.style.display = ''; }
         else { logoImg.style.display = 'none'; }
         logoImg.alt = name;
       }
@@ -392,7 +394,7 @@ a{color:var(--accent)}
 <body>
 
 <div class="cc-header">
-  <img id="ccBrandLogo" src="/assets/dpb-logo.png" alt="Direct Property Buyers" style="height:52px;width:auto;display:block;margin-bottom:8px">
+  <img id="ccBrandLogo" src="/assets/dpb-logo-600.png" width="600" height="200" decoding="async" alt="Direct Property Buyers" style="height:52px;width:auto;display:block;margin-bottom:8px">
   <h1>🎯 ACQUISITION <span>COMMAND CENTER</span></h1>
   <div class="sub">
     <span class="live-dot" id="liveDot" style="background:var(--muted);box-shadow:none"></span> <span id="liveLabel">Loading…</span>
@@ -571,12 +573,12 @@ a{color:var(--accent)}
   </div>
 </div>
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="assets/offer-math.js"></script>
-<script src="assets/buyer-match-score.js"></script>
-<script src="assets/listing-insights.js"></script>
-<script src="assets/sellability.js"></script>
-<script src="cc-imagery.js"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
+<script src="assets/offer-math.js" defer></script>
+<script src="assets/buyer-match-score.js" defer></script>
+<script src="assets/listing-insights.js" defer></script>
+<script src="assets/sellability.js" defer></script>
+<script src="cc-imagery.js" defer></script>
 <script>
 'use strict';
 /* ============ UTILITIES ============ */
@@ -2645,19 +2647,24 @@ async function ccGeminiFallback(addr, reason, subjFacts, listingNote, listed, fe
     const isLot=!!d.isLot;
     const rep=isLot?0:repairs;
     const approved=ccValuationApproved(d, listingNotFound===true && !listed);
-    const m=(approved&&d.arv>0)?calcMAO(d.arv,rep):{mao:null,lao:null}; /* canonical tier math every surface, no market calibration */
+    /* Dec 23 Screen rule, same as Comps tab + Conversations: labeled
+       Screen trio shows when real anchors (or appraised fallback)
+       exist; listed PASS / quarantine / zero-evidence show none.
+       Stamp/cache/offer stay approved-only below. */
+    const screenOk=!approved&&!listed&&!d.quarantineHold&&Number(d.arv)>0&&(((d.best3||[]).length>0)||d.ownedFallback);
+    const m=((approved||screenOk)&&d.arv>0)?calcMAO(d.arv,rep):{mao:null,lao:null}; /* canonical tier math every surface, no market calibration */
     const best=(d.best3||[]);
     let html='<div style="font-weight:800;margin-bottom:8px">✨ Gemini live-search fallback — LOW confidence, numbers to work off (not exact)</div>';
-    html+=approved?ccScreenDisclosureHtml(d,addr):ccHoldHtml();
+    html+=approved?ccScreenDisclosureHtml(d,addr):(screenOk?ccScreenDisclosureHtml(d,addr):ccHoldHtml());
     html+='<div style="font-size:12px;color:var(--muted);margin-bottom:8px">'+esc(addr)+' · basis: '+esc(d.basis||'renovated retail')+' · subject/distressed/fixer sales excluded from anchors'+(listingNote?' · '+esc(listingNote):'')+'</div>';
-    html+='<div style="font-size:12px;color:var(--muted);margin-bottom:8px">'+(approved?'Conservative ARV':'Valuation withheld')+' — '+(d.anchorCount!=null?d.anchorCount:best.length)+' retail anchor(s)'+(approved&&d.arvLow&&d.arvHigh?' · range '+fmtMoney(d.arvLow)+'–'+fmtMoney(d.arvHigh):'')+(approved&&d.priorArv?' · prior headline ARV '+fmtMoney(d.priorArv)+' (historical provenance only — not current verified evidence)':'')+(approved&&d.flaggedJump?' · ⚠️ raw read '+fmtMoney(d.rawArv)+' flagged >25% jump vs prior — conservative anchor ARV stands':'')+'</div>';
+    html+='<div style="font-size:12px;color:var(--muted);margin-bottom:8px">'+(approved?'Conservative ARV':(screenOk?'Screen ARV (NOT APPROVED) — low confidence, not stamped, do not quote/copy':'Valuation withheld'))+' — '+(d.anchorCount!=null?d.anchorCount:best.length)+' retail anchor(s)'+((approved||screenOk)&&d.arvLow&&d.arvHigh?' · range '+fmtMoney(d.arvLow)+'–'+fmtMoney(d.arvHigh):'')+(approved&&d.priorArv?' · prior headline ARV '+fmtMoney(d.priorArv)+' (historical provenance only — not current verified evidence)':'')+(approved&&d.flaggedJump?' · ⚠️ raw read '+fmtMoney(d.rawArv)+' flagged >25% jump vs prior — conservative anchor ARV stands':'')+'</div>';
     if(listed)html+='<div style="background:#3d0d0d;border:1px solid #ff4d4d;border-radius:10px;padding:12px;font-size:13px;font-weight:800;color:#ff8080;margin-bottom:12px">⛔ PASS — Listed — reference only, nothing stamped</div>';
     if(d.noAnchor)html+='<div style="background:#3d2b0d;border:1px solid #e6a200;border-radius:10px;padding:12px;font-size:13px;font-weight:800;color:#ffcf6e;margin-bottom:12px">⚠️ No retail anchors found even widened — nothing saved/stamped, headline keeps prior ARV. Hand-check before offering.</div>';
     if(best.length)html+='<div style="font-size:12px;color:var(--muted);margin-bottom:8px">'+best.map(function(c){return '⭐ '+esc(c.address||'—')+' · '+fmtMoney(c.amount)+(c.why?' · '+esc(approved?c.why:ccScrubDollars(c.why)):'');}).join('<br>')+'</div>';
     if(d.excluded&&d.excluded.length)html+='<div style="font-size:12px;color:#e6a200;margin-bottom:8px">⚠️ Excluded (never anchor): '+d.excluded.slice(0,4).map(function(c){return esc(c.address||'—')+(c.reason?' · '+esc(c.reason):'');}).join(' · ')+'</div>';
-    html+='<div class="calc-row"><div class="calc-box"><div class="k">'+(isLot?'Land value':'ARV')+' (LOW)</div><div class="v">'+(approved&&d.arv>0?fmtMoney(d.arv):'withheld — not approved')+'</div></div>'
-      +'<div class="calc-box"><div class="k">MAO</div><div class="v">'+(listed?'— PASS —':(m.mao>0?fmtMoney(m.mao):'— withheld'))+'</div></div>'
-      +'<div class="calc-box"><div class="k">LAO (70% of MAO)</div><div class="v">'+(listed?'— PASS —':(m.lao>0?fmtMoney(m.lao):'—'))+'</div></div></div>';
+    html+='<div class="calc-row"><div class="calc-box"><div class="k">'+(isLot?'Land value':(screenOk?'Screen ARV (NOT APPROVED)':'ARV'))+' (LOW)</div><div class="v">'+((approved||screenOk)&&d.arv>0?fmtMoney(d.arv):'withheld — not approved')+'</div></div>'
+      +'<div class="calc-box"><div class="k">'+(screenOk?'Screen MAO':'MAO')+'</div><div class="v">'+(listed?'— PASS —':(m.mao>0?fmtMoney(m.mao):'— withheld'))+'</div></div>'
+      +'<div class="calc-box"><div class="k">'+(screenOk?'Screen LAO':'LAO')+' (70% of MAO)</div><div class="v">'+(listed?'— PASS —':(m.lao>0?fmtMoney(m.lao):'—'))+'</div></div></div>';
     if(d.read)html+='<div style="font-size:12px;color:var(--muted);margin-top:8px">'+esc(approved?d.read:ccScrubDollars(d.read))+'</div>';
     out.innerHTML=html;
     if(approved && d.stampable===true && !d.doNotStamp && !(d.anchorCount!=null&&d.anchorCount<3)){ /* approved only: cache + dossier stamp */
@@ -2912,6 +2919,16 @@ function drawArvChart(comps,arv,isLot){
 /* ============ MAP ============ */
 let ccMap=null,ccMarkers=[];
 function initMap(){
+  /* CDN guard (Dec 23, 2026): Leaflet loads deferred from unpkg; if
+     that CDN is blocked/down, L is undefined and an unguarded L.map
+     throw here killed the rest of DOMContentLoaded (overview, alerts,
+     bell, buyer stat). Map is optional — degrade to a note, exactly
+     like index.html, and let every unrelated feature run. */
+  if(typeof L==='undefined'||!L||typeof L.map!=='function'){
+    var _mn=document.getElementById('ccMapNote');
+    if(_mn)_mn.textContent='Map needs an internet connection to load.';
+    return;
+  }
   // Dec 10, 2026 live miss (11:15 PM): the map opened at whole-world
   // zoom, pins cut off at the top, blank grey continent below. Two
   // Whatever pin or sizing moment produced it, the code allowed it:
@@ -3226,7 +3243,7 @@ let _ccDealMarkers=[];
 var _ccMapState=null,_ccGeoRunId=0;
 function ccRenderDealPins(){
   const note=document.getElementById('ccMapNote');
-  if(!ccMap||!_ccMapState)return;
+  if(!ccMap||!_ccMapState||typeof L==='undefined')return;
   var st=_ccMapState;
   _ccDealMarkers.forEach(function(m){ try{ccMap.removeLayer(m);}catch(e){} });
   _ccDealMarkers=[];
@@ -3291,7 +3308,7 @@ function updateMapPins(deals){
   }).catch(function(){});
 }
 function addMapPin(lat,lng,label){
-  if(!ccMap||!lat||!lng)return;
+  if(!ccMap||!lat||!lng||typeof L==='undefined')return;
   /* Dec 5, 2026 (item 26): never plot — and never CENTER the map on —
      coordinates outside the US. Bogus stored/geocoded coords (a name
      geocoded to Indonesia) must not move the map; the fresh-aerial link
@@ -3321,7 +3338,7 @@ async function loadAlerts(){
       });
     }
     if(!items.length){feed.innerHTML='<div class="empty">Nothing moving right now — appointments, replies and signed deals appear here.</div>';return;}
-    feed.innerHTML=items.slice(0,15).map(i=>'<div class="alert-item '+i.type+'"><span>'+i.icon+'</span> '+esc(i.text)+'<div class="time">'+esc(i.t)+'</div></div>').join('');
+    feed.innerHTML=items.slice(0,15).map(i=>'<div class="alert-item '+esc(i.type)+'"><span>'+esc(i.icon)+'</span> '+esc(i.text)+'<div class="time">'+esc(i.t)+'</div></div>').join('');
   }catch(e){
     feed.innerHTML='<div class="err">Could not load alerts.</div>';
   }
@@ -3334,7 +3351,9 @@ function tickClock(){
 }
 document.addEventListener('DOMContentLoaded',()=>{
   tickClock();setInterval(tickClock,30000);
-  initMap();
+  /* Belt-and-braces: even a partial/broken Leaflet must never stop
+     overview/alerts/bell/buyer-stat init below. */
+  try{ initMap(); }catch(e){ console.warn('initMap failed — continuing without map',e); }
   loadOverview();
   loadAlerts();
   loadCcBell();

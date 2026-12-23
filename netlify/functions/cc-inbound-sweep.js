@@ -92,7 +92,7 @@ const alerts = require('./cc-bot-alerts');
 const BOT_FIX_VERSION = alerts.BOT_FIX_VERSION;
 
 // ---- injectable voice actions (tests) ----
-const deps = { voiceLib: null, botRetryStores: null, optOutStores: null };
+const deps = { voiceLib: null, botRetryStores: null, optOutStores: null, botHook: null };
 function voiceLib() {
   return deps.voiceLib || voiceDefault;
 }
@@ -137,17 +137,30 @@ const BRIDGED_END_MS = 120 * 60 * 1000; // case (e): bridged this long
 // webhook enqueues inbound messages whose bot hook timed out, threw,
 // or returned unhandled (it still acks Telnyx 200, so no redelivery
 // ever comes and FIX D never fires). This step re-runs the hook for
-// each queued message. One entry per tick: a full bot round (LLM +
-// send) can take ~20s and a scheduled function gets 30s — the queue
-// drains one a minute, which is fast enough for a retry (the seller
-// waits minutes, not never). The hook itself dedupes on 'already
+// each queued message. The hook itself dedupes on 'already
 // evaluated', so a late first run that actually completed can never
 // double-reply; error trails are NOT decisions, so a failed run
 // stays queued. Entries that fail 3 times are dropped with a
 // 'bot-retry-exhausted' trail on the thread — never silently.
+//
+// Starvation fix (Dec 23, 2026 — Yusuf/Jasper rescue still unfired
+// at 8:39 AM with a healthy sweep): the drain used to take ONE
+// entry per tick in raw Blobs list order. Any backlog ahead of the
+// rescue entries starved them indefinitely — one hung entry burned
+// the whole tick (20s timeout), 3 ticks to exhaust, and list order
+// is not FIFO, so newer entries could jump the queue forever. Now:
+// up to 4 entries drain IN PARALLEL per tick (different threads;
+// same-thread entries stay sequential), rescue entries (after-hours
+// arrivals awaiting the 8 AM window) go FIRST, then oldest-first
+// (FIFO — nothing starves), each run keeps its 20s timeout (LLM
+// abort is 15s + send, so a shorter cap would burn attempts on
+// healthy slow runs), and no new run starts past the drain budget
+// so the tick tail cannot kill the rescue it already completed.
 const BOT_RETRY_STORE = 'cc-bot-retry-queue';
-const BOT_RETRY_MAX_PER_TICK = 1;
+const BOT_RETRY_MAX_PER_TICK = 4;
 const BOT_RETRY_PER_RUN_MS = 20000;
+const BOT_RETRY_DRAIN_BUDGET_MS = 8000; // stop STARTING runs past this (8s + 20s run cap < 30s tick)
+const BOT_RETRY_QUEUE_READ_CAP = 2000; // entries read to sort rescue/FIFO — was 300: a rescue entry listing past 300 was never read, so rescue-first sort could not save it (Dec 23 starvation audit)
 const BOT_RETRY_MAX_ATTEMPTS = 3;
 
 // Bounded await (same race pattern as telnyx-webhook withTimeout):
@@ -197,7 +210,12 @@ async function appendBotRetryExhausted(event, conv, entry) {
 }
 
 async function sweepBotRetries(event, opts) {
-  const botHook = require('./cc-bot-hook');
+  const o = opts || {};
+  const now = typeof o.now === 'number' ? o.now : Date.now();
+  const maxPerTick = o.maxPerTick || BOT_RETRY_MAX_PER_TICK;
+  const perRunMs = o.perRunMs || BOT_RETRY_PER_RUN_MS;
+  const budgetMs = o.budgetMs || BOT_RETRY_DRAIN_BUDGET_MS;
+  const botHook = deps.botHook || require('./cc-bot-hook');
   const q = botRetryQueueStore(event);
   const conv = botRetryConvStore(event);
   let keys = [];
@@ -208,63 +226,78 @@ async function sweepBotRetries(event, opts) {
   } catch (e) {
     return { checked: 0, retried: 0, dropped: 0, error: String((e && e.message) || e) };
   }
-  const summary = { checked: 0, retried: 0, dropped: 0, alreadyDecided: 0, exhausted: 0, errors: [] };
-  // Deep fix (Nov 30, 2026): '__heartbeat' is the sweep's own
-  // liveness key in this store, not a retry entry — never drain it.
-  for (const key of keys.filter((k) => !String(k).startsWith('__')).slice(0, BOT_RETRY_MAX_PER_TICK)) {
-    try {
-      const raw = await q.get(key);
-      if (!raw) { try { await q.delete(key); } catch (e) {} continue; }
+  const summary = { checked: 0, retried: 0, dropped: 0, alreadyDecided: 0, exhausted: 0, rescueDrained: 0, queued: 0, errors: [] };
+  // '__heartbeat' is the sweep's own liveness key — never drain it.
+  const queueKeys = keys.filter((k) => !String(k).startsWith('__'));
+  summary.queued = queueKeys.length;
+  // Read entries (parallel chunks) so the drain can order rescue-first
+  // then FIFO instead of raw list order — list order starved the
+  // Dec 23 8 AM rescue behind whatever backlog listed first.
+  const entries = [];
+  if (queueKeys.length > BOT_RETRY_QUEUE_READ_CAP) summary.queueTruncated = queueKeys.length - BOT_RETRY_QUEUE_READ_CAP;
+  const readKeys = queueKeys.slice(0, BOT_RETRY_QUEUE_READ_CAP);
+  for (let i = 0; i < readKeys.length; i += 25) {
+    const chunk = readKeys.slice(i, i + 25);
+    const raws = await Promise.all(chunk.map(async (key) => {
+      try { return await q.get(key); } catch (e) { return null; }
+    }));
+    chunk.forEach((key, j) => {
+      const raw = raws[j];
+      if (!raw) { entries.push({ queueKey: key, entry: null }); return; }
       let entry = null;
-      try { entry = JSON.parse(raw); } catch (e) { entry = null; }
+      try { entry = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (e) { entry = null; }
+      entries.push({ queueKey: key, entry });
+    });
+  }
+  const isRescue = (entry) => !!(entry && (entry.rescue === true || rescueWindowAt(entry.at || 0, now)));
+  entries.sort((a, b) => {
+    const ra = isRescue(a.entry) ? 0 : 1, rb = isRescue(b.entry) ? 0 : 1;
+    if (ra !== rb) return ra - rb;
+    const ta = (a.entry && (a.entry.enqueuedAt || a.entry.at)) || 0;
+    const tb = (b.entry && (b.entry.enqueuedAt || b.entry.at)) || 0;
+    return ta - tb;
+  });
+  const startedAt = Date.now();
+  async function processEntry(queueKey, entry) {
+    try {
       if (!entry || !entry.key || !entry.messageId) {
-        try { await q.delete(key); } catch (e) {}
+        try { await q.delete(queueKey); } catch (e) {}
         summary.dropped += 1;
-        continue;
+        return;
       }
       summary.checked += 1;
+      if (isRescue(entry)) summary.rescueDrained += 1;
       const msg = { id: entry.messageId, body: entry.body || '', at: entry.at || 0, from: entry.from || '', to: entry.to || '' };
-      // Already decided (the late first run completed after all)?
-      // Drop the queue entry without re-running the bot.
       let thread = null;
       try { thread = await conv.get(entry.key, { type: 'json' }); } catch (e) { thread = null; }
       if (thread && botHook.hasBotDecisionFor(thread, msg)) {
-        try { await q.delete(key); } catch (e) {}
+        try { await q.delete(queueKey); } catch (e) {}
         summary.dropped += 1; summary.alreadyDecided += 1;
-        continue;
+        return;
       }
-      const timed = await withTimeout(botHook.processInbound(entry.key, event, msg), BOT_RETRY_PER_RUN_MS);
+      const timed = await withTimeout(botHook.processInbound(entry.key, event, msg), perRunMs);
       if (timed.timedOut) {
-        // The in-flight run may still complete and log its own
-        // decision — leave the entry queued; the next tick's
-        // pre-check drops it if a decision landed.
         entry.attempts = (entry.attempts || 0) + 1;
-        entry.lastError = 'bot hook timed out after ' + BOT_RETRY_PER_RUN_MS + 'ms';
+        entry.lastError = 'bot hook timed out after ' + perRunMs + 'ms';
         if (entry.attempts >= BOT_RETRY_MAX_ATTEMPTS) {
-          try { await q.delete(key); } catch (e) {}
+          try { await q.delete(queueKey); } catch (e) {}
           summary.dropped += 1; summary.exhausted += 1;
           await appendBotRetryExhausted(event, conv, entry);
         } else {
-          try { await q.set(key, JSON.stringify(entry)); } catch (e) {}
+          try { await q.set(queueKey, JSON.stringify(entry)); } catch (e) {}
         }
-        continue;
+        return;
       }
       if (timed.error) throw timed.error;
       const res = timed.value || {};
-      // After-hours deferral (Dec 23, 2026): not a decision and not a
-      // failure — never burn attempts or write an exhausted trail for
-      // it (that trail would block the 8 AM rescue). Drop the queue
-      // entry; sweepUnevaluatedInbounds re-enqueues when the window
-      // opens.
+      // After-hours deferral (Dec 23, 2026): not a decision, not a
+      // failure — drop the queue entry; the unevaluated scan
+      // re-enqueues (rescue-flagged) when the window opens.
       if (res.action === 'bot-local' && res.outcome === 'after-hours') {
-        try { await q.delete(key); } catch (e) {}
+        try { await q.delete(queueKey); } catch (e) {}
         summary.dropped += 1; summary.deferred = (summary.deferred || 0) + 1;
-        continue;
+        return;
       }
-      // Ground truth is the thread: a decision now exists (or a reply
-      // was sent)? The result action is only a fallback when the
-      // fresh read fails — and 'bot-error' / 'opt-out-seal-failed'
-      // outcomes are NOT decisions, so they stay queued.
       let fresh = null;
       try { fresh = await conv.get(entry.key, { type: 'json' }); } catch (e) { fresh = null; }
       const decidedByResult = res && res.handled && (
@@ -273,32 +306,43 @@ async function sweepBotRetries(event, opts) {
         || res.action === 'skipped-sealed'
         || res.action === 'log-only'
         || res.action === 'bot-actions'
-        // 'bot-local' is a decision only when its outcome is one:
-        // 'generation-failed' / 'error' outcomes are failures, not
-        // decisions — judge them by the SAME rule hasBotDecisionFor
-        // uses (isBotDecisionEntry), never by a hardcoded list.
         || (res.action === 'bot-local' && botHook.isBotDecisionEntry({ type: 'bot-local', decision: 'bot-local: ' + (res.outcome || '') }))
       );
       const decided = (fresh && botHook.hasBotDecisionFor(fresh, msg)) || decidedByResult;
       if (decided) {
-        try { await q.delete(key); } catch (e) {}
+        try { await q.delete(queueKey); } catch (e) {}
         summary.dropped += 1; summary.retried += 1;
-        continue;
+        return;
       }
-      // Still no decision — keep queued, count the attempt.
       entry.attempts = (entry.attempts || 0) + 1;
       entry.lastError = (res && (res.reason || res.error)) || 'no bot decision';
       if (entry.attempts >= BOT_RETRY_MAX_ATTEMPTS) {
-        try { await q.delete(key); } catch (e) {}
+        try { await q.delete(queueKey); } catch (e) {}
         summary.dropped += 1; summary.exhausted += 1;
         await appendBotRetryExhausted(event, conv, entry);
       } else {
-        try { await q.set(key, JSON.stringify(entry)); } catch (e) {}
+        try { await q.set(queueKey, JSON.stringify(entry)); } catch (e) {}
       }
     } catch (e) {
-      summary.errors.push(key + ': ' + String((e && e.message) || e));
+      summary.errors.push(queueKey + ': ' + String((e && e.message) || e));
     }
   }
+  // Drain up to maxPerTick entries in parallel; entries for the same
+  // thread run sequentially inside their group so botLog writes for
+  // one thread never race. No group starts past the drain budget.
+  const picked = entries.slice(0, maxPerTick);
+  const groups = new Map();
+  for (const item of picked) {
+    const gk = (item.entry && item.entry.key) || item.queueKey;
+    if (!groups.has(gk)) groups.set(gk, []);
+    groups.get(gk).push(item);
+  }
+  await Promise.all([...groups.values()].map(async (group) => {
+    for (const item of group) {
+      if (Date.now() - startedAt > budgetMs) { summary.budgetSkipped = (summary.budgetSkipped || 0) + 1; continue; }
+      await processEntry(item.queueKey, item.entry);
+    }
+  }));
   return summary;
 }
 
@@ -338,13 +382,21 @@ function etParts(ms) {
   const get = (t) => { const x = parts.find((y) => y.type === t); return x ? x.value : ''; };
   return { weekday: get('weekday'), date: get('year') + '-' + get('month') + '-' + get('day'), hour: parseInt(get('hour'), 10) % 24 };
 }
-function preHoursRescueEligible(thread, m, now) {
-  const np = etParts(now); const mp = etParts(m.at || 0);
-  if (!(np.hour >= 8 && np.hour < 21)) return false; // reply window, Sunday included
+// True when `at` fell in the after-hours stretch before the reply
+// window containing `now` (before 8 AM same ET day, or 9 PM+ the
+// previous ET evening) and the window is currently open. Shared by
+// rescue eligibility, scan ordering, and drain priority so an
+// already-queued rescue entry jumps the drain even if it was
+// enqueued before the rescue flag existed.
+function rescueWindowAt(at, now) {
+  if (!at) return false;
+  const np = etParts(now); const mp = etParts(at);
+  if (!(np.hour >= 8 && np.hour < 21)) return false;
   const dayDiff = Math.round((Date.parse(np.date + 'T12:00:00Z') - Date.parse(mp.date + 'T12:00:00Z')) / 86400000);
-  const preHoursSameDay = dayDiff === 0 && mp.hour < 8;
-  const afterHoursPrevEvening = dayDiff === 1 && mp.hour >= 21;
-  if (!preHoursSameDay && !afterHoursPrevEvening) return false;
+  return (dayDiff === 0 && mp.hour < 8) || (dayDiff === 1 && mp.hour >= 21);
+}
+function preHoursRescueEligible(thread, m, now) {
+  if (!rescueWindowAt(m.at || 0, now)) return false;
   const msgs = Array.isArray(thread.messages) ? thread.messages : [];
   if (msgs.some((x) => x && x.dir === 'out' && (x.at || 0) > (m.at || 0))) return false;
   if (msgs.some((x) => x && x.dir === 'in' && (x.at || 0) > (m.at || 0))) return false; // latest inbound only
@@ -358,7 +410,7 @@ function preHoursRescueEligible(thread, m, now) {
   return decisions.every((e) => /after-hours/i.test(String(e.decision || '')));
 }
 const UNEVALUATED_MAX_THREADS = 50;
-const UNEVALUATED_MAX_ENQUEUE = 2;
+const UNEVALUATED_MAX_ENQUEUE = 8; // was 2: rescue + fresh shared 2 slots/tick and starved (Dec 23)
 
 async function sweepUnevaluatedInbounds(event, opts) {
   const o = opts || {};
@@ -390,12 +442,34 @@ async function sweepUnevaluatedInbounds(event, opts) {
     // 24h in-hours lookback: a 9 PM inbound must still be visible
     // through the whole next reply window if ticks/enqueues lag.
     .filter((k) => ((threads[k] || {}).lastAt || 0) > now - ((etParts(now).hour >= 8 && etParts(now).hour < 21) ? 24 * 60 * 60 * 1000 : UNEVALUATED_MAX_AGE_MS))
-    .sort((a, b) => (((threads[b] || {}).lastAt || 0) - ((threads[a] || {}).lastAt || 0)))
+    // Rescue first (Dec 23 starvation fix): recent-first ordering
+    // pushed last night's rescue threads out of the 50-thread scan
+    // cap behind morning activity, so they were never even scanned.
+    // After-hours-window threads scan first, oldest first; the rest
+    // stay most-recent-first.
+    .sort((a, b) => {
+      const la = (threads[a] || {}).lastAt || 0, lb = (threads[b] || {}).lastAt || 0;
+      const ra = rescueWindowAt(la, now) ? 0 : 1, rb = rescueWindowAt(lb, now) ? 0 : 1;
+      if (ra !== rb) return ra - rb;
+      return ra === 0 ? la - lb : lb - la;
+    })
     .slice(0, UNEVALUATED_MAX_THREADS);
+  // Prefetch thread reads in parallel chunks (Dec 23 starvation
+  // audit): 50 sequential Blobs reads ahead of the drain could eat
+  // the tick budget so the drain never ran. Order preserved; the
+  // enqueue loop below is unchanged.
+  const prefetched = new Map();
+  for (let i = 0; i < keys.length; i += 10) {
+    const chunk = keys.slice(i, i + 10);
+    const vals = await Promise.all(chunk.map(async (k) => {
+      try { return await conv.get(k, { type: 'json' }); } catch (e) { return null; }
+    }));
+    chunk.forEach((k, j) => prefetched.set(k, vals[j]));
+  }
   for (const key of keys) {
     if (summary.enqueued >= UNEVALUATED_MAX_ENQUEUE) break;
     try {
-      const thread = await conv.get(key, { type: 'json' });
+      const thread = prefetched.get(key);
       if (!thread || !Array.isArray(thread.messages)) continue;
       summary.scanned += 1;
       for (const m of thread.messages) {
@@ -415,6 +489,7 @@ async function sweepUnevaluatedInbounds(event, opts) {
           to: m.to || '',
           at,
           attempts: 0,
+          rescue: extended || undefined,
           enqueuedAt: now,
           lastError: 'sweep found unevaluated inbound (webhook never ran the hook or the enqueue failed)',
         };
@@ -439,6 +514,7 @@ async function sweepUnevaluatedInbounds(event, opts) {
         } catch (e) { /* trail is best-effort; the queue entry is the retry */ }
         summary.found += 1;
         summary.enqueued += 1;
+        if (extended) summary.rescueEnqueued = (summary.rescueEnqueued || 0) + 1;
       }
     } catch (e) {
       summary.errors.push(key + ': ' + String((e && e.message) || e));
@@ -1422,6 +1498,33 @@ async function sweep(event, opts) {
     await alerts.writeSweepHeartbeat(event, { phase: 'voice-done', ...summary });
   } catch (e) { /* heartbeat never fails a tick */ }
   console.log('[cc-inbound-sweep] voice section:', JSON.stringify(summary));
+  // Rescue priority (Dec 23, 2026 starvation fix): the unevaluated
+  // scan + bot retry drain run IMMEDIATELY after the voice rescue,
+  // before watchdog/reconcile/index-repair/HL-drain/opt-out. Those
+  // background sections used to run first and could eat the 30s tick
+  // budget, so a healthy-looking sweep never reached the 8 AM rescue
+  // (Yusuf/Jasper still unanswered at 8:39 AM). Background sections
+  // are fail-soft and catch up next tick; a waiting seller cannot.
+  // Unevaluated-inbound scan (Nov 30, 2026 deep fix): the safety net
+  // for the webhook itself — see sweepUnevaluatedInbounds. Runs
+  // BEFORE the retry drain so a freshly enqueued message can be
+  // retried by the same tick when the drain has capacity.
+  try {
+    summary.unevaluated = await sweepUnevaluatedInbounds(event, { now });
+  } catch (e) {
+    summary.unevaluatedError = String((e && e.message) || e);
+  }
+  // Bot retry drain (Nov 30, 2026 — Sean Pumphrey root-cause fix):
+  // the webhook enqueues inbound messages whose bot hook timed out,
+  // threw, or returned unhandled. Same fail-soft pattern as the
+  // watchdog and the drains above: a drain failure is reported on
+  // the summary and must never fail the sweep response (the voice
+  // safety net above is the priority).
+  try {
+    summary.botRetry = await sweepBotRetries(event, { now });
+  } catch (e) {
+    summary.botRetryError = String((e && e.message) || e);
+  }
   // Watchdog (stuck-call + unanswered-inbound flags) runs after every
   // sweep, FAIL-SOFT — the sweep already runs 1/min, so this wires
   // the watchdog with no new schedule, no new secret, no new cron
@@ -1498,26 +1601,6 @@ async function sweep(event, opts) {
     summary.hlSyncQueue = await hlSyncQueue.drainQueue(event, { now, maxPerSweep: 1, entryTimeoutMs: 5000 });
   } catch (e) {
     summary.hlSyncQueueError = String((e && e.message) || e);
-  }
-  // Unevaluated-inbound scan (Nov 30, 2026 deep fix): the safety net
-  // for the webhook itself — see sweepUnevaluatedInbounds. Runs
-  // BEFORE the retry drain so a freshly enqueued message can be
-  // retried by the same tick when the drain has capacity.
-  try {
-    summary.unevaluated = await sweepUnevaluatedInbounds(event, { now });
-  } catch (e) {
-    summary.unevaluatedError = String((e && e.message) || e);
-  }
-  // Bot retry drain (Nov 30, 2026 — Sean Pumphrey root-cause fix):
-  // the webhook enqueues inbound messages whose bot hook timed out,
-  // threw, or returned unhandled. Same fail-soft pattern as the
-  // watchdog and the drains above: a drain failure is reported on
-  // the summary and must never fail the sweep response (the voice
-  // safety net above is the priority).
-  try {
-    summary.botRetry = await sweepBotRetries(event, { now });
-  } catch (e) {
-    summary.botRetryError = String((e && e.message) || e);
   }
   // F-5 opt-out sweep (Nov 30, 2026): the CC-thread equivalent of
   // playbook-system/optout-sweep.py — scans new inbound SMS since
@@ -1611,6 +1694,8 @@ exports._test = {
   sweepBotRetries,
   sweepUnevaluatedInbounds,
   preHoursRescueEligible,
+  rescueWindowAt,
+  constants: { BOT_RETRY_MAX_PER_TICK, BOT_RETRY_PER_RUN_MS, BOT_RETRY_DRAIN_BUDGET_MS, UNEVALUATED_MAX_ENQUEUE, UNEVALUATED_MAX_THREADS },
   etParts,
   sweepOptOuts,
   repairConversationIndex,
@@ -1624,6 +1709,9 @@ exports._test = {
   setBotRetryStores(s) {
     deps.botRetryStores = s || null;
   },
+  setBotHook(h) {
+    deps.botHook = h || null;
+  },
   // Test-only opt-out stores: {conversations, enrollments, state} mem
   // stores (null restores the real Blobs stores).
   setOptOutStores(s) {
@@ -1633,6 +1721,7 @@ exports._test = {
     deps.voiceLib = null;
     deps.botRetryStores = null;
     deps.optOutStores = null;
+    deps.botHook = null;
   },
 };
 

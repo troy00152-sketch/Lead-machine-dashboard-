@@ -16,7 +16,7 @@
   var current = null; // { leadId, contactId, templates, envelope, fieldsCheck }
 
   function esc(s) {
-    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
   function money(v) {
     var raw = String(v == null ? '' : v).replace(/[$,\s]/g, '');

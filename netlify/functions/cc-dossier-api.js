@@ -234,6 +234,10 @@ async function dealRoomEvents(address, event, collect) {
       if (collect) {
         if (!collect.numbers) collect.numbers = {};
         if (d.askingPrice) collect.numbers.asking = d.askingPrice;
+        // Server-stored contract price (deal room) feeds the brief
+        // $10-15K floor flag; client brief numbers stay ignored (r13),
+        // so without this the flag could never fire.
+        if (Number(d.contractPrice) > 0) collect.numbers.contractPrice = Number(d.contractPrice);
         // Deal-room ARV is stored/manual reference — withheld from
         // every response unless fresh server evidence approves it.
         if (d.arv) {
@@ -246,12 +250,19 @@ async function dealRoomEvents(address, event, collect) {
             collect.numbers.stampable = true;
             collect.numbers.pricingEvidence = d.pricingEvidence;
             collect.numbers.pricingProvenance = d.pricingEvidence.provenance;
+            // Evidence repairs are the verified input the trio was
+            // computed on — surface them (brief/Deal Sheet) instead
+            // of leaving repairs blank when estRepairs is absent.
+            if (Number(d.pricingEvidence.repairs) >= 0) {
+              collect.numbers.repairs = Number(d.pricingEvidence.repairs);
+              collect.numbers.repairsSource = 'Repairs input on verified run';
+            }
           } else {
             collect.numbers.pricingWithheld = true;
             collect.numbers.requalificationRequired = true;
           }
         }
-        if (d.estRepairs) { collect.numbers.repairs = d.estRepairs; collect.numbers.repairsSource = 'Deal-room repairs (stored)'; }
+        if (d.estRepairs && collect.numbers.repairs == null) { collect.numbers.repairs = d.estRepairs; collect.numbers.repairsSource = 'Deal-room repairs (stored)'; }
       }
       const offers = await readJson(s, 'deal:' + id + ':offers');
       for (const o of Array.isArray(offers) ? offers : []) {

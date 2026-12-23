@@ -8,6 +8,7 @@
 
 const LEADS = window.OFFER_FLOW_LEADS || [];
 const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = (n) => (n == null ? '—' : '$' + Math.round(n).toLocaleString('en-US'));
 let current = 0;
 
@@ -24,10 +25,10 @@ function scoreRing(score) {
 function renderRail() {
   $('rail').innerHTML = LEADS.map((l, i) => `
     <div class="of-lead ${i === current ? 'active' : ''}" onclick="selectLead(${i})">
-      <div class="addr">${l.street}<br><span style="color:var(--dim);font-size:12.5px">Indianapolis, IN ${l.zip}</span></div>
+      <div class="addr">${esc(l.street)}<br><span style="color:var(--dim);font-size:12.5px">Indianapolis, IN ${esc(l.zip)}</span></div>
       <div class="meta">
         <span class="arv">ARV <b>${money(l.crm.arv)}</b></span>
-        <span class="score-chip" title="Seller score (evidence-based)">${l.seller_score ? l.seller_score.score : '—'}</span>
+        <span class="score-chip" title="Seller score (evidence-based)">${l.seller_score ? esc(l.seller_score.score) : '—'}</span>
       </div>
       <div class="meta"><span class="arv">Offer (LAO) <b style="color:var(--gold2)">${money(l.crm.lao)}</b></span></div>
     </div>`).join('');
@@ -36,9 +37,9 @@ function renderRail() {
 function factorHtml(f) {
   const pct = f.max ? Math.round((f.points / f.max) * 100) : 0;
   return `<div class="factor">
-    <div class="row"><span>${f.factor.replace(/_/g, ' ')}</span><span class="pts">${f.points} / ${f.max}</span></div>
+    <div class="row"><span>${esc(String(f.factor||'').replace(/_/g, ' '))}</span><span class="pts">${esc(f.points)} / ${esc(f.max)}</span></div>
     <div class="bar"><i style="width:${pct}%"></i></div>
-    <div class="ev">${f.evidence}</div>
+    <div class="ev">${esc(f.evidence)}</div>
   </div>`;
 }
 
@@ -47,13 +48,13 @@ function renderLead() {
   if (!l) return;
   const s = l.subject || {};
   const facts = [
-    s.beds != null ? `<span class="chip"><b>${s.beds}</b> bd</span>` : '',
-    s.baths != null ? `<span class="chip"><b>${s.baths}</b> ba</span>` : '',
+    s.beds != null ? `<span class="chip"><b>${esc(s.beds)}</b> bd</span>` : '',
+    s.baths != null ? `<span class="chip"><b>${esc(s.baths)}</b> ba</span>` : '',
     s.sqft ? `<span class="chip"><b>${Number(s.sqft).toLocaleString()}</b> sqft</span>` : '',
-    s.year_built ? `<span class="chip">built <b>${s.year_built}</b></span>` : '',
-    `<span class="chip">owner <b>${l.owner_name}</b></span>`,
+    s.year_built ? `<span class="chip">built <b>${esc(s.year_built)}</b></span>` : '',
+    `<span class="chip">owner <b>${esc(l.owner_name)}</b></span>`,
   ].join('');
-  $('head').innerHTML = `<h1>${l.address}</h1>
+  $('head').innerHTML = `<h1>${esc(l.address)}</h1>
     <div class="sub">One screen: the price, the comps behind it, and the offer — no hopping between pages.</div>
     <div class="chips">${facts}</div>`;
 
@@ -61,7 +62,7 @@ function renderLead() {
   $('banner').className = 'banner ' + (verified ? 'green' : 'amber');
   $('banner').innerHTML = verified
     ? `<span>✅</span><span><b>Listing verified — not listed.</b> The listed-first check cleared this lead; offers are unlocked.</span>`
-    : `<span>🔒</span><span><b>Listing unverified — offers locked.</b> ${l.listing.detail}</span>`;
+    : `<span>🔒</span><span><b>Listing unverified — offers locked.</b> ${esc(l.listing.detail)}</span>`;
 
   const sc = l.scenarios;
   const scenRow = (name, label) => `
@@ -80,26 +81,26 @@ function renderLead() {
     <table><tr><th>Scenario</th><th class="num">Repairs</th><th class="num">MAO</th><th class="num">LAO</th></tr>
       ${scenRow('light', 'Light')}${scenRow('medium', 'Medium')}${scenRow('heavy', 'Heavy')}
     </table>
-    <div class="src">Multiplier ${(l.multiplier * 100).toFixed(1)}% (tier ${(l.tier * 100).toFixed(1)}%, Indianapolis calibration applied — calibration only lowers). Source: ${l.crm.source}.</div>`;
+    <div class="src">Multiplier ${(l.multiplier * 100).toFixed(1)}% (tier ${(l.tier * 100).toFixed(1)}%, Indianapolis calibration applied — calibration only lowers). Source: ${esc(l.crm.source)}.</div>`;
 
   const ss = l.seller_score;
   $('scoreCard').innerHTML = `<h2>Seller score — evidence, not a black box</h2>` + (ss ? `
     <div class="score-wrap">
-      <div class="score-ring">${scoreRing(ss.score)}<div class="n"><b>${ss.score}</b><span>/ 100</span></div></div>
-      <div><div style="font-size:15px;font-weight:700">Confidence ${ss.confidence_pct}%</div>
+      <div class="score-ring">${scoreRing(ss.score)}<div class="n"><b>${esc(ss.score)}</b><span>/ 100</span></div></div>
+      <div><div style="font-size:15px;font-weight:700">Confidence ${esc(ss.confidence_pct)}%</div>
       <div class="src" style="margin-top:4px">Share of factors with real data behind them. Missing data lowers confidence — it never fakes points.</div></div>
     </div>
     <div style="margin-top:8px">${ss.factors.map(factorHtml).join('')}</div>`
     : '<div class="src">No score computed for this lead yet.</div>');
 
   const compRows = l.comps_of_record.map((c) => `
-    <tr><td>${c.address}</td><td class="num">${money(c.amount)}</td><td style="color:var(--dim)">${c.detail}</td></tr>`).join('');
+    <tr><td>${esc(c.address)}</td><td class="num">${money(c.amount)}</td><td style="color:var(--dim)">${esc(c.detail)}</td></tr>`).join('');
   const avg = l.comps_of_record.length
     ? Math.round(l.comps_of_record.reduce((a, c) => a + c.amount, 0) / l.comps_of_record.length) : null;
   const eng = l.engine_recheck;
   const engHtml = eng ? `<div class="src" style="border-top:1px solid var(--line);padding-top:10px">
       <b style="color:var(--txt)">Engine re-check (independent second run):</b>
-      status ${eng.status}${eng.arv ? `, ARV ${money(eng.arv)}` : ' — no ARV (insufficient usable comps in that feed)'}.
+      status ${esc(eng.status)}${eng.arv ? `, ARV ${money(eng.arv)}` : ' — no ARV (insufficient usable comps in that feed)'}.
       A re-check is shown for transparency; it never blends into the price of record.</div>` : '';
   $('compsCard').innerHTML = `<h2>Comps behind the ARV</h2>
     <table><tr><th>Sold comp</th><th class="num">Sale price</th><th>Detail</th></tr>${compRows}</table>
@@ -109,7 +110,7 @@ function renderLead() {
   $('actionsCard').innerHTML = `<h2>Fire the offer</h2>
     <div class="actions">
       <button class="btn btn-gold" onclick="openLoiSheet()">✉️ Send LOI — ${money(l.crm.lao)}</button>
-      <button class="btn btn-ghost" onclick="window.open('${l.loi_file}','_blank')">Preview the letter</button>
+      <button class="btn btn-ghost" onclick="window.open('${esc(l.loi_file)}','_blank')">Preview the letter</button>
       ${verified ? '' : '<span class="lock-note">Locked until the listing check verifies.</span>'}
     </div>
     <div class="src">The LOI carries the opening offer (LAO) — the number on the lead. It sends through the
@@ -124,13 +125,13 @@ function openLoiSheet() {
   const verified = l.listing && l.listing.verified === true;
   $('loiBody').innerHTML = `
     <div class="kv">
-      <span class="k">To</span><span>${l.owner_name} (owner of record)</span>
-      <span class="k">Property</span><span>${l.address}</span>
+      <span class="k">To</span><span>${esc(l.owner_name)} (owner of record)</span>
+      <span class="k">Property</span><span>${esc(l.address)}</span>
       <span class="k">Offer on letter</span><span><b>${money(l.crm.lao)}</b> — the LAO on the CRM contact</span>
       <span class="k">Channel</span><span>PostGrid letter · MAIL_MODE test</span>
       <span class="k">Listing check</span><span>${verified ? 'Verified — not listed' : 'UNVERIFIED'}</span>
     </div>
-    <iframe src="${l.loi_file}" title="LOI preview"></iframe>
+    <iframe src="${esc(l.loi_file)}" title="LOI preview"></iframe>
     <div class="actions">
       <button class="btn btn-gold" ${verified ? '' : 'disabled'} onclick="sendLoi()">Send LOI (test mode)</button>
       ${verified ? '' : '<span class="lock-note">🔒 Send stays locked: the listed-first check has not verified this lead. An unverified status is never treated as cleared.</span>'}

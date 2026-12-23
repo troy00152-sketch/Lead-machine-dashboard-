@@ -556,7 +556,7 @@
     if (img.createdAt) meta.push(esc(fmtDate(img.createdAt)));
     return '<div style="border:1px solid rgba(255,122,26,.2);border-radius:12px;padding:12px;margin-bottom:12px">' +
       badge +
-      (src ? '<div style="margin-top:10px"><img src="' + esc(src) + '" alt="Generated image" style="width:100%;border-radius:10px;display:block"></div>' : '<p class="empty">Image link expired — generate it again.</p>') +
+      (src ? '<div style="margin-top:10px"><img loading="lazy" decoding="async" src="' + esc(src) + '" alt="Generated image" style="width:100%;border-radius:10px;display:block"></div>' : '<p class="empty">Image link expired — generate it again.</p>') +
       (img.prompt ? '<p style="font-size:13px;margin-top:8px">' + esc(img.prompt) + '</p>' : '') +
       '<p style="color:var(--muted);font-size:12px;margin-top:6px">' + meta.join(' · ') + '</p></div>';
   }

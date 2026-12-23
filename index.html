@@ -6,29 +6,29 @@
 <meta name="color-scheme" content="dark" />
 <link rel="icon" href="data:," />
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
-<script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
-<script src="assets/offer-math.js"></script>
-<script src="assets/property-intelligence.js"></script>
-<script src="assets/sellability.js"></script>
-<script src="assets/listing-insights.js"></script>
-<script src="assets/property-detail-view.js"></script>
-<script src="assets/comps-self-audit.js"></script>
-<script src="assets/buyer-match-score.js"></script>
-<script src="assets/buyer-map-data.js"></script>
-<script src="assets/buyer-map.js"></script>
-<script src="assets/buyer-detail.js"></script>
-<script src="assets/buyer-contact-actions.js"></script>
-<script src="assets/cc-buyer-blast-optin.js"></script>
-<script src="assets/buyer-portfolio-data.js"></script>
-<script src="assets/buyer-portfolio.js"></script>
-<script src="assets/mail.js"></script>
-<script src="assets/esign.js"></script>
+<script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js" defer></script>
+<script src="assets/offer-math.js" defer></script>
+<script src="assets/property-intelligence.js" defer></script>
+<script src="assets/sellability.js" defer></script>
+<script src="assets/listing-insights.js" defer></script>
+<script src="assets/property-detail-view.js" defer></script>
+<script src="assets/comps-self-audit.js" defer></script>
+<script src="assets/buyer-match-score.js" defer></script>
+<!-- buyer-map-data.js (280KB) lazy-loads on first buyer/portfolio map open (Dec 23, 2026 perf resume) -->
+<script src="assets/buyer-map.js" defer></script>
+<script src="assets/buyer-detail.js" defer></script>
+<script src="assets/buyer-contact-actions.js" defer></script>
+<script src="assets/cc-buyer-blast-optin.js" defer></script>
+<!-- buyer-portfolio-data.js (13.2MB) lazy-loads on first portfolio/detail open (Dec 23, 2026 perf) -->
+<script src="assets/buyer-portfolio.js" defer></script>
+<script src="assets/mail.js" defer></script>
+<script src="assets/esign.js" defer></script>
 <link rel="stylesheet" href="assets/buyervault.css" />
-<script src="assets/buyervault.js"></script>
-<script src="cc-imagery.js"></script>
+<script src="assets/buyervault.js" defer></script>
+<script src="cc-imagery.js" defer></script>
 <script src="/cc-account.js" defer></script>
 <title>Acquisition Command Center</title>
 <script>
@@ -104,7 +104,9 @@ function ccShouldReloadForBuild(current, fetched, alreadyReloadedFor){
       if (logoImg) {
         // Empty logo = neutral client: hide instead of leaving Troy's
         // hardcoded logo src visible on a stranger's subdomain.
-        if (cfg.logo) { logoImg.src = cfg.logo; logoImg.style.display = ''; }
+        if (cfg.logo) { /* sidebar shows <=200px: use the 600px variant of Troy's logo (325KB->50KB) */
+          logoImg.src = (cfg.logo === '/assets/dpb-logo.png') ? '/assets/dpb-logo-600.png' : cfg.logo;
+          logoImg.style.display = ''; }
         else { logoImg.style.display = 'none'; }
         logoImg.alt = name;
       }
@@ -885,7 +887,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
 <div class="app">
   <aside class="sidebar" id="sidebar">
     <div class="brand">
-      <img class="brand-logo" src="/assets/dpb-logo.png" alt="Direct Property Buyers" style="width:100%;max-width:200px;height:auto;display:block;margin:0 auto 8px">
+      <img class="brand-logo" src="/assets/dpb-logo-600.png" width="600" height="200" decoding="async" alt="Direct Property Buyers" style="width:100%;max-width:200px;height:auto;display:block;margin:0 auto 8px">
       <h1>ESTATE <span>COMMAND</span></h1><small style="letter-spacing:.18em">ENTERPRISE</small>
       <small>Direct Property Buyers</small>
     </div>
@@ -991,7 +993,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
         <div class="card" style="padding:0;overflow:hidden;margin-bottom:20px">
           <div style="display:flex;flex-wrap:wrap">
             <div style="flex:2 1 420px;min-width:300px;background:#000">
-              <video controls preload="metadata" style="width:100%;height:100%;max-height:440px;display:block;object-fit:contain" src="training-video-web.mp4">
+              <video controls preload="none" style="width:100%;height:100%;max-height:440px;display:block;object-fit:contain" src="training-video-web.mp4">
                 Your browser does not support the video tag.
               </video>
             </div>
@@ -1892,8 +1894,8 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
   <img id="lightboxImg" src="" alt="Enlarged property image"><div id="lightboxCaption" style="position:fixed;left:0;right:0;bottom:18px;text-align:center;color:#fff;font-size:15px;font-weight:800;text-shadow:0 1px 6px rgba(0,0,0,.9);padding:0 16px"></div>
 </div>
 <div id="toast"></div>
-<script src="address-autocomplete.js"></script>
-<script src="ai-assistant.js"></script>
+<script src="address-autocomplete.js" defer></script>
+<script src="ai-assistant.js" defer></script>
 <script>
 /* ============ STATE ============ */
 let leads = [];
@@ -1936,7 +1938,7 @@ function renderSignalChips(){
   el.innerHTML = PASTE_CHIPS.map(name=>{
     const s = DISTRESS_SIGNALS.find(x=>x.name===name);
     if(!s) return '';
-    return `<button class="chip-btn ${selectedSignal===s.name?'active':''}" onclick="selectSignal('${s.name}')" style="${selectedSignal===s.name?'border-color:var(--accent);background:var(--chip);':''}">${s.icon} ${s.name}</button>`;
+    return `<button class="chip-btn ${selectedSignal===s.name?'active':''}" onclick="selectSignal('${esc(s.name)}')" style="${selectedSignal===s.name?'border-color:var(--accent);background:var(--chip);':''}">${esc(s.icon)} ${esc(s.name)}</button>`;
   }).join('');
 }
 function selectSignal(name){
@@ -1965,7 +1967,7 @@ function dmAffirmativeLabel(v){
 function scoreBadgeHtml(x, withLabel){
   const s = wholesaleScore(x);
   const tip = s.parts.length ? s.parts.map(p=>p.label + ' +' + p.pts).join(' · ') : 'No scoring signals yet';
-  return '<span class="badge ' + s.color + '" title="Wholesale Motivation Score: ' + esc(tip) + '">🎯 ' + s.score + (withLabel ? ' · ' + s.label : '') + '</span>';
+  return '<span class="badge ' + esc(s.color) + '" title="Wholesale Motivation Score: ' + esc(tip) + '">🎯 ' + esc(s.score) + (withLabel ? ' · ' + esc(s.label) : '') + '</span>';
 }
 function scoreBreakdownHtml(x){
   const s = wholesaleScore(x);
@@ -1974,7 +1976,7 @@ function scoreBreakdownHtml(x){
     : '<div style="color:var(--muted)">No scoring signals on this property yet — a full lookup fills in equity, distress and ownership.</div>';
   const numColor = s.color === 'gray' ? 'var(--muted)' : s.color === 'blue' ? 'var(--blue)' : s.color === 'orange' ? 'var(--accent)' : 'var(--red)';
   return '<div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;font-size:13px;line-height:1.65">'
-    + '<div style="display:flex;align-items:center;gap:12px;margin-bottom:6px"><span style="font-size:30px;font-weight:800;color:' + numColor + '">' + s.score + '</span><div><div style="font-weight:700">🎯 Wholesale Motivation Score</div><div><span class="badge ' + s.color + '">' + s.label + '</span></div></div></div>'
+    + '<div style="display:flex;align-items:center;gap:12px;margin-bottom:6px"><span style="font-size:30px;font-weight:800;color:' + numColor + '">' + esc(s.score) + '</span><div><div style="font-weight:700">🎯 Wholesale Motivation Score</div><div><span class="badge ' + esc(s.color) + '">' + esc(s.label) + '</span></div></div></div>'
     + rows
     + (s.topReasons.length ? '<div style="margin-top:8px"><strong>Why:</strong> ' + esc(s.topReasons.join(' · ')) + '</div>' : '')
     + (s.missing.length ? '<div style="margin-top:4px;color:var(--muted);font-size:12px">Missing: ' + esc(s.missing.join(' · ')) + '</div>' : '')
@@ -1997,7 +1999,7 @@ function toast(msg){
   t.textContent = msg; t.classList.add('show');
   setTimeout(()=>t.classList.remove('show'), 2500);
 }
-function esc(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function esc(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
 function formatPhone(p){ const d=String(p||'').replace(/\D/g,''); if(d.length===10) return '('+d.slice(0,3)+') '+d.slice(3,6)+'-'+d.slice(6); if(d.length===11&&d[0]==='1') return '+1 ('+d.slice(1,4)+') '+d.slice(4,7)+'-'+d.slice(7); return p||''; }
 function normAddr(a){ return String(a||'').toLowerCase().replace(/[^a-z0-9]/g,''); }
 function fmtDate(iso){ try{ return new Date(iso).toLocaleDateString(); }catch(e){ return ''; } }
@@ -3277,18 +3279,19 @@ function renderRecentLeads(){
     <td><span class="badge orange">${esc(l.status)}</span></td><td style="color:var(--muted)">${fmtDate(l.addedAt)}</td></tr>`).join('');
 }
 /* Active Buyers tile — LIVE count (Nov 27 2026 audit fix): was a
-   hardcoded literal '11,718' even though the comment below it
-   claimed live counts. The master buyers file IS the filtered
-   real-buyer set (11,718 records today), so the tile now reads the
+   hardcoded literal even though the comment below it claimed live
+   counts. The master buyers file IS the filtered real-buyer set
+   (Dec 15 cleanup + autopuller rebuilds), so the tile reads the
    loaded file's length — and refreshes automatically when the
    weekly pull rebuilds the file. Until the (static, no-credit)
    file loads it shows '…'; on load failure it shows '—'. */
+let _mbStatScheduled = false;
 function refreshBuyerStat(){
   const el = document.getElementById('statBuyers');
   if(!el) return;
   // The Master Buyers badge (#mbCount) reads the SAME live file
   // (Nov 28, 2026 — sweep defect 7): it used to hardcode a stale
-  // buyer count while the verified file holds 11,718 real buyers.
+  // buyer count while the verified file holds the live buyer set.
   const badge = document.getElementById('mbCount');
   const setBadge = function(txt){ if(badge) badge.textContent = txt; };
   const data = (typeof mbData !== 'undefined' && mbData) || window.MASTER_BUYERS || null;
@@ -3300,12 +3303,22 @@ function refreshBuyerStat(){
   }
   el.textContent = '…';
   setBadge('…');
-  loadMasterBuyers().then((d)=>{
-    el.textContent = (d && d.length) ? d.length.toLocaleString() : '—';
-    setBadge((d && d.length) ? d.length.toLocaleString() + ' BUYERS' : '—');
-    if(!d || !d.length) el.title = 'Buyer data failed to load';
-    else el.removeAttribute('title');
-  });
+  /* Dec 23 perf resume: master-buyers.js is 1.1MB — the count tile no
+     longer pulls it during first paint. It loads at idle (still the
+     live file length, no literal); opening Buyers loads it immediately
+     via loadMasterBuyers() as before. */
+  if(_mbStatScheduled) return;
+  _mbStatScheduled = true;
+  const kick = () => {
+    loadMasterBuyers().then((d)=>{
+      el.textContent = (d && d.length) ? d.length.toLocaleString() : '—';
+      setBadge((d && d.length) ? d.length.toLocaleString() + ' BUYERS' : '—');
+      if(!d || !d.length) el.title = 'Buyer data failed to load';
+      else el.removeAttribute('title');
+    });
+  };
+  if(window.requestIdleCallback) requestIdleCallback(kick, { timeout: 4000 });
+  else setTimeout(kick, 1500);
 }
 function updateStats(){
   var _visibleLeads = ccVisibleLeads();
@@ -3754,7 +3767,7 @@ function renderImgFrame(l){
   if(!url){
     frame.innerHTML = '<div class="img-fallback">📷 No aerial imagery for this address yet.</div>';
   } else {
-    frame.innerHTML = '<img id="imgMain" src="'+url+'" alt="'+label+'" onclick="openLightbox(\''+url+'\',\''+esc(leadFullAddress(l)).replace(/'/g,"\\'")+'\')"'
+    frame.innerHTML = '<img id="imgMain" src="'+esc(url)+'" alt="'+esc(label)+'" onclick="openLightbox(\''+esc(url)+'\',\''+esc(leadFullAddress(l)).replace(/'/g,"\\'")+'\')"'
       +' onerror="this.outerHTML=\'<div class=&quot;img-fallback&quot;>📷 Aerial imagery failed to load for this address.</div>\'">'
       +'<span class="img-zoom-hint">🔍 Tap to enlarge</span>';
   }
@@ -3764,11 +3777,11 @@ function renderImgFrame(l){
     const tSat = esriSnapshotUrl(l.latitude, l.longitude);
     const tCounty = countyAerialUrl(l.latitude, l.longitude);
     gal.innerHTML = '<div class="img-thumbs">'
-      +(tPhoto ? '<img src="'+tPhoto+'" class="'+(imgMode==='photo'?'active':'')+'" onclick="setImgMode(\'photo\')" title="Property photo">' : '')
-      +(tSat ? '<img src="'+tSat+'" class="'+(imgMode==='satellite'?'active':'')+'" onclick="setImgMode(\'satellite\')" title="Satellite view">' : '')
-      +(tCounty ? '<img src="'+tCounty+'" class="'+(imgMode==='county'?'active':'')+'" onclick="setImgMode(\'county\')" title="County aerial — spring, leaves off">' : '')
+      +(tPhoto ? '<img src="'+esc(tPhoto)+'" class="'+(imgMode==='photo'?'active':'')+'" onclick="setImgMode(\'photo\')" title="Property photo">' : '')
+      +(tSat ? '<img src="'+esc(tSat)+'" class="'+(imgMode==='satellite'?'active':'')+'" onclick="setImgMode(\'satellite\')" title="Satellite view">' : '')
+      +(tCounty ? '<img src="'+esc(tCounty)+'" class="'+(imgMode==='county'?'active':'')+'" onclick="setImgMode(\'county\')" title="County aerial — spring, leaves off">' : '')
       +'</div>'
-      +(zillowUrl(l) ? '<a class="img-listing-link" href="'+zillowUrl(l)+'" target="_blank" rel="noopener">🏠 Listing photos — inside the house, when it was listed ↗</a>' : '<span class="img-listing-link" aria-disabled="true">🏠 Listing photos — no address on file</span>')
+      +(zillowUrl(l) ? '<a class="img-listing-link" href="'+esc(zillowUrl(l))+'" target="_blank" rel="noopener">🏠 Listing photos — inside the house, when it was listed ↗</a>' : '<span class="img-listing-link" aria-disabled="true">🏠 Listing photos — no address on file</span>')
       + viewLinksHtml(leadFullAddress(l), l.latitude, l.longitude);
   }
 }
@@ -4126,10 +4139,10 @@ function analyzeDeal(id){
     <div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;font-size:13px;line-height:1.6">
       <div style="font-weight:700;color:${vColor};font-size:15px;margin-bottom:8px">${verdict}</div>
       <div style="margin-bottom:6px">${_dealApproved ? '<strong>Approved ARV:</strong> ' + fmtMoney(arv) : '<strong style="color:#ffcc66">⛔ Valuation not approved — ARV/MAO/LAO withheld until server approval.</strong>'}</div>
-      <div style="margin-bottom:6px"><strong>🎯 Motivation Score:</strong> <span class="badge ${_ws.color}">${_ws.score} · ${_ws.label}</span> <span style="color:var(--muted)">Distress ${_ws.distressPts}/400 · Equity ${_ws.equityPts}/300 · Ownership ${_ws.ownPts}/150 · Stack &amp; Condition ${_ws.stackPts}/150</span></div>
+      <div style="margin-bottom:6px"><strong>🎯 Motivation Score:</strong> <span class="badge ${esc(_ws.color)}">${esc(_ws.score)} · ${esc(_ws.label)}</span> <span style="color:var(--muted)">Distress ${_ws.distressPts}/400 · Equity ${_ws.equityPts}/300 · Ownership ${_ws.ownPts}/150 · Stack &amp; Condition ${_ws.stackPts}/150</span></div>
       <div style="margin-bottom:6px"><strong>Equity:</strong> ${numMort === 0 ? '<span style="color:var(--green);font-weight:700">Free & clear — no payoff friction</span>' : fmtMoney(eq) + (eqPct != null ? ' (' + Math.round(eqPct) + '%)' : '') + ' across ' + numMort + ' mortgage(s), balance ' + fmtMoney(bal)}</div>
       <div style="margin-bottom:6px"><strong>Repairs ($):</strong> <input id="anRepairs" type="number" min="0" step="500" value="${repairs}" style="width:110px;padding:4px 8px;border-radius:6px" oninput="setLeadRepairs('${l.id}', this.value)"> <span style="color:var(--muted)">type your repair estimate — MAO/LAO update instantly and stay saved on this lead</span></div>
-      <div style="margin-bottom:6px"><strong>MAO / LAO:</strong> ${!_dealApproved ? '<span style="color:#ffcc66;font-weight:800">⛔ Withheld — valuation not server-approved.</span>' : (thinHold ? '<span style="color:#ff8080;font-weight:800">⛔ THIN COMPS — do not offer on this set. Only ' + verifiedComps + ' verified comp(s) back this ARV. Verify against county records and add comps before any number is quoted.</span>' : (mao != null ? '<span id="anMaoLao">' + fmtMoney(mao) + ' / ' + fmtMoney(lao) + ' <span style="color:var(--muted)">(' + label + ', ' + fmtMoney(repairs) + ' repairs)</span></span>' + (verifiedComps < 3 ? '<br><span style="color:#ffcc66;font-weight:700">Screen ARV — Not Approved — supporting sale evidence unverified</span>' : '') + '<br><span style="color:var(--muted)">LAO = your opening offer · MAO = your ceiling — never offer above it</span>' : '<span style="color:var(--muted)">Need ARV to calculate</span>'))}</div>
+      <div style="margin-bottom:6px"><strong>MAO / LAO:</strong> ${!_dealApproved ? (arv == null ? '<span style="color:var(--muted)">Need ARV to calculate</span>' : '<span style="color:#ffcc66;font-weight:800">⛔ Withheld — valuation not server-approved.</span>') : (thinHold ? '<span style="color:#ff8080;font-weight:800">⛔ THIN COMPS — do not offer on this set. Only ' + verifiedComps + ' verified comp(s) back this ARV. Verify against county records and add comps before any number is quoted.</span>' : (mao != null ? '<span id="anMaoLao">' + fmtMoney(mao) + ' / ' + fmtMoney(lao) + ' <span style="color:var(--muted)">(' + label + ', ' + fmtMoney(repairs) + ' repairs)</span></span>' + (verifiedComps < 3 ? '<br><span style="color:#ffcc66;font-weight:700">Screen ARV — Not Approved — supporting sale evidence unverified</span>' : '') + '<br><span style="color:var(--muted)">LAO = your opening offer · MAO = your ceiling — never offer above it</span>' : '<span style="color:var(--muted)">Need ARV to calculate</span>'))}</div>
       ${distress.length ? '<div style="margin-bottom:6px"><strong>🚨 Distress:</strong> ' + distress.map(esc).join(' · ') + '</div>' : '<div style="margin-bottom:6px"><strong>Distress:</strong> <span style="color:var(--muted)">None flagged</span></div>'}
       ${flags.length ? '<div style="margin-bottom:6px"><strong>Flags:</strong> ' + flags.map(esc).join(' · ') + '</div>' : ''}
       <div style="margin-bottom:8px"><strong>Phones:</strong> ${mobiles.length ? '<span style="color:var(--green)">' + mobiles.length + ' mobile number(s) ready for outreach</span>' : '<span style="color:var(--muted)">No mobile numbers — run Skip Trace</span>'}</div>
@@ -4209,7 +4222,7 @@ function listingGateFields(l){
     + '</div>';
 }
 function listingGateHtml(l){
-  const links = '<div style="font-size:12px;color:var(--muted)">Photo above is the house. ' + (zillowUrl(l) ? '<a href="' + zillowUrl(l) + '" target="_blank" rel="noopener">Check listing ↗</a>' : 'No address on file to check the listing.') + '</div>';
+  const links = '<div style="font-size:12px;color:var(--muted)">Photo above is the house. ' + (zillowUrl(l) ? '<a href="' + esc(zillowUrl(l)) + '" target="_blank" rel="noopener">Check listing ↗</a>' : 'No address on file to check the listing.') + '</div>';
   /* Dec 5, 2026 — 6418 5th Ct S: the banner derives from the SAME
      listing status source as the Comps tab (compStatus() / the select
      value), never from the lead record's stale 'not-listed' snapshot
@@ -4238,7 +4251,7 @@ function listingGateHtml(l){
     + '<div style="font-weight:800;margin-bottom:4px">🚦 Listing Check — FIRST, before any comp math</div>'
     + '<div style="color:var(--muted);margin-bottom:8px">⚠️ Listing status not checked. If it\'s listed with a realtor, PASS immediately.</div>'
     + '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">'
-    + (zillowUrl(l) ? '<a class="btn" href="' + zillowUrl(l) + '" target="_blank" rel="noopener" style="text-decoration:none">🏠 Check listing ↗</a>' : '<span class="btn disabled" aria-disabled="true" style="opacity:.55">🏠 Check listing — no address</span>')
+    + (zillowUrl(l) ? '<a class="btn" href="' + esc(zillowUrl(l)) + '" target="_blank" rel="noopener" style="text-decoration:none">🏠 Check listing ↗</a>' : '<span class="btn disabled" aria-disabled="true" style="opacity:.55">🏠 Check listing — no address</span>')
     + '<button class="btn" onclick="setListingStatus(\'' + l.id + '\',\'not-listed\')">✓ Not listed</button>'
     + '<button class="btn" onclick="setListingStatus(\'' + l.id + '\',\'listed\')">⛔ Listed with realtor</button>'
     + '</div>'
@@ -5432,6 +5445,17 @@ function bmResolveTextDeal(){
 /* Exact client-side mirror of the server's renderSmsBlast (same field
    order, same punctuation) so the preview IS the text that sends.
    Notes are capped at 200 chars, exactly like the server's cleanStr. */
+/* Buyer-facing ARV/repairs print ONLY on complete approved evidence
+   (same gate as server renderSmsBlast/approvedArvFor) — the preview
+   must be the exact text that sends, never Screen numbers. */
+function bmApprovedEvidence(deal){
+  var ev = deal && deal.pricingEvidence;
+  if(!ev || ev.approved !== true || ev.stampable !== true) return null;
+  if(ev.headlineProvenance !== 'exact3' || ev.exact3EvidenceComplete !== true) return null;
+  if(!(Number(ev.anchorCount) >= 3) || ev.listingStatus !== 'not-found') return null;
+  if(!(Number(ev.arv) > 0) || Math.round(Number(ev.arv)) !== Math.round(Number(deal.arv))) return null;
+  return ev;
+}
 function bmPreviewMessage(deal, roomLink, note){
   var d = deal || {};
   var loc = [d.city, d.state, d.zip].filter(Boolean).join(' ');
@@ -5443,8 +5467,9 @@ function bmPreviewMessage(deal, roomLink, note){
   if (d.propType && d.propType !== 'Single Family') specs.push(d.propType);
   var msg = '🏠 OFF-MARKET DEAL: ' + (d.address || '') + (loc ? ', ' + loc : '') + (specs.length ? ' — ' + specs.join('/') : '') + '.';
   if (d.price) msg += ' Asking ' + bbMoney(d.price) + '.';
-  if (d.arv) msg += ' ARV ' + bbMoney(d.arv) + '.';
-  if (d.repairs) msg += ' Est. repairs ' + bbMoney(d.repairs) + '.';
+  var _ev = bmApprovedEvidence(d);
+  if (_ev) msg += ' ARV ' + bbMoney(_ev.arv) + '.';
+  if (_ev && _ev.repairs != null && Number(_ev.repairs) > 0) msg += ' Est. repairs ' + bbMoney(_ev.repairs) + '.';
   /* Dec 12, 2026: optional line is Troy's to type — NEVER pre-filled
      from deal/blast notes (stale 'Est. Repairs $17,000' rode in beside
      the room's $23,000). Only the typed note renders. */
@@ -5582,7 +5607,7 @@ async function bmOpenTextComposer(o){
   else if (dncStatus === null) warn += '<div style="background:#3a2b00;border:1px solid #8a6d1a;border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px">⚠️ DNC status is not on file for this number — confirm this buyer is OK to text before sending.</div>';
   var body = '<div style="font-size:17px;font-weight:800;margin-bottom:4px">💬 Text buyer</div>'
     + '<div style="font-size:13px;color:var(--muted);margin-bottom:12px">To: <strong style="color:var(--text)">' + esc(o.name || '') + (o.name ? ' · ' : '') + esc(o.to || '') + '</strong><br>' + fromLine + '</div>'
-    + (deal ? '<div style="font-size:13px;margin-bottom:12px">🏠 <strong>' + esc(deal.address || '') + '</strong>' + (deal.price ? ' — Asking ' + esc(bbMoney(deal.price)) : '') + (deal.arv ? ' · ARV ' + esc(bbMoney(deal.arv)) : '') + (deal.repairs ? ' · Est. repairs ' + esc(bbMoney(deal.repairs)) : '') + '</div>' : '')
+    + (deal ? '<div style="font-size:13px;margin-bottom:12px">🏠 <strong>' + esc(deal.address || '') + '</strong>' + (deal.price ? ' — Asking ' + esc(bbMoney(deal.price)) : '') + (deal.arv ? (bmApprovedEvidence(deal) ? ' · ARV ' + esc(bbMoney(deal.arv)) : ' · Screen ARV (NOT APPROVED, not in text) ' + esc(bbMoney(deal.arv))) : '') + (deal.repairs ? ' · Est. repairs ' + esc(bbMoney(deal.repairs)) : '') + '</div>' : '')
     + warn
     + '<div class="lbl">Message — this exact text sends' + (photoUrl ? ' (house photo attached as MMS)' : '') + '</div>'
     + '<div id="bmTextPreview" style="background:var(--panel2,#16233c);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.6;margin-bottom:12px;word-break:break-word"></div>'
@@ -6126,8 +6151,16 @@ function renderBuyerMap(){
     if(note) note.textContent = 'Map needs an internet connection to load.';
     return;
   }
-  if(typeof BuyerMap === 'undefined' || typeof window.BUYER_MAP_DATA === 'undefined'){
+  if(typeof BuyerMap === 'undefined'){
     if(note) note.textContent = 'Buyer map data did not load.';
+    return;
+  }
+  if(typeof window.BUYER_MAP_DATA === 'undefined'){
+    if(note) note.textContent = 'Loading buyer map data…';
+    mbLoadMapData().then((ok) => {
+      if(ok) renderBuyerMap();
+      else if(note) note.textContent = 'Buyer map data did not load.';
+    });
     return;
   }
   const data = window.BUYER_MAP_DATA;
@@ -6186,8 +6219,13 @@ function renderBuyerMap(){
   }
   if(bounds.isValid()) mbMap.fitBounds(bounds.pad(0.25));
 }
-function mbGoToArea(){
-  if(typeof BuyerMap === 'undefined' || typeof window.BUYER_MAP_DATA === 'undefined'){ toast('Buyer map data did not load.'); return; }
+function mbGoToArea(_retried){
+  if(typeof BuyerMap === 'undefined'){ toast('Buyer map data did not load.'); return; }
+  if(typeof window.BUYER_MAP_DATA === 'undefined'){
+    if(_retried){ toast('Buyer map data did not load.'); return; }
+    mbLoadMapData().then(() => mbGoToArea(true));
+    return;
+  }
   const data = window.BUYER_MAP_DATA;
   const q = (document.getElementById('mbMapSearch') || {}).value || '';
   const hit = BuyerMap.marketForQuery(q, data);
@@ -6226,6 +6264,38 @@ function mbFocusBuyer(globalIndex){
    Opens for the buyer at globalIndex in window._mbResults — the SAME
    index the map pin popup and the list row use, so list / detail / map
    always resolve to the same record. ---- */
+/* Lazy portfolio data (Dec 23, 2026 perf): assets/buyer-portfolio-data.js
+   is 13.2MB — it no longer blocks first paint. It loads once, on the
+   first buyer-detail or portfolio open; the detail re-renders with the
+   portfolio count/button when the data lands (feature unchanged). */
+let _mbPfDataPromise = null;
+function mbLoadPortfolioData(){
+  if(typeof window.BUYER_PORTFOLIO_DATA !== 'undefined') return Promise.resolve(true);
+  if(_mbPfDataPromise) return _mbPfDataPromise;
+  _mbPfDataPromise = new Promise((resolve) => {
+    const s = document.createElement('script');
+    s.src = 'assets/buyer-portfolio-data.js';
+    s.onload = () => resolve(typeof window.BUYER_PORTFOLIO_DATA !== 'undefined');
+    s.onerror = () => { _mbPfDataPromise = null; resolve(false); };
+    document.head.appendChild(s);
+  });
+  return _mbPfDataPromise;
+}
+/* Lazy buyer-map data (Dec 23, 2026 perf resume): assets/buyer-map-data.js
+   (280KB ZIP centroids/boundaries) only loads on first map open. */
+let _mbMapDataPromise = null;
+function mbLoadMapData(){
+  if(typeof window.BUYER_MAP_DATA !== 'undefined') return Promise.resolve(true);
+  if(_mbMapDataPromise) return _mbMapDataPromise;
+  _mbMapDataPromise = new Promise((resolve) => {
+    const s = document.createElement('script');
+    s.src = 'assets/buyer-map-data.js';
+    s.onload = () => resolve(typeof window.BUYER_MAP_DATA !== 'undefined');
+    s.onerror = () => { _mbMapDataPromise = null; resolve(false); };
+    document.head.appendChild(s);
+  });
+  return _mbMapDataPromise;
+}
 function mbOpenDetail(globalIndex){
   const results = window._mbResults || [];
   if(globalIndex == null || globalIndex < 0 || globalIndex >= results.length) return;
@@ -6238,6 +6308,15 @@ function mbOpenDetail(globalIndex){
   let pfCount = null;
   if(typeof BuyerPortfolio !== 'undefined' && typeof window.BUYER_PORTFOLIO_DATA !== 'undefined'){
     pfCount = BuyerPortfolio.lookup(b.n, window.BUYER_PORTFOLIO_DATA).total;
+  } else if(typeof BuyerPortfolio !== 'undefined'){
+    /* Data not loaded yet: fetch it in the background, then re-render
+       this same detail so the View-portfolio button/count appears. */
+    mbLoadPortfolioData().then((ok) => {
+      const m = document.getElementById('mbDetailModal');
+      if(ok && m && m.classList.contains('open') && window._mbDetailName === (b.n || '')){
+        mbOpenDetail(globalIndex);
+      }
+    });
   }
   /* Loaded-deal context (Dec 14, 2026): the Text composer sends the
      currently loaded deal from that deal's market number, so the
@@ -6339,7 +6418,15 @@ let mbPfGlobalIndex = null, mbPfView = 'list', mbPfMap = null, mbPfTileLayer = n
 function mbOpenPortfolio(globalIndex){
   const results = window._mbResults || [];
   if(globalIndex == null || globalIndex < 0 || globalIndex >= results.length) return;
-  if(typeof BuyerPortfolio === 'undefined' || typeof window.BUYER_PORTFOLIO_DATA === 'undefined'){ toast('Portfolio data did not load.'); return; }
+  if(typeof BuyerPortfolio === 'undefined'){ toast('Portfolio data did not load.'); return; }
+  if(typeof window.BUYER_PORTFOLIO_DATA === 'undefined'){
+    toast('Loading portfolio…');
+    mbLoadPortfolioData().then((ok) => {
+      if(ok) mbOpenPortfolio(globalIndex);
+      else toast('Portfolio data did not load.');
+    });
+    return;
+  }
   const b = results[globalIndex];
   const port = BuyerPortfolio.lookup(b.n, window.BUYER_PORTFOLIO_DATA);
   if(!port.total){ toast('No linked properties on file for this buyer.'); return; }
@@ -6443,8 +6530,16 @@ function renderPortfolioMap(){
     if(note) note.textContent = 'Map needs an internet connection to load.';
     return;
   }
-  if(typeof BuyerPortfolio === 'undefined' || typeof window.BUYER_MAP_DATA === 'undefined'){
+  if(typeof BuyerPortfolio === 'undefined'){
     if(note) note.textContent = 'Portfolio map data did not load.';
+    return;
+  }
+  if(typeof window.BUYER_MAP_DATA === 'undefined'){
+    if(note) note.textContent = 'Loading portfolio map data…';
+    mbLoadMapData().then((ok) => {
+      if(ok) renderPortfolioMap();
+      else if(note) note.textContent = 'Portfolio map data did not load.';
+    });
     return;
   }
   const split = BuyerPortfolio.splitPlottable(mbPfProps, window.BUYER_MAP_DATA.zipCoords);
@@ -6523,6 +6618,7 @@ function mbFinishDraw(){
   mbSetDrawMode(false);
   const c = document.getElementById('mbClearDrawBtn');
   if(c) c.style.display = '';
+  if(typeof window.BUYER_MAP_DATA === 'undefined'){ toast('Buyer map data did not load.'); return; }
   const results = window._mbResults || [];
   const ranked = BuyerMap.rankPage(results, 0, results.length);
   const split = BuyerMap.splitPlottable(ranked, window.BUYER_MAP_DATA.zipCoords);
@@ -7375,8 +7471,13 @@ function compUnapprovedHoldHtml(){
    labeled NOT APPROVED / not stamped / do-not-quote. Stamp,
    copy, offer gates stay approved-only. Listed/zero-anchor: none. */
 function compScreenTrioHtml(d, dispArv, dispMao, dispLao, repairs){
-  /* Dec 23: appraised-fallback screen trio (see conversations.html). */
-  if(!d || !(+dispArv > 0) || !((d.best3 && d.best3.length) || d.ownedFallback)) return compUnapprovedHoldHtml();
+  /* Dec 23: appraised-fallback screen trio (see conversations.html).
+     Listed PASS and QUARANTINE houses show NO trio, Screen or
+     otherwise — same rule as the panel (panelScreenTrioHtml). */
+  if(!d || d.quarantineHold) return compUnapprovedHoldHtml();
+  if((typeof compListingBlocked === 'function' && compListingBlocked(d.listing))
+      || (typeof compManualListingBlocked === 'function' && compManualListingBlocked())) return compUnapprovedHoldHtml();
+  if(!(+dispArv > 0) || !((d.best3 && d.best3.length) || d.ownedFallback)) return compUnapprovedHoldHtml();
   const money = n => (n != null && Number(n) > 0) ? '$' + Number(n).toLocaleString() : '—';
   return '<div data-screen-trio="1" style="font-size:15px;margin-top:6px;color:#ffcc66;font-weight:800">Screen ARV (NOT APPROVED) <b>' + money(dispArv) + '</b>'
     + ' <span style="font-weight:400;font-size:12px">· low confidence · ' + ((d.best3 && d.best3.length) ? d.best3.length + ' anchor(s)' : 'county appraised fallback, 0 anchors') + ' · not stamped</span></div>'
@@ -9319,7 +9420,7 @@ function renderCompTierTable(){
     const mao = Math.round((arv-rep)*t.tier);
     const lao = Math.round(mao*.70);
     const on = t.tier === active;
-    return '<tr' + (on ? ' style="background:var(--panel2)"' : '') + '><td>' + t.label + ' · ' + (t.tier*100).toFixed(1) + '%' + (on ? ' <span class="badge green" style="font-size:10px">ACTIVE</span>' : '') + '</td><td>$' + mao.toLocaleString() + '</td><td>$' + lao.toLocaleString() + '</td><td>$' + (mao-lao).toLocaleString() + '</td></tr>';
+    return '<tr' + (on ? ' style="background:var(--panel2)"' : '') + '><td>' + esc(t.label) + ' · ' + (t.tier*100).toFixed(1) + '%' + (on ? ' <span class="badge green" style="font-size:10px">ACTIVE</span>' : '') + '</td><td>$' + mao.toLocaleString() + '</td><td>$' + lao.toLocaleString() + '</td><td>$' + (mao-lao).toLocaleString() + '</td></tr>';
   }).join('');
   const mao = Math.round((arv-rep)*active);
   const lao = Math.round(mao*.70);
@@ -9455,7 +9556,7 @@ function downloadCompReport(){
       const m = Math.round((arv-rep)*t.tier);
       const l = Math.round(m*.70);
       const on = t.tier === tier;
-      return '<tr' + (on ? ' style="background:#e8f7ee"' : '') + '><td>' + t.label + ' · ' + (t.tier*100).toFixed(1) + '%' + (on ? ' (ACTIVE)' : '') + '</td><td>$' + m.toLocaleString() + '</td><td>$' + l.toLocaleString() + '</td><td>$' + (m-l).toLocaleString() + '</td></tr>';
+      return '<tr' + (on ? ' style="background:#e8f7ee"' : '') + '><td>' + esc(t.label) + ' · ' + (t.tier*100).toFixed(1) + '%' + (on ? ' (ACTIVE)' : '') + '</td><td>$' + m.toLocaleString() + '</td><td>$' + l.toLocaleString() + '</td><td>$' + (m-l).toLocaleString() + '</td></tr>';
     }).join('');
     mathHtml = (_discRep ? '<p><b>' + esc(_discRep) + '</b></p>' : '')
       + kv(_discRep || (compHeadlineArv>0?'ARV (headline)':'ARV (context average)'), '$' + arv.toLocaleString())
@@ -9530,6 +9631,9 @@ window.ccLocalAddressCandidates = function(q){
   } catch(e){}
   return out.slice(0, 4);
 };
+/* Dec 23 perf: address-autocomplete.js is deferred now, so attach on
+   DOMContentLoaded (deferred scripts run before it fires). */
+document.addEventListener('DOMContentLoaded', function(){
 if(window.attachAddressAutocomplete){
   window.attachAddressAutocomplete(document.getElementById('qoAddr'), {
     onSelect: function(item, input){ const v = input && input.value ? input.value.trim() : ''; if(v && typeof compExplicitSubject === 'function') compExplicitSubject(v); if(typeof syncQuickOfferAddr === 'function') syncQuickOfferAddr(); }
@@ -9543,6 +9647,7 @@ if(window.attachAddressAutocomplete){
     onSelect: function(){ if(typeof updateCompLinks === 'function') updateCompLinks(); }
   });
 }
+});
 /* ⚡ QUICK OFFER: 60-second offer flow — reuses the full Comps engine */
 function compAddrSameHouse(a,b){
   /* Full identity: street + city + state (+ZIP when both known).
@@ -10587,7 +10692,8 @@ function renderCompList(){
       conf = '<div style="font-size:12px;margin-top:6px">Confidence: <strong style="color:' + col + '">' + esc(compConfidence) + '</strong>' + (compConfidenceText ? ' <span style="color:var(--muted)">— ' + esc(compScrubValuationText(compConfidenceText)) + '</span>' : '') + '</div>';
     }
     const _discP = (typeof compScreenDisclosure === 'function') ? compScreenDisclosure() : '';
-    bar.innerHTML = '<div style="background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:13px"><strong>' + picked.length + ' picked · ' + (!compValuationApproved() ? COMP_UNAPPROVED_HOLD : ((typeof compCanonicalArvValue==='function'&&compCanonicalArvValue()>0) ? 'Canonical ARV: $' + compCanonicalArvValue().toLocaleString() + ' · picks average $' + avg.toLocaleString() + ' (context only, NOT ARV)' : 'Picks average (context only, NOT ARV): $' + avg.toLocaleString())) + (_discP ? ' · ' + _discP : '') + '</strong> <span style="color:var(--muted)">· avg $/sqft ' + (avgPpsf ? '$' + avgPpsf.toLocaleString() : '—') + recon + ' · avg distance ' + avgDist + ' mi</span>' + conf + '</div>';
+    const _canonBar = (typeof compCanonicalArvValue==='function') ? compCanonicalArvValue() : 0;
+    bar.innerHTML = '<div style="background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:13px"><strong>' + picked.length + ' picked · ' + (compValuationApproved() ? ((_canonBar>0) ? 'Canonical ARV: $' + _canonBar.toLocaleString() + ' · picks average $' + avg.toLocaleString() + ' (context only, NOT ARV)' : 'Picks average (context only, NOT ARV): $' + avg.toLocaleString()) : ((_canonBar>0) ? 'Screen ARV (NOT APPROVED): $' + _canonBar.toLocaleString() + ' · picks average $' + avg.toLocaleString() + ' (context only, NOT ARV) · do not quote/copy' : COMP_UNAPPROVED_HOLD)) + (_discP ? ' · ' + _discP : '') + '</strong> <span style="color:var(--muted)">· avg $/sqft ' + (avgPpsf ? '$' + avgPpsf.toLocaleString() : '—') + recon + ' · avg distance ' + avgDist + ' mi</span>' + conf + '</div>';
   }
 }
 /* ---- Live map on the Comps page: same Leaflet approach as the property
@@ -12622,7 +12728,7 @@ async function runGeminiComps(){
       + (_approvedGem
         ? '<div data-approved-trio="1" style="font-size:15px;margin-top:6px">Approved ARV <b>' + money(dispArv) + '</b>'
           + ((d.arvLow && d.arvHigh) ? ' <span style="color:var(--muted);font-size:12px">range ' + money(d.arvLow) + '–' + money(d.arvHigh) + '</span>' : '')
-          + ' <span style="color:var(--muted);font-size:12px">· ' + esc(geminiFallback ? 'low' : d.confidence) + ' confidence</span></div>'
+          + ' <span style="color:var(--muted);font-size:12px">· ' + esc(geminiFallback ? 'low' : d.confidence) + ' confidence · one reconciled read (same numbers every button today)</span></div>'
           + '<div style="font-size:13px;margin-top:2px">MAO ceiling <b>' + money(dispMao) + '</b> · LAO opening <b style="color:var(--green)">' + money(dispLao) + '</b>'
           + ' <span style="color:var(--muted);font-size:12px">· ' + money(geminiRepairs) + ' repairs · ' + (compTier(dispArv)*100).toFixed(1) + '% tier on displayed ARV</span></div>'
           + '<div style="font-size:13px;margin-top:2px;color:var(--muted)">Spread (ceiling − opening): <b style="color:var(--text)">' + money((dispMao != null && dispLao != null) ? dispMao - dispLao : null) + '</b> <span style="font-size:12px">lowball opening, never over the ceiling — hefty assignment</span></div>'
@@ -15145,7 +15251,7 @@ function renderHitList(){
   let h = '<div class="sec-title">🎯 Today\'s Hit List<button class="btn small" style="float:right" onclick="exportHitListCSV()">📥 Download CSV</button></div><div class="card" style="margin-bottom:8px">';
   if(scored.length){
     h += '<div style="font-size:11px;color:var(--muted);letter-spacing:.06em;margin-bottom:4px">HOTTEST — HIT THESE FIRST</div>';
-    h += scored.map(x => '<div class="hit-row" onclick="openLead(\'' + x.l.id + '\')"><span class="badge ' + x.ws.color + '">' + x.ws.score + ' · ' + x.ws.label + '</span><span class="hit-addr">' + esc(x.l.address) + '</span><span class="hit-meta">' + esc(x.l.market || '') + '</span></div>').join('');
+    h += scored.map(x => '<div class="hit-row" onclick="openLead(\'' + x.l.id + '\')"><span class="badge ' + esc(x.ws.color) + '">' + esc(x.ws.score) + ' · ' + esc(x.ws.label) + '</span><span class="hit-addr">' + esc(x.l.address) + '</span><span class="hit-meta">' + esc(x.l.market || '') + '</span></div>').join('');
   }
   if(stale.length){
     h += '<div style="font-size:11px;color:var(--muted);letter-spacing:.06em;margin:' + (scored.length ? '12px' : '0') + ' 0 4px">UNTOUCHED 3+ DAYS — TRIPLE TAP DUE</div>';

@@ -1,0 +1,8 @@
+/* Buyer audit signing — mobile touch targets only (Dec 23, 2026, Task C).
+   External sheet because the page CSP is style-src 'self' (no inline).
+   No colors/layout redesign: 44px tap height + inputs fit phone width. */
+@media (max-width: 820px) {
+  button, input, select, textarea { min-height: 44px; font-size: 16px; }
+  textarea, input { max-width: 100%; box-sizing: border-box; }
+  pre { max-width: 100%; overflow-x: auto; overflow-wrap: anywhere; }
+}

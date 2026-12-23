@@ -597,6 +597,17 @@ const LISTED_PATTERNS = [
   /\bmy (realtor|real estate agent|listing agent)\b/,
   /\bour realtor\b/,
   /\bthe listing agent\b/,
+  // Dec 22, 2026 (Marina Graeve, 1110 Busac Ave Jax — listed $225K):
+  // "it's for sale" matched NOTHING above, so Amber pitched a listed
+  // house. Declarative current-state for-sale = likely listed: seal.
+  // FSBO / not-yet / no-longer forms stay live via NOT_LISTED_YET
+  // below; a question ("is it for sale?") does not match word order.
+  /\b(it'?s|it is|this is|that is|the house is|house is|the home is|home is|the property is|property is|place is) (already |now |currently )?for sale\b/,
+  /\balready (up )?for sale\b/,
+  /\bup for sale\b/,
+  /\bfor sale (with|through|by) (a |an |the )?(realtor|real estate agent|listing agent|agent|broker)\b/,
+  /\bfor sale on (the )?(mls|zillow|realtor|redfin|trulia)\b/,
+  /^\s*(yes[,. ]*)?for sale[.!]*$/,
 ];
 
 // Not-listed-yet negations: the seller has NOT listed (yet) — still a
@@ -616,6 +627,15 @@ const NOT_LISTED_YET_PATTERNS = [
   /\b(haven'?t|hasn'?t|have not|has not|never|isn'?t|is not|aren'?t|ain'?t) (been )?(on|in) (the )?(listing|mls|market)\b/,
   /\bno longer (listed|on (the )?(listing|mls|market))\b/,
   /\b(will|going to|gonna|plan to|want to|thinking of|thinking about|trying to)\s+list(ing)?\b/,
+  // For-sale siblings that stay live (Dec 22, 2026 Marina fix): FSBO
+  // is a prospect, not a listing; not/no-longer/not-yet for sale and
+  // future intent ("will be for sale", "thinking of putting it up
+  // for sale") are live sellers. "Not for sale" still seals via the
+  // sold-not-for-sale bucket in classifyInbound, just not as listed.
+  /\bfor sale by owner\b/,
+  /\bfsbo\b/,
+  /\b(not|isn'?t|is not|no longer|never been|hasn'?t been|haven'?t been) (yet )?(up )?for sale\b/,
+  /\b(will be|going to be|gonna be|put|putting|list it|listing it)\b[^.]{0,30}\bfor sale\b/,
 ];
 
 function isListed(rawText) {

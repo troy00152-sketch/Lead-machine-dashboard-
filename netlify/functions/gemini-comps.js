@@ -3480,6 +3480,12 @@ exports.handler = async (event) => {
       let owned = await tryPool('zip');
       if (owned) owned = adjustPoolRead(subject, owned, (cl && cl.appraisedValue) || subject.appraisedValue, cl);
       let ownedKind = owned ? 'same-ZIP market pool anchors' : null;
+      /* Sold anchors outrank county appraised (tax value is not
+         market): same-city widened pool BEFORE the appraised
+         fallback, else a different-ZIP house (2819 Avenue F,
+         35218) priced at raw appraised with zero anchors and no
+         adjustment transparency while city anchors sat unused. */
+      if (!owned) { owned = await tryPool('city'); if (owned) { owned = adjustPoolRead(subject, owned, (cl && cl.appraisedValue) || subject.appraisedValue, cl); ownedKind = 'same-city market pool anchors (WIDENED area)'; } }
       const _appraisedFb = (cl && cl.appraisedValue > 0) ? cl.appraisedValue : subject.appraisedValue;
       if (!owned && _appraisedFb > 0) {
         const arvC = Math.round(_appraisedFb);
@@ -3491,7 +3497,6 @@ exports.handler = async (event) => {
           verify: ['No evidence-verified sold anchor in owned evidence (paid comp feed disconnected, Troy Dec 20) — numbers off the free county appraised value, LOW, NOT stamped; hand-check comps before offering.'] };
         ownedKind = 'county appraised value';
       }
-      if (!owned) { owned = await tryPool('city'); if (owned) owned = adjustPoolRead(subject, owned, (cl && cl.appraisedValue) || subject.appraisedValue, cl); ownedKind = 'same-city market pool anchors (WIDENED area)'; }
       if (owned) {
         owned.closeMatchThin = true; owned.thin = true; owned.doNotStamp = true; owned.poolDerived = true;
         owned.confidence = 'low'; owned.ownedFallback = ownedKind;

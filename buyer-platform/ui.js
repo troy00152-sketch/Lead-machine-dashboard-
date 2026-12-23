@@ -3,7 +3,7 @@
    Synthetic seed labeled; sending disabled; no fabricated stats. */
 (function(){
 const $=id=>document.getElementById(id);
-const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=n=>Number(n||0).toLocaleString('en-US');
 const money=n=>Number.isFinite(n)?'$'+fmt(n):'Unknown';
 const NAV=[['overview','◈','Overview'],['search','⌕','Buyer Search'],['database','▦','Buyer Database'],['hunter','⌖','National Buyer Hunter'],['vault','⬣','Staging Vault'],['profiles','◉','Buyer Profiles'],['matching','◎','Property Matching'],['ranked','≣','Ranked Buyers'],['distribution','➤','Deal Distribution'],['engagement','↗','Engagement'],['market','⬢','Market Intelligence'],['analytics','▥','Analytics'],['quality','✓','Data Quality'],['settings','⚙','Settings']];

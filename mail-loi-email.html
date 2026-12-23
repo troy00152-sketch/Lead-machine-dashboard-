@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Send LOI Email — Direct Property Buyers</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 24px; }
+  .card { max-width: 720px; margin: 0 auto; background: #1e293b; border-radius: 12px; padding: 24px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: #94a3b8; line-height: 1.5; margin: 0 0 16px; font-size: 14px; }
+  .banner { border-radius: 8px; padding: 10px 12px; font-size: 14px; font-weight: 600; margin-bottom: 8px; }
+  .banner.green { background: #14532d; color: #bbf7d0; }
+  .banner.amber { background: #713f12; color: #fde68a; }
+  .banner.red { background: #7f1d1d; color: #fecaca; }
+  .status { font-size: 13px; color: #94a3b8; margin-bottom: 16px; }
+  label { display: block; font-size: 13px; color: #94a3b8; margin: 12px 0 4px; }
+  input[type="text"], input[type="email"], input[type="number"] { width: 100%; box-sizing: border-box; background: #0f172a; border: 1px solid #334155; color: #e2e8f0; border-radius: 8px; padding: 10px 12px; font-size: 15px; }
+  input[readonly] { color: #94a3b8; }
+  .row { display: flex; gap: 12px; }
+  .row > div { flex: 1; }
+  .check { display: flex; align-items: flex-start; gap: 8px; margin-top: 14px; font-size: 14px; }
+  .check input { margin-top: 3px; }
+  .preview { background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 12px; margin-top: 16px; }
+  .preview h2 { font-size: 14px; margin: 0 0 6px; color: #cbd5e1; }
+  .preview .subj { font-weight: 700; margin-bottom: 8px; }
+  .preview pre { white-space: pre-wrap; word-break: break-word; font-family: Georgia, 'Times New Roman', serif; font-size: 13.5px; line-height: 1.55; margin: 0; color: #e2e8f0; }
+  .problems { color: #fca5a5; font-size: 13px; white-space: pre-line; margin-top: 12px; min-height: 18px; }
+  button { background: #b8892e; color: #0f172a; border: 0; border-radius: 8px; padding: 12px 20px; font-size: 16px; font-weight: 700; cursor: pointer; margin-top: 14px; }
+  button:disabled { background: #475569; color: #94a3b8; cursor: default; }
+  #result { margin-top: 16px; white-space: pre-wrap; word-break: break-word; background: #0f172a; border-radius: 8px; padding: 12px; font-family: monospace; font-size: 13px; min-height: 20px; }
+  .foot { font-size: 13px; color: #94a3b8; margin-top: 16px; line-height: 1.5; }
+  .foot a { color: #c9973f; }
+</style>
+<style>
+/* Mobile touch targets + responsive safety (Dec 23, 2026, Task C):
+   44px minimum tap height on phone widths; desktop untouched. */
+@media(max-width:820px){
+  button,.btn,input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"]),
+  select,textarea,[role="button"]{min-height:44px}
+  input[type="checkbox"],input[type="radio"]{width:24px;height:24px;flex:none;vertical-align:middle}
+  label:has(>input[type="checkbox"]),label:has(>input[type="radio"]){display:inline-flex;align-items:center;gap:8px;min-height:44px}
+  a[href^="tel:"]{display:inline-flex;align-items:center;min-height:44px}
+  img{max-width:100%}
+  table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+  code,pre{overflow-wrap:anywhere}
+  pre{max-width:100%;overflow-x:auto}
+}
+</style>
+<style id="cc-touch-targets-dec23">@media(max-width:820px){button,.btn,[role="button"]{min-height:44px!important;min-width:44px!important}input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"]),select,textarea{min-height:44px!important}nav a,header a,footer a,.topbar a,a.back,.back,.card a,main a,.wrap a,body>p a,a[href^="tel:"],a[href^="mailto:"]{min-height:44px!important;min-width:44px;display:inline-flex;align-items:center}input[type="checkbox"],input[type="radio"]{width:24px!important;height:24px!important}img{max-width:100%}}</style>
+</head>
+<body>
+<div class="card">
+  <h1>✉️ Send LOI Email</h1>
+  <p class="sub">The letter of intent as an email — same terms as the PostGrid LOI letter, sent through Mailgun from <b>offers@mail.directpropertybuyersllc.com</b>. Preview first, then confirm. The send runs through <b>cc-email-loi-send</b>, which re-checks the listing gate, the LAO, suppression, and the daily cap server-side.</p>
+  <div class="banner amber" id="modeBanner">Loading send status…</div>
+  <div class="status" id="statusLine"></div>
+
+  <label for="toEmail">Seller email (To)</label>
+  <input type="email" id="toEmail" placeholder="seller@example.com" autocomplete="off">
+
+  <label for="ownerName">Owner name</label>
+  <input type="text" id="ownerName" placeholder="Jane Owner" autocomplete="off">
+
+  <label for="propertyAddress">Property address</label>
+  <input type="text" id="propertyAddress" placeholder="955 Olin Ave, Indianapolis, IN 46222" autocomplete="off">
+
+  <div class="row">
+    <div>
+      <label for="offerAmount">Offer amount — LAO ($)</label>
+      <input type="number" id="offerAmount" placeholder="32657" min="1" step="1">
+    </div>
+    <div>
+      <label for="touch">Touch #</label>
+      <input type="number" id="touch" value="1" min="1" step="1">
+    </div>
+  </div>
+
+  <div class="row">
+    <div>
+      <label for="contactId">CRM contact ID (optional — enables the LAO cross-check)</label>
+      <input type="text" id="contactId" placeholder="c1" autocomplete="off">
+    </div>
+    <div>
+      <label for="letterDate">Letter date</label>
+      <input type="text" id="letterDate" readonly>
+    </div>
+  </div>
+
+  <label class="check"><input type="checkbox" id="listingVerified"> <span><b>Listing verified — not listed.</b> The listed-first check cleared this lead. An unverified listing stays locked; the server refuses it too.</span></label>
+
+  <div class="preview">
+    <h2>Email preview — exactly as it will render (server render is authoritative at send time)</h2>
+    <div class="subj" id="previewSubject">Subject: —</div>
+    <pre id="previewBody">Fill in the owner, property, and offer amount to see the email preview.</pre>
+  </div>
+
+  <div class="problems" id="problems"></div>
+  <button id="sendBtn" disabled>Send LOI email (test mode)</button>
+  <div id="result"></div>
+
+  <p class="foot">No auto-send: this page only reads the send status on load. The email goes out only when you click the button above. In test mode the function renders, validates, and logs — nothing reaches Mailgun. Live sends need Troy's Mailgun key and his word to flip MAIL_MODE. Prefill from a link: <code>?to=&amp;owner=&amp;property=&amp;offer=&amp;contactId=&amp;touch=&amp;listingVerified=1</code><br><a href="/index.html">← Back to dashboard</a> · <a href="/offer-flow.html">Offer Flow (LOI letter)</a></p>
+</div>
+<script src="assets/mail-loi-email.js"></script>
+</body>
+</html>

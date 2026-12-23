@@ -9,7 +9,7 @@
   'use strict';
   var elite = { expanded: false, /* r17: details collapsed default, SAY THIS+seller always visible */ calls: 0, connects: 0, dispositions: {}, startedAt: null, muted: false, held: false, speaker: false };
   window.__eliteSingle = elite;
-  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function txt(sel) { var e = document.querySelector(sel); return e ? e.textContent.trim() : ''; }
   function digits(p) { var d = String(p || '').replace(/\D/g, ''); if (d.length === 11 && d[0] === '1') d = d.slice(1); return d; }
   function fmtNum(p) { var d = digits(p); return d.length === 10 ? '(' + d.slice(0,3) + ') ' + d.slice(3,6) + '-' + d.slice(6) : String(p || ''); }

@@ -326,3 +326,48 @@ body>nav a{display:inline-flex;align-items:center;min-height:40px}
     scroll-padding-bottom:calc(84px + env(safe-area-inset-bottom))}
   .content{padding-bottom:calc(96px + env(safe-area-inset-bottom))!important}
 }
+
+/* =====================================================================
+   MOBILE TOUCH TARGETS + RESPONSIVE SAFETY — Dec 23, 2026 (Task C).
+   Audit: 871/1088 controls <44px; 18 pages had no media queries of
+   their own (they inherit this sheet). Phone widths only — desktop
+   layout untouched. Every tappable control gets a 44px minimum
+   height (WCAG 2.5.8 / Apple HIG); checkboxes/radios grow to 24px
+   with a 44px label tap area instead of distorting to 44px boxes.
+   Tables scroll sideways inside their card instead of pushing the
+   whole page wide; long unbroken strings (URLs/codes) wrap.
+   ===================================================================== */
+@media(max-width:820px){
+  button,.btn,input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"]),
+  select,textarea,[role="button"]{min-height:44px}
+  input[type="checkbox"],input[type="radio"]{width:24px;height:24px;flex:none;vertical-align:middle}
+  label:has(>input[type="checkbox"]),label:has(>input[type="radio"]){
+    display:inline-flex;align-items:center;gap:8px;min-height:44px}
+  a.back,.back,.tab,.chip,.cc-tab,.mkt-btn,.mini-btn{
+    min-height:44px;display:inline-flex;align-items:center}
+  .nav-item{min-height:44px}
+  #ccBottomNav a{min-height:48px;display:flex;flex-direction:column;align-items:center;justify-content:center}
+  .theme-toggle,.menu-btn,.cc-acct-btn,#ccNavCollapse{min-width:44px;min-height:44px}
+  #ccInstallBar button{min-height:44px;min-width:44px}
+  img{max-width:100%}
+  table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+  code,pre{overflow-wrap:anywhere}
+  pre{max-width:100%;overflow-x:auto}
+}
+
+/* TOUCH TARGETS RESUME — Dec 23, 2026: the layer above missed plain
+   nav/header/jump anchors (cc-nav/body>nav rules held them at 40px,
+   back links at ~15px, title jump chips at 32px in the 390px harness)
+   and page CSS after this sheet could shrink buttons/inputs back
+   under 44px. min-height/min-width only, phone widths only. */
+@media(max-width:820px){
+  button,.btn,[role="button"]{min-height:44px!important;min-width:44px!important}
+  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"]),
+  select,textarea{min-height:44px!important}
+  nav a,.cc-nav a,.sidebar a,header a,.cc-header a,.topbar a,.jump a,
+  .tabs a,.tabbar a,a.back,.back,.card a,.panel a,.bp-panel a,section a,
+  a[href^="tel:"],a[href^="mailto:"]{
+    min-height:44px!important;min-width:44px;display:inline-flex;align-items:center}
+  input[type="checkbox"],input[type="radio"]{
+    width:24px!important;height:24px!important}
+}

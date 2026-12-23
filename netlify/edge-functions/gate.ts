@@ -20,6 +20,111 @@ const IRISH_COOKIE_NAME = "lm_irish";
 const USER_COOKIE_NAME = "lm_user";
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 30; // 30 days
 
+
+// ===== Security headers / CORS / login rate limit (Dec 23, 2026) =====
+// One place stamps every response the gate returns or passes through,
+// so a function that still emits "Access-Control-Allow-Origin: *"
+// (64 of them do) can never widen access past the approved origins
+// below, and every page carries CSP/HSTS even when _headers (static
+// only) does not apply. _headers mirrors CSP_POLICY for static files
+// served without this gate; keep the two strings identical (the
+// security regression test asserts the match).
+//
+// CSP honesty note: the app is inline-script architecture, so
+// script-src still needs 'unsafe-inline' and connect/img stay broad
+// (Telnyx wss, map tiles, property-photo CDNs). What this policy DOES
+// enforce today: no framing by other sites, no <object>/<embed>, no
+// <base> hijack, forms post only to self, scripts only from self +
+// the four CDNs the pages actually load. Removing 'unsafe-inline'
+// needs the inline scripts extracted first — a separate project.
+const CSP_POLICY =
+  "default-src 'self'; script-src 'self' 'unsafe-inline' https://unpkg.com https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://maps.googleapis.com; " +
+  "style-src 'self' 'unsafe-inline' https://unpkg.com https://cdnjs.cloudflare.com https://fonts.googleapis.com; " +
+  "img-src 'self' data: blob: https:; font-src 'self' data: https://fonts.gstatic.com https://cdnjs.cloudflare.com; " +
+  "connect-src 'self' https: wss:; media-src 'self' blob: data: https:; frame-src 'self' blob: data:; " +
+  "worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'";
+const HSTS_POLICY = "max-age=31536000; includeSubDomains";
+
+// Approved browser origins for credentialed cross-origin calls:
+// Troy's dashboard domains (incl. client subdomains, which
+// lib-client.js already treats as tenants), the public website
+// (cash-offer funnel posts cross-origin), plus any exact origins
+// Troy adds via CC_ALLOWED_ORIGINS (comma-separated, e.g. the
+// off-site coach page origin if it is still used).
+const APPROVED_ORIGINS = new Set([
+  "https://leadmachineapp.com",
+  "https://www.leadmachineapp.com",
+  "https://app.leadmachineapp.com",
+  "https://directpropertybuyersllc.com",
+  "https://www.directpropertybuyersllc.com",
+]);
+function isApprovedOrigin(origin: string | null, extra: string): boolean {
+  if (!origin) return false;
+  if (APPROVED_ORIGINS.has(origin)) return true;
+  if (/^https:\/\/[a-z0-9-]+\.leadmachineapp\.com$/.test(origin)) return true;
+  return extra.split(",").map((o) => o.trim()).filter(Boolean).includes(origin);
+}
+
+function applySecurityHeaders(res: Response): Response {
+  res.headers.set("strict-transport-security", HSTS_POLICY);
+  res.headers.set("x-content-type-options", "nosniff");
+  res.headers.set("referrer-policy", "strict-origin-when-cross-origin");
+  res.headers.set("permissions-policy", "camera=(self), microphone=(self), geolocation=(self), payment=(), usb=()");
+  const ct = res.headers.get("content-type") || "";
+  if (ct.includes("text/html")) res.headers.set("content-security-policy", CSP_POLICY);
+  return res;
+}
+
+// Function responses only: replace whatever CORS the function set
+// with the approved-origin rule. Approved origin -> echoed back
+// with credentials allowed. Anything else (or no Origin) -> no
+// Access-Control-Allow-Origin at all, so a browser on another site
+// cannot read the response. Same-origin dashboard calls never
+// needed CORS and are unaffected.
+function applyCors(req: Request, res: Response, extraOrigins: string): Response {
+  const origin = req.headers.get("origin");
+  res.headers.delete("access-control-allow-origin");
+  res.headers.delete("access-control-allow-credentials");
+  if (origin && isApprovedOrigin(origin, extraOrigins)) {
+    res.headers.set("access-control-allow-origin", origin);
+    res.headers.set("access-control-allow-credentials", "true");
+    const vary = res.headers.get("vary");
+    res.headers.set("vary", vary && !/\borigin\b/i.test(vary) ? vary + ", Origin" : (vary || "Origin"));
+  } else {
+    res.headers.delete("access-control-allow-methods");
+    res.headers.delete("access-control-allow-headers");
+  }
+  return res;
+}
+
+// Login rate limiting: 5 failures per IP in 15 minutes locks that
+// IP out for the rest of the window (429 + Retry-After), and every
+// failure costs a 400ms delay. In-memory per edge isolate — a
+// determined attacker spread across isolates/IPs gets more tries
+// than 5, so this slows guessing, it does not make a weak password
+// safe. A durable counter would need a store the edge can write.
+const LOGIN_MAX_FAILURES = 5;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const loginFailures = new Map<string, number[]>();
+function loginClientKey(req: Request, context: any): string {
+  const ip = (context && context.ip) ||
+    req.headers.get("x-nf-client-connection-ip") ||
+    (req.headers.get("x-forwarded-for") || "").split(",")[0].trim();
+  return ip || "unknown";
+}
+function loginLockedForMs(key: string, now: number): number {
+  const list = (loginFailures.get(key) || []).filter((t) => now - t < LOGIN_WINDOW_MS);
+  if (list.length) loginFailures.set(key, list); else loginFailures.delete(key);
+  if (list.length < LOGIN_MAX_FAILURES) return 0;
+  return Math.max(0, list[0] + LOGIN_WINDOW_MS - now);
+}
+function recordLoginFailure(key: string, now: number): void {
+  if (loginFailures.size > 5000) loginFailures.clear(); // bound memory; window is short
+  const list = (loginFailures.get(key) || []).filter((t) => now - t < LOGIN_WINDOW_MS);
+  list.push(now);
+  loginFailures.set(key, list);
+}
+
 const te = new TextEncoder();
 
 async function hmacHex(message: string, secret: string): Promise<string> {
@@ -40,6 +145,17 @@ function safeEqual(a: string, b: string): boolean {
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
+}
+
+// Compare a login attempt with a configured code without leaking
+// length or prefix through timing: HMAC both sides under the gate
+// secret, then constant-time compare equal-length hex digests.
+async function secretEqual(attempt: string, expected: string, secret: string): Promise<boolean> {
+  const [a, b] = await Promise.all([
+    hmacHex("login:" + attempt, secret),
+    hmacHex("login:" + expected, secret),
+  ]);
+  return safeEqual(a, b);
 }
 
 function getCookie(req: Request, name: string): string | null {
@@ -230,13 +346,13 @@ function isFunctionPath(pathname: string): boolean {
 
 async function userCookie(user: string, expiry: string, secret: string): Promise<string> {
   const sig = await hmacHex(expiry + ".user." + user, secret);
-  return `${USER_COOKIE_NAME}=${expiry}.${user}.${sig}; Path=/; Max-Age=${COOKIE_MAX_AGE}; HttpOnly; Secure; SameSite=None`;
+  return `${USER_COOKIE_NAME}=${expiry}.${user}.${sig}; Path=/; Max-Age=${COOKIE_MAX_AGE}; HttpOnly; Secure; SameSite=Lax`;
 }
 function clearedCookie(name: string): string {
-  return `${name}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=None`;
+  return `${name}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=Lax`;
 }
 
-function loginPage(error: boolean): Response {
+function loginPage(error: boolean, message?: string, status?: number): Response {
   const html = `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
@@ -256,7 +372,7 @@ button:hover{background:#e55f16}
 <div class="card">
 <div class="logo">Acquisition <span>Command Center</span></div>
 <div class="sub">Direct Property Buyers · Private</div>
-<div class="err">${error ? "Wrong password — try again." : ""}</div>
+<div class="err">${error ? (message || "Wrong password — try again.") : ""}</div>
 <form method="POST" action="/__login" id="loginForm">
 <input type="password" name="password" placeholder="Password" autocomplete="current-password" autofocus>
 <button type="submit">Sign in</button>
@@ -269,7 +385,7 @@ if (window.self !== window.top) {
 }
 </script></div></body></html>`;
   return new Response(html, {
-    status: 401,
+    status: status || 401,
     headers: {
       "content-type": "text/html; charset=utf-8",
       "x-robots-tag": "noindex, nofollow",
@@ -278,7 +394,7 @@ if (window.self !== window.top) {
   });
 }
 
-export default async function handler(req: Request, context: any) {
+async function handle(req: Request, context: any) {
   const getEnv = (k: string): string => {
     try {
       const v = (Deno as any).env.get(k);
@@ -304,9 +420,17 @@ export default async function handler(req: Request, context: any) {
 
   // Login submission.
   if (url.pathname === "/__login" && req.method === "POST") {
+    const clientKey = loginClientKey(req, context);
+    const lockedMs = loginLockedForMs(clientKey, Date.now());
+    if (lockedMs > 0) {
+      const res = loginPage(true, "Too many failed attempts — wait a few minutes and try again.", 429);
+      res.headers.set("retry-after", String(Math.ceil(lockedMs / 1000)));
+      return res;
+    }
     const form = await req.formData().catch(() => null);
     const attempt = (form?.get("password") || "").toString();
-    if (password && attempt && safeEqual(attempt, password)) {
+    if (password && attempt && (await secretEqual(attempt, password, secret))) {
+      loginFailures.delete(clientKey);
       const expiry = String(Math.floor(Date.now() / 1000) + COOKIE_MAX_AGE);
       const sig = await hmacHex(expiry, secret);
       const headers = new Headers({
@@ -314,11 +438,11 @@ export default async function handler(req: Request, context: any) {
         "x-robots-tag": "noindex, nofollow",
         "cache-control": "no-store",
       });
-      headers.append("set-cookie", `${COOKIE_NAME}=${expiry}.${sig}; Path=/; Max-Age=${COOKIE_MAX_AGE}; HttpOnly; Secure; SameSite=None`);
+      headers.append("set-cookie", `${COOKIE_NAME}=${expiry}.${sig}; Path=/; Max-Age=${COOKIE_MAX_AGE}; HttpOnly; Secure; SameSite=Lax`);
       // One tier per browser: a full login retires any Irish cookie
       // (and vice versa below) so a stale second cookie can never
       // widen or confuse the session tier.
-      headers.append("set-cookie", `${IRISH_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None`);
+      headers.append("set-cookie", `${IRISH_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`);
       headers.append("set-cookie", await userCookie("troy", expiry, secret));
       return new Response(null, { status: 303, headers });
     }
@@ -326,12 +450,13 @@ export default async function handler(req: Request, context: any) {
     // own identity/avatar. Fail closed when PAULA_ACCESS_CODE is
     // unset; exact match (trimmed), like the dashboard password.
     const paulaCode = getEnv("PAULA_ACCESS_CODE");
-    if (paulaCode && attempt && safeEqual(attempt.trim(), paulaCode.trim())) {
+    if (paulaCode && attempt && (await secretEqual(attempt.trim(), paulaCode.trim(), secret))) {
+      loginFailures.delete(clientKey);
       const expiry = String(Math.floor(Date.now() / 1000) + COOKIE_MAX_AGE);
       const sig = await hmacHex(expiry, secret);
       const headers = new Headers({ location: "/", "x-robots-tag": "noindex, nofollow", "cache-control": "no-store" });
-      headers.append("set-cookie", `${COOKIE_NAME}=${expiry}.${sig}; Path=/; Max-Age=${COOKIE_MAX_AGE}; HttpOnly; Secure; SameSite=None`);
-      headers.append("set-cookie", `${IRISH_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None`);
+      headers.append("set-cookie", `${COOKIE_NAME}=${expiry}.${sig}; Path=/; Max-Age=${COOKIE_MAX_AGE}; HttpOnly; Secure; SameSite=Lax`);
+      headers.append("set-cookie", `${IRISH_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`);
       headers.append("set-cookie", await userCookie("paula", expiry, secret));
       return new Response(null, { status: 303, headers });
     }
@@ -344,7 +469,8 @@ export default async function handler(req: Request, context: any) {
     // Her code therefore matches case-insensitively (trimmed); the
     // dashboard password above stays exact-match.
     const irishCode = getEnv("IRISH_ACCESS_CODE");
-    if (irishCode && attempt && safeEqual(attempt.trim().toLowerCase(), irishCode.trim().toLowerCase())) {
+    if (irishCode && attempt && (await secretEqual(attempt.trim().toLowerCase(), irishCode.trim().toLowerCase(), secret))) {
+      loginFailures.delete(clientKey);
       const expiry = String(Math.floor(Date.now() / 1000) + COOKIE_MAX_AGE);
       const sig = await hmacHex(expiry + ".irish", secret);
       const headers = new Headers({
@@ -352,11 +478,13 @@ export default async function handler(req: Request, context: any) {
         "x-robots-tag": "noindex, nofollow",
         "cache-control": "no-store",
       });
-      headers.append("set-cookie", `${IRISH_COOKIE_NAME}=${expiry}.irish.${sig}; Path=/; Max-Age=${COOKIE_MAX_AGE}; HttpOnly; Secure; SameSite=None`);
-      headers.append("set-cookie", `${COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None`);
+      headers.append("set-cookie", `${IRISH_COOKIE_NAME}=${expiry}.irish.${sig}; Path=/; Max-Age=${COOKIE_MAX_AGE}; HttpOnly; Secure; SameSite=Lax`);
+      headers.append("set-cookie", `${COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`);
       headers.append("set-cookie", await userCookie("irish", expiry, secret));
       return new Response(null, { status: 303, headers });
     }
+    recordLoginFailure(clientKey, Date.now());
+    await new Promise((r) => setTimeout(r, 400)); // slow guessing down
     return loginPage(true);
   }
 
@@ -403,9 +531,9 @@ export default async function handler(req: Request, context: any) {
   // failure): Telnyx POSTs here with NO dashboard cookie, so the gate
   // answered 401 and every inbound reply + delivery receipt died before
   // the function ever ran. Both functions verify the Telnyx Ed25519
-  // signature themselves when TELNYX_PUBLIC_KEY is set (telnyx-webhook.js
-  // / telnyx-voice-webhook.js); with the key unset they process
-  // unverified and warn (pre-launch TODO: set the key). NEVER re-gate
+  // signature themselves and FAIL CLOSED (Dec 23, 2026): a missing
+  // or malformed TELNYX_PUBLIC_KEY refuses every event (503), a bad
+  // signature is 400 — nothing processes unverified. NEVER re-gate
   // these paths — gating them breaks SMS-in, SMS status updates, and
   // inbound calls with no visible error in the app.
   // Sam (added Nov 27, 2026): ElevenLabs posts here with no dashboard
@@ -550,4 +678,33 @@ export default async function handler(req: Request, context: any) {
   return isFunctionPath(url.pathname)
     ? functionJsonError(401, "Not signed in.")
     : loginPage(false);
+}
+
+// Outer handler: CORS preflight for approved origins (preflights
+// carry no cookie, so they must be answered before the auth gate),
+// then the gate itself, then security headers on every response and
+// the approved-origin CORS rule on every function response.
+export default async function handler(req: Request, context: any) {
+  const url = new URL(req.url);
+  let extraOrigins = "";
+  try { extraOrigins = (Deno as any).env.get("CC_ALLOWED_ORIGINS") || ""; } catch { /* no env */ }
+  const origin = req.headers.get("origin");
+  if (req.method === "OPTIONS" && origin && isFunctionPath(url.pathname)) {
+    if (!isApprovedOrigin(origin, extraOrigins)) {
+      return applySecurityHeaders(functionJsonError(403, "Origin not approved."));
+    }
+    const headers = new Headers({
+      "access-control-allow-origin": origin,
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+      "access-control-allow-headers": req.headers.get("access-control-request-headers") || "Content-Type, Authorization",
+      "access-control-max-age": "600",
+      "vary": "Origin, Access-Control-Request-Headers",
+      "cache-control": "no-store",
+    });
+    return applySecurityHeaders(new Response(null, { status: 204, headers }));
+  }
+  const res = await handle(req, context);
+  if (isFunctionPath(url.pathname)) applyCors(req, res, extraOrigins);
+  return applySecurityHeaders(res);
 }

@@ -22,7 +22,7 @@
 <div class="card"><h2>History &amp; recovery objectives</h2><div id="hist" class="muted"></div></div>
 </main>
 <script>
-const $=id=>document.getElementById(id);const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const $=id=>document.getElementById(id);const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function fetchJSON(url,opts,ms){const c=new AbortController();const t=setTimeout(()=>c.abort(),ms||12000);
  try{const r=await fetch(url,{credentials:'include',...(opts||{}),signal:c.signal});const d=await r.json().catch(()=>({}));
   if(!r.ok)throw new Error(d.error||('HTTP '+r.status));return d;}

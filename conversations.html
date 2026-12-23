@@ -1054,7 +1054,7 @@
      assets/listing-insights.js the Comps tab loads in index.html.
      Conversations Run Comps never loaded it, so a listed house
      showed "listing status not checked" and MAO/LAO got stamped. -->
-<script src="assets/listing-insights.js"></script>
+<script src="assets/listing-insights.js" defer></script>
 <link rel="stylesheet" href="/cc-design.css">
 <script src="/cc-design.js" defer></script>
 <script>
@@ -1517,8 +1517,8 @@
 
 <!-- Live script panel (Dec 5, 2026): shared cc-script-panel.js, same
      panel as the triple-line dialer. Loads before the main script. -->
-<script src="cc-script-panel.js"></script>
-<script src="cc-live-listen.js"></script>
+<script src="cc-script-panel.js" defer></script>
+<script src="cc-live-listen.js" defer></script>
 <script>
 'use strict';
 var API = '/.netlify/functions/cc-conversations-api';
@@ -4061,7 +4061,14 @@ function panelClearStaleTrio(addr) {
   if (state.panelComps) {
     state.panelComps.arv = null; state.panelComps.mao = null; state.panelComps.lao = null;
     if (state.panelComps.gemini) {
-      state.panelComps.gemini.arv = null; state.panelComps.gemini.mao = null; state.panelComps.gemini.lao = null;
+      /* Dec 23 Screen trio is display-only: stash its numbers under
+         screen* before blanking the trio fields, else the clear
+         kills the labeled Screen read it just rendered. Stamp,
+         copy and offer gates read arv/mao/lao + approval state —
+         never screen* — so nothing here authorizes a number. */
+      var _g = state.panelComps.gemini;
+      if (+_g.arv > 0) { _g.screenArv = +_g.arv; _g.screenMao = _g.mao; _g.screenLao = _g.lao; }
+      _g.arv = null; _g.mao = null; _g.lao = null;
     }
     state.panelComps.stamped = false;
   }
@@ -4097,12 +4104,19 @@ function panelScreenTrioHtml(g, d) {
      numbers the screen withheld because best3 was empty. Show the
      labeled Screen trio for owned-fallback reads too — basis line
      says appraised, never comp-approved. Zero-evidence still holds. */
-  if (!d || !(+d.arv > 0) || !((d.best3 && d.best3.length) || d.ownedFallback)) return panelUnapprovedHoldHtml();
-  if (g && g.geminiListing && g.geminiListing.listed) return panelUnapprovedHoldHtml();
+  var _arv = +d.arv > 0 ? +d.arv : +d.screenArv;
+  var _mao = d.mao != null ? d.mao : d.screenMao;
+  var _lao = d.lao != null ? d.lao : d.screenLao;
+  if (!d || d.quarantineHold || !(_arv > 0) || !((d.best3 && d.best3.length) || d.ownedFallback)) return panelUnapprovedHoldHtml();
+  var _li = (g && g.geminiListing) || d.listing || null;
+  var _blocked = ['active','pending','contingent','listed','for sale','for-sale','forsale','under contract','under-contract','coming soon','coming-soon'];
+  if (_li && (_li.listed === true || _li.pass === true
+      || _blocked.indexOf(String(_li.status || _li.listingStatus || '').trim().toLowerCase()) >= 0)) return panelUnapprovedHoldHtml();
+  if (d.listing && d.listing !== _li && (d.listing.listed === true || d.listing.pass === true)) return panelUnapprovedHoldHtml();
   var money = function (n) { return (n != null && Number(n) > 0) ? '$' + Number(n).toLocaleString() : '—'; };
-  return '<div data-screen-trio="1" class="panel-comps-num" style="color:#ffcc66;font-weight:800">Screen ARV (NOT APPROVED) <b>' + money(d.arv) + '</b>'
+  return '<div data-screen-trio="1" class="panel-comps-num" style="color:#ffcc66;font-weight:800">Screen ARV (NOT APPROVED) <b>' + money(_arv) + '</b>'
     + ' <span style="font-weight:400">· low confidence · ' + ((d.best3 && d.best3.length) ? d.best3.length + ' anchor(s)' : 'county appraised fallback, 0 anchors') + ' · not stamped</span></div>'
-    + '<div data-screen-trio="1" class="panel-comps-num">Screen MAO ceiling <b>' + money(d.mao) + '</b> · Screen LAO opening <b>' + money(d.lao) + '</b>'
+    + '<div data-screen-trio="1" class="panel-comps-num">Screen MAO ceiling <b>' + money(_mao) + '</b> · Screen LAO opening <b>' + money(_lao) + '</b>'
     + ' <span style="color:var(--muted)">· ' + money(d.repairs) + ' repairs · do not quote/copy until approved + listing checked</span></div>';
 }
 function panelStreetKey(addr) {

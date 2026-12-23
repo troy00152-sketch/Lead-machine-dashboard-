@@ -16,7 +16,10 @@ async function runScheduled(event, deps = {}) {
     return { statusCode: 200, body: JSON.stringify({ ok: true, ran: false, reason: 'live_gate_closed' }) };
   const now = deps.now || new Date();
   const et = lib.etParts(now);
-  if (et.hour !== 8)
+  /* 8 AM ET primary; 9 AM ET is catch-up only (Dec 23 no-run audit):
+     a delayed/missed 8 AM fire used to lose the whole day. The
+     already_ran_today check below still prevents any double run. */
+  if (et.hour !== 8 && et.hour !== 9)
     return { statusCode: 200, body: JSON.stringify({ ok: true, ran: false, reason: 'not_8am_et', et }) };
   const store = deps.store || lib.blobStore(event);
   const state = await lib.loadState(store);
@@ -24,6 +27,8 @@ async function runScheduled(event, deps = {}) {
     return { statusCode: 200, body: JSON.stringify({ ok: true, ran: false, reason: 'already_ran_today_et', et }) };
   const run = await lib.runHunt(state, deps.fetchImpl || fetch, now);
   await lib.saveState(store, state);
+  if (run.failed)
+    return { statusCode: 200, body: JSON.stringify({ ok: true, ran: false, reason: run.reason, run }) };
   return { statusCode: 200, body: JSON.stringify({ ok: true, ran: true, run }) };
 }
 exports.handler = event => runScheduled(event);
