@@ -193,6 +193,7 @@ const WORKFLOWS = {
     hlWorkflowId: 'f9789909-4ac3-4f37-8d11-655e8ef50cf3',
     hlFromNumber: '+19043952638',
     telnyxMarket: 'florida',
+    followUps: followUps(), // Florida ACTIVE again Dec 19, 2026 — active markets carry the 30-180 cadence (was [] while inactive; Dec 22 double-check)
     // NOTE: window/settingsWindow stay Mon–Sat (shared WAIT_WINDOW) on
     // purpose — HL Florida's Mon–Fri Wait vs Tue–Sat Settings mismatch is
     // an HL inconsistency, not a rule. See header comment.

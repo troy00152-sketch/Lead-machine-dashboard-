@@ -75,3 +75,6 @@ exports.handler = async (event) => {
   return { statusCode: 200, body: JSON.stringify({ ok: out.ok, triggered: null, triggerError: trig.error, fallback: out }) };
 };
 module.exports = { handler: exports.handler, triggerBackground, siteBase, __setTestFetch };
+
+/* Reliability heartbeat (fail-open, gate-closed default) */
+try{const _h=exports.handler;exports.handler=(event)=>require('./cc-reliability-integrate').heartbeat('backup',()=>_h(event),{event});if(module.exports&&module.exports.handler)module.exports.handler=exports.handler;}catch(e){}

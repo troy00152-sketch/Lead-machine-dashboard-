@@ -1028,6 +1028,7 @@ exports.handler = async (event) => {
           indexMissing = w.missing;
         }
       } catch (e) { /* enrollment stands; tick scan recovers */ indexVerified = false; }
+      try{await require('./cc-reliability-integrate').autoEnqueue(contacts,{event});}catch(e){}
       return ok({ enrolled, skipped, results, indexVerified, indexRepairAttempts, indexMissing });
     }
 

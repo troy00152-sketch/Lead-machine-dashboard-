@@ -4409,15 +4409,28 @@ function panelFrontierStrip(g) {
     sam +
     '<div class="panel-comps-note" id="panelFrontierBox" style="margin-top:10px"><button type="button" class="btn small" onclick="panelFrontierLoad()" style="cursor:pointer">Check buyer demand in this ZIP</button> <a class="btn small" href="/frontier.html" target="_blank" rel="noopener" style="text-decoration:none">More market details</a></div></div>';
 }
+function panelFrontierZip() {
+  /* Dec 22, 2026 fix: panelFrontierLoad used to call
+     panelCompsAddress with NO contact argument, so address/ZIP
+     came back empty in every market and buyer demand always read
+     "no recorded closings, bids or sales yet" on 0 records. The ZIP
+     comes from the resolved contact (postalCode/zip fields, embedded
+     address text) via panelCompleteAddress — never regex-guessed
+     from the address string, where a 5-digit house number wins. */
+  try {
+    var done = panelCompleteAddress(resolvedThreadContact());
+    var zip = String((done && done.zip) || '').trim();
+    return /^\d{5}$/.test(zip) ? zip : '';
+  } catch (e) { return ''; }
+}
 function panelFrontierLoad() {
   var box = document.getElementById('panelFrontierBox'); if (!box) return;
-  var addr = ''; try { addr = panelCompsAddress() || ''; } catch (e) {}
-  var m = String(addr).match(/\b(\d{5})\b/); var zip = m ? m[1] : '';
+  var zip = panelFrontierZip();
+  if (!zip) { box.textContent = 'No ZIP code on this contact yet — buyer demand cannot be checked until the property ZIP is on the record.'; return; }
   box.textContent = 'Checking buyer demand…';
   fetch('/.netlify/functions/cc-frontier-api?action=state&zip=' + encodeURIComponent(zip)).then(function(r){return r.json();}).then(function(d){
     if (box.isConnected === false) return; /* panel re-rendered for another house */
-    var curAddr = ''; try { curAddr = panelCompsAddress() || ''; } catch (e) {}
-    var curZip = (String(curAddr).match(/\b(\d{5})\b/) || [])[1] || '';
+    var curZip = panelFrontierZip();
     if (curZip && zip && curZip !== zip) return;
     var L = d.liquidity || {};
     box.innerHTML = '🏠 Buyer demand, ZIP ' + esc(L.zip || zip || '—') + ': ' + (L.calibratedPpsf ? '<b>$' + L.calibratedPpsf + '/sqft</b> from real sales' : 'no recorded closings, bids or sales yet') + ' · based on ' + (L.sampleSize || 0) + ' records<br>🏛️ Title: unknown until checked — never treat it as clear. <a href="/frontier.html" target="_blank" rel="noopener">More market details ↗</a>';

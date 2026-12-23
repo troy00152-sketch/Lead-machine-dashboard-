@@ -1,0 +1,33 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Command Center — Reliability & Comps</title>
+<style>body{font-family:system-ui;background:#0b1220;color:#e8eef7;margin:0;padding:20px}
+a{color:#2dd4bf}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.card{background:#131e33;border:1px solid #24365a;border-radius:12px;padding:14px}
+.big{font-size:28px;font-weight:700}.muted{color:#93a4bd}table{width:100%;border-collapse:collapse}
+td,th{padding:8px;border-bottom:1px solid #24365a;text-align:left}</style></head><body>
+<p><a href="/">← Back to Dashboard</a></p>
+<h1>Reliability &amp; Comps — Daily</h1>
+<p class="muted" id="note">Loading…</p>
+<div class="grid" id="cards"></div>
+<h2>Job health</h2><div id="jobs"></div>
+<h2>Comps review queue</h2><div id="queue"></div>
+<script>
+fetch('/.netlify/functions/cc-reliability-api').then(r=>r.json()).then(d=>{
+  if(!d.enabled){document.getElementById('note').textContent=
+    'Reliability system built, not activated yet — '+(d.note||d.reason||'');return;}
+  const m=d.metrics;document.getElementById('note').textContent='Date '+m.date;
+  const cards=[['Received',m.received],['Processed',m.processed],['Retries',m.retries],['Comps complete',m.complete],
+    ['Awaiting',m.awaiting],['Failed',m.failed],['Manual review',m.review],
+    ['ARV/MAO complete %',m.arvMaoCompletionRate]];
+  document.getElementById('cards').innerHTML=cards.map(c=>
+    '<div class="card"><div class="big">'+c[1]+'</div><div class="muted">'+c[0]+'</div></div>').join('');
+  document.getElementById('jobs').innerHTML='<table><tr><th>Job</th><th>Status</th><th>Last completed</th></tr>'+
+    m.jobs.map(j=>'<tr><td>'+j.label+'</td><td>'+j.status+'</td><td>'+(j.lastCompletedAt||'—')+'</td><td>'+(j.lastError||'—')+'</td></tr>').join('')+'</table>';
+  const q=(d.queue||[]).filter(i=>i.status!=='complete');
+  document.getElementById('queue').innerHTML=q.length?
+    '<table><tr><th>Property</th><th>Status</th><th>Reason</th></tr>'+
+    q.map(i=>'<tr><td>'+i.address+'</td><td>'+i.status+'</td><td>'+(i.reason||'awaiting comps')+'</td></tr>').join('')+'</table>'
+    :'<p class="muted">Nothing waiting.</p>';
+}).catch(e=>{document.getElementById('note').textContent='Could not load: '+e;});
+</script></body></html>

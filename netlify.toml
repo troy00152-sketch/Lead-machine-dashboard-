@@ -398,3 +398,14 @@
 
 [functions."cc-buyer-hunter-api"]
   timeout = 26
+
+# CC Reliability daily check (Dec 22, 2026 — staged, NOT activated).
+# Records job-ledger completion, flags stale/failed jobs + comps
+# retry-due items. Gate RELIABILITY_LIVE=1 (separate authorization);
+# closed = no Blobs access. No send/spend code.
+[functions."cc-reliability-scheduled"]
+  schedule = "30 13 * * *"
+  timeout = 26
+
+[functions."cc-reliability-api"]
+  timeout = 26

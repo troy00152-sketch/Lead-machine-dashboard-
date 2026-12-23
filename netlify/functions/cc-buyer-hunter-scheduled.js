@@ -28,3 +28,6 @@ async function runScheduled(event, deps = {}) {
 }
 exports.handler = event => runScheduled(event);
 module.exports = { handler: exports.handler, runScheduled };
+
+/* Reliability heartbeat (fail-open, gate-closed default) */
+try{const _h=exports.handler;exports.handler=(event)=>require('./cc-reliability-integrate').heartbeat('buyer-hunter',()=>_h(event),{event});if(module.exports&&module.exports.handler)module.exports.handler=exports.handler;}catch(e){}

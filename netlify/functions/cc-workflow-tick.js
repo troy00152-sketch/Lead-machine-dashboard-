@@ -170,3 +170,6 @@ exports._test = {
   },
   isScheduledInvocation,
 };
+
+/* Reliability heartbeat (fail-open, gate-closed default) */
+try{const _h=exports.handler;exports.handler=(event)=>require('./cc-reliability-integrate').heartbeat('workflow-tick',()=>_h(event),{event});if(module.exports&&module.exports.handler)module.exports.handler=exports.handler;}catch(e){}

@@ -314,10 +314,15 @@ const UNEVALUATED_MAX_AGE_MS = 15 * 60 * 1000;
 // Sunday inbound already replies. The gap was PRE-hours inbound
 // (Charlie Owens, Sun Dec 20 6:56 AM ET "Open"): after-hours at
 // arrival, then invisible to this 2-15 min scan once 8 AM opened.
-// Extended rescue: same ET day, arrived before 8 AM, latest inbound,
-// no outbound after it, no non-after-hours bot decision — enqueue
-// once the 8-21 window is open (any day, Sunday included). The hook
-// still enforces seals/hours/guards on the retry.
+// Extended rescue: arrived in the after-hours stretch immediately
+// before the current reply window — before 8 AM the same ET day OR
+// at/after 9 PM the previous ET evening (Troy, Dec 22, 2026: sellers
+// who text after hours get answered when the window opens at 8 AM;
+// the same-day-only rule dropped every 9 PM+ text overnight) —
+// latest inbound, no outbound after it, no non-after-hours bot
+// decision — enqueue once the 8-21 window is open (any day, Sunday
+// included). Older than that stretch stays dead (no resurrecting
+// stale threads). The hook still enforces seals/hours/guards.
 function etParts(ms) {
   const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(ms));
   const get = (t) => { const x = parts.find((y) => y.type === t); return x ? x.value : ''; };
@@ -326,7 +331,10 @@ function etParts(ms) {
 function preHoursRescueEligible(thread, m, now) {
   const np = etParts(now); const mp = etParts(m.at || 0);
   if (!(np.hour >= 8 && np.hour < 21)) return false; // reply window, Sunday included
-  if (mp.date !== np.date || mp.hour >= 8) return false; // same ET day, arrived pre-hours
+  const dayDiff = Math.round((Date.parse(np.date + 'T12:00:00Z') - Date.parse(mp.date + 'T12:00:00Z')) / 86400000);
+  const preHoursSameDay = dayDiff === 0 && mp.hour < 8;
+  const afterHoursPrevEvening = dayDiff === 1 && mp.hour >= 21;
+  if (!preHoursSameDay && !afterHoursPrevEvening) return false;
   const msgs = Array.isArray(thread.messages) ? thread.messages : [];
   if (msgs.some((x) => x && x.dir === 'out' && (x.at || 0) > (m.at || 0))) return false;
   if (msgs.some((x) => x && x.dir === 'in' && (x.at || 0) > (m.at || 0))) return false; // latest inbound only
@@ -364,7 +372,9 @@ async function sweepUnevaluatedInbounds(event, opts) {
   }
   const threads = (idx && idx.threads && typeof idx.threads === 'object') ? idx.threads : {};
   const keys = Object.keys(threads)
-    .filter((k) => ((threads[k] || {}).lastAt || 0) > now - ((etParts(now).hour >= 8 && etParts(now).hour < 21) ? 14 * 60 * 60 * 1000 : UNEVALUATED_MAX_AGE_MS))
+    // 24h in-hours lookback: a 9 PM inbound must still be visible
+    // through the whole next reply window if ticks/enqueues lag.
+    .filter((k) => ((threads[k] || {}).lastAt || 0) > now - ((etParts(now).hour >= 8 && etParts(now).hour < 21) ? 24 * 60 * 60 * 1000 : UNEVALUATED_MAX_AGE_MS))
     .sort((a, b) => (((threads[b] || {}).lastAt || 0) - ((threads[a] || {}).lastAt || 0)))
     .slice(0, UNEVALUATED_MAX_THREADS);
   for (const key of keys) {
@@ -1610,3 +1620,6 @@ exports._test = {
     deps.optOutStores = null;
   },
 };
+
+/* Reliability heartbeat (fail-open, gate-closed default) */
+try{const _h=exports.handler;exports.handler=(event)=>require('./cc-reliability-integrate').heartbeat('inbound-sweep',()=>_h(event),{event});if(module.exports&&module.exports.handler)module.exports.handler=exports.handler;}catch(e){}
