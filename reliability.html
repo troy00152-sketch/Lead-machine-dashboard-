@@ -13,9 +13,18 @@ td,th{padding:8px;border-bottom:1px solid #24365a;text-align:left}</style></head
 <h2>Job health</h2><div id="jobs"></div>
 <h2>Comps review queue</h2><div id="queue"></div>
 <script>
-fetch('/.netlify/functions/cc-reliability-api').then(r=>r.json()).then(d=>{
-  if(!d.enabled){document.getElementById('note').textContent=
-    'Reliability system built, not activated yet — '+(d.note||d.reason||'');return;}
+fetch('/.netlify/functions/cc-reliability-api',{credentials:'same-origin',cache:'no-store'})
+.then(async r=>{const d=await r.json().catch(()=>({}));return{status:r.status,d};}).then(({status,d})=>{
+  if(!d.enabled){
+    /* Only a closed gate means "not activated". Auth/store/server
+       failures must say what they are (Dec 23 masking bug). */
+    document.getElementById('note').textContent=
+      d.reason==='live_gate_closed'
+        ? 'Reliability system built, not activated yet — '+(d.note||'')
+        : status===401
+          ? 'Not signed in — open the dashboard, sign in, then reload this page.'
+          : 'Reliability is activated but could not load (HTTP '+status+') — '+(d.note||d.error||d.reason||'unknown error');
+    return;}
   const m=d.metrics;document.getElementById('note').textContent='Date '+m.date;
   const cards=[['Received',m.received],['Processed',m.processed],['Retries',m.retries],['Comps complete',m.complete],
     ['Awaiting',m.awaiting],['Failed',m.failed],['Manual review',m.review],

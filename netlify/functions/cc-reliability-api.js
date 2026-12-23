@@ -24,8 +24,17 @@ async function handle(event,deps={}){
   if(!isAdmin(event,env)) return json(401,{error:'Not signed in'});
   if(!lib.liveEnabled(env)) return json(200,{enabled:false,reason:'live_gate_closed',
     note:'Set RELIABILITY_LIVE=1 (separate authorization) to activate.'});
-  const store=deps.store||lib.blobStore(event);
-  const state=await lib.loadState(store);
+  let store,state;
+  try{
+    store=deps.store||lib.blobStore(event);
+    state=await lib.loadState(store);
+  }catch(e){
+    /* Gate is open but the store failed — say so. Never let this
+       read as "not activated" (Dec 23 masking bug). */
+    return json(503,{enabled:false,liveGate:true,reason:'store_error',
+      error:String(e&&e.message||e),
+      note:'RELIABILITY_LIVE is on, but the reliability store could not be read.'});
+  }
   if(event.httpMethod==='POST'){
     let b={}; try{b=JSON.parse(event.body||'{}');}catch(e){}
     if(b.action==='enqueue'){
@@ -37,7 +46,10 @@ async function handle(event,deps={}){
     } else if(b.action==='run'){
       state.ledger=lib.recordRun(state.ledger,b.run||{});
     } else return json(400,{error:'unknown_action'});
-    await lib.saveState(store,state);
+    try{ await lib.saveState(store,state); }
+    catch(e){ return json(503,{enabled:false,liveGate:true,reason:'store_error',
+      error:String(e&&e.message||e),
+      note:'RELIABILITY_LIVE is on, but the reliability store could not be written.'}); }
   }
   return json(200,{enabled:true,metrics:lib.dailyMetrics(state.queue,state.ledger),
     queue:state.queue.items.slice(-200)});

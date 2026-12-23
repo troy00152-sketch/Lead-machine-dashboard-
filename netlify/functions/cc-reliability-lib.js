@@ -15,7 +15,7 @@ const JOBS = [
   { id:'gmail-token-watch', label:'Gmail token watch', maxGapMin:1500 },
 ];
 const MAX_RETRIES = 3;
-function liveEnabled(env){ return (env||process.env).RELIABILITY_LIVE==='1'; }
+function liveEnabled(env){ return String((env||process.env).RELIABILITY_LIVE||'').trim()==='1'; }
 function backoffMin(attempt){ return Math.min(240, 5*Math.pow(2,Math.max(0,attempt-1))); }
 function recordRun(ledger, run){
   const runs=(ledger&&ledger.runs)||[];
@@ -89,8 +89,14 @@ function dailyMetrics(queue, ledger, now){
     jobs:jobHealth(ledger,now) };
 }
 function blobStore(event){
-  const { getStore } = require('@netlify/blobs');
-  return getStore({ name:'cc-reliability', consistency:'strong' });
+  const blobs = require('@netlify/blobs');
+  /* connectLambda first (house Nov 19 rule; same as buyer-hunter /
+     frontier): without it getStore throws in Lambda-compat mode
+     because the Blobs context was never configured from the event.
+     That was the Dec 23 "env=1 but page not activated" failure —
+     gate open, API crashed on store access, page masked it. */
+  try { if (event && typeof blobs.connectLambda === 'function') blobs.connectLambda(event); } catch (e) {}
+  return blobs.getStore({ name:'cc-reliability', consistency:'strong' });
 }
 async function loadState(store){
   const [ledger,queue]=await Promise.all([store.get('ledger',{type:'json'}),store.get('queue',{type:'json'})]);
