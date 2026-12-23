@@ -6,8 +6,8 @@ const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fmt=n=>Number(n||0).toLocaleString('en-US');
 const money=n=>Number.isFinite(n)?'$'+fmt(n):'Unknown';
-const NAV=[['overview','◈','Overview'],['search','⌕','Buyer Search'],['database','▦','Buyer Database'],['profiles','◉','Buyer Profiles'],['matching','◎','Property Matching'],['ranked','≣','Ranked Buyers'],['distribution','➤','Deal Distribution'],['engagement','↗','Engagement'],['market','⬢','Market Intelligence'],['analytics','▥','Analytics'],['quality','✓','Data Quality'],['settings','⚙','Settings']];
-const TITLES={overview:'Buyer Intelligence Overview',search:'Nationwide Buyer Search',database:'Buyer Database',profiles:'Buyer Profile',matching:'Property Matching',ranked:'Ranked Buyers',distribution:'Deal Distribution',engagement:'Engagement',market:'Market Intelligence',analytics:'Analytics',quality:'Data Quality & Coverage',settings:'Settings'};
+const NAV=[['overview','◈','Overview'],['search','⌕','Buyer Search'],['database','▦','Buyer Database'],['hunter','⌖','National Buyer Hunter'],['vault','⬣','Staging Vault'],['profiles','◉','Buyer Profiles'],['matching','◎','Property Matching'],['ranked','≣','Ranked Buyers'],['distribution','➤','Deal Distribution'],['engagement','↗','Engagement'],['market','⬢','Market Intelligence'],['analytics','▥','Analytics'],['quality','✓','Data Quality'],['settings','⚙','Settings']];
+const TITLES={overview:'Buyer Intelligence Overview',search:'Nationwide Buyer Search',database:'Buyer Database',hunter:'National Buyer Hunter',vault:'National Staging Vault',profiles:'Buyer Profile',matching:'Property Matching',ranked:'Ranked Buyers',distribution:'Deal Distribution',engagement:'Engagement',market:'Market Intelligence',analytics:'Analytics',quality:'Data Quality & Coverage',settings:'Settings'};
 function show(view){
  document.querySelectorAll&&document.querySelectorAll('.view').forEach(v=>v.classList.toggle('on',v.dataset.view===view));
  document.querySelectorAll&&document.querySelectorAll('#mainNav button').forEach(b=>b.classList.toggle('active',b.dataset.view===view));
@@ -206,7 +206,91 @@ function renderSettings(){
  Authentication and seller-system behavior are unchanged by this redesign.</p>
  <button class="btn" disabled>Send deal (disabled)</button></div></div>`;
 }
-buildNav();renderOverview();renderDatabase();renderConsent();renderEngagement();renderAnalytics();renderMarket();renderIntel();renderSettings();
+
+function classPill(c){return c==='confirmed-buyer'?pill('Confirmed buyer','ok'):c==='probable-buyer'?pill('Probable buyer — unverified','warn'):pill('Candidate — not a verified buyer','grey');}
+function renderHunter(){
+ const el=$('hunter');if(!el||!PLATFORM.hunterDashboard)return;
+ const d=PLATFORM.hunterDashboard(),cov=d.coverage,an=d.analytics,hist=d.history,plan=d.plan;
+ const tile=s=>`<div class="tile ${s.kind==='verified-free-sale'?'sale':s.kind==='proxy-only'?'proxy':s.kind==='blocked'?'blocked':''}" title="${esc(s.counties.map(c=>c.county+' County — '+c.status).join('; ')||'No source yet')}"><b>${esc(s.state)}</b><small>${s.counties.length?esc(s.counties.map(c=>c.county).join(', ')):'no source yet'}</small></div>`;
+ el.innerHTML=`<div class="notice"><b>National Buyer Hunter — live fetch DISABLED.</b> Discovery stacks property-sale <b>candidates</b> into the Staging Vault. A GIS/county sale record is <b>not proof of cash</b> and a candidate is <b>not a verified buyer</b>. No scheduled runs, production import, tracing, messaging or deployment until Troy separately authorizes each.</div>
+ <div class="grid g4" style="margin-top:16px">
+  ${kpi('Live hunt runs',hist.liveRuns,'None — synthetic dry-run only.',cols([0,0,0]))}
+  ${kpi('Dry-run seen / stacked',hist.runs[0].seen+' / '+hist.runs[0].stacked,'Synthetic fixtures; duplicates flagged '+hist.runs[0].duplicates+'.',spark([hist.runs[0].seen,hist.runs[0].stacked,hist.runs[0].advancedToVerify]))}
+  ${kpi('Counties with a source',cov.summary.counties,cov.summary.statesWithSaleSource+' states with sale fields · '+cov.summary.proxyOnly+' proxy-only · '+cov.summary.blocked+' blocked.')}
+  ${kpi('Traced / contacted','0 / 0','Trace-later waits for Troy-approved Core 60K batches.')}
+ </div>
+ <h2 class="sec">County / source coverage map</h2>
+ <div class="card"><div class="legend"><span>■ teal = verified-free sale source</span><span>■ amber = holdings proxy only (no sale layer)</span><span>■ red = blocked (owner data not free)</span><span>■ grey = no source yet — not covered</span></div>
+ <div class="mapgrid">${cov.states.map(tile).join('')}</div>
+ <p class="hint" style="margin-top:12px">${esc(cov.caveat)} ${cov.summary.noSourceYet} of ${cov.summary.statesTotal} states have no source yet — shown as gaps, never implied covered.</p>
+ <div class="tblwrap"><table><thead><tr><th>Source</th><th>County</th><th>Status</th><th>Sale fields</th><th>Note</th></tr></thead><tbody>
+ ${plan.sources.map(x=>`<tr><td><b>${esc(x.id)}</b></td><td>${esc(x.county)}, ${esc(x.state)}</td><td>${esc(x.status)}</td><td>${x.saleFields?'yes':'no — proxy/blocked'}</td><td>${esc(x.note)}</td></tr>`).join('')}
+ </tbody></table></div></div>
+ <h2 class="sec">Discovery history & run summaries</h2>
+ <div class="card"><div class="tblwrap"><table><thead><tr><th>Run</th><th>Mode</th><th>Seen</th><th>Stacked</th><th>Accepted</th><th>Duplicates</th><th>To verify</th><th>Traced</th><th>Contacted</th><th>Spend</th></tr></thead><tbody>
+ ${hist.runs.map(r=>`<tr><td><b>${esc(r.id)}</b></td><td>${pill('synthetic dry-run','syn')}</td><td>${r.seen}</td><td>${r.stacked}</td><td>${r.accepted}</td><td>${r.duplicates}</td><td>${r.advancedToVerify}</td><td>${r.traced}</td><td>${r.contacted}</td><td>$${r.spend}</td></tr>`).join('')}
+ </tbody></table></div><p class="hint">${esc(hist.caveat)} Schedule: ${esc(plan.schedule)} · caps ${plan.caps.perRun}/run, ${plan.caps.perCounty}/county (proposed).</p></div>
+ <h2 class="sec">Discovery & verification analytics</h2>
+ <div class="grid g3">
+  <div class="card"><h3>Discovery funnel (dry-run)</h3>${bars([['Seen',an.discovery.seen],['Stacked',an.discovery.stacked],['Duplicates flagged',an.discovery.duplicatesFlagged],['Advanced to verify',an.discovery.advancedToVerify],['Traced',0],['Contacted',0]])}</div>
+  <div class="card"><h3>Classifications (vault seed)</h3>${bars([['Candidate',an.verification.classifications.candidate],['Probable buyer',an.verification.classifications['probable-buyer']],['Confirmed buyer',an.verification.classifications['confirmed-buyer']]])}<p class="hint">Confirmed requires manual verification — never inferred from a sale record. Seed confirmed: 0, honestly.</p></div>
+  <div class="card"><h3>Verification</h3>${bars([['Evidence queue',an.verification.evidenceQueue],['Evidence complete',an.verification.evidenceComplete],['Evidence incomplete',an.verification.evidenceIncomplete],['Duplicates unresolved',an.verification.duplicatesUnresolved],['Trace-later',an.verification.traceLater]],true)}<p class="hint">${esc(an.caveat)}</p></div>
+ </div>
+ <div class="card" style="margin-top:16px"><h3>Authorization gates — all disabled</h3><p class="reasons">${Object.entries(d.gates).map(([k,v])=>esc(k)+': <b>'+(v?'ON':'OFF')+'</b>').join(' · ')}</p>
+ <button class="btn" disabled>Run live hunt (disabled)</button> <button class="btn ghost" id="goVault">Open Staging Vault →</button></div>`;
+ const gv=$('goVault');if(gv)gv.onclick=()=>show('vault');
+}
+
+function renderVault(){
+ const el=$('vault');if(!el||!PLATFORM.vault)return;
+ const v=PLATFORM.vault,sum=v.summary(),queues=v.queueByStateCounty();
+ const stagePill=s=>pill(s,s==='trace-later'?'warn':s==='held'?'bad':s==='dedupe-review'?'warn':'syn');
+ const rows=rs=>rs.map(r=>`<tr><td><b>${esc(r.vaultId)}</b></td><td>${esc(r.name)} <span class="pill syn">synthetic</span></td><td>${esc(r.city?r.city+', ':'')}${esc(r.county)} County, ${esc(r.state)}</td><td>${esc(r.source)}</td><td>${r.purchase&&r.purchase.address?esc(r.purchase.address):'No purchase evidence'}${r.duplicateOf?`<br><span class="reasons">Possible duplicate of ${esc(r.duplicateOf)} — flag only, never auto-merge</span>`:''}</td><td>${stagePill(r.stage)}</td><td>${classPill(v.classify(r))}<br>${pill('Unscored','grey')} ${pill('No contact','grey')}<br><button class="btn ghost" data-review="${esc(r.vaultId)}">Review candidate</button></td></tr>`).join('')||'<tr><td colspan="7">Queue empty.</td></tr>';
+ const tbl=rs=>`<div class="tblwrap"><table><thead><tr><th>Vault ID</th><th>Candidate</th><th>Market</th><th>Source</th><th>Purchase evidence</th><th>Stage</th><th>Gates</th></tr></thead><tbody>${rows(rs)}</tbody></table></div>`;
+ el.innerHTML=`<div class="notice"><b>National staging vault — synthetic fixtures only.</b> New-buyer candidates land here unscored and no-contact. Nothing is scored, contacted, traced or sent from the vault. Skip trace runs later, only for verified candidates, through Troy-approved PropertyReach Core 60K.</div>
+ <div class="grid g4" style="margin-top:16px">
+  ${kpi('In vault',sum.total,'Synthetic intake fixtures; no live import.')}
+  ${kpi('States covered',sum.statesCovered+' / '+sum.statesTotal,'National intake organized by state + county.')}
+  ${kpi('Duplicates flagged',sum.duplicates,'Flag only — never auto-merged.')}
+  ${kpi('Trace-later queue',sum.byStage['trace-later'],'Confirmed purchase evidence required; trace not run.')}
+ </div>
+ <h2 class="sec">Intake queue by state / county</h2>
+ <div class="card"><div class="tblwrap"><table><thead><tr><th>State</th><th>County</th><th>Total</th><th>Intake</th><th>Dedupe review</th><th>Verify</th><th>Trace later</th><th>Held</th></tr></thead><tbody>
+ ${queues.map(q=>`<tr><td><b>${esc(q.state)}</b></td><td>${esc(q.county)}</td><td>${q.total}</td><td>${q.byStage.intake||0}</td><td>${q.byStage['dedupe-review']||0}</td><td>${q.byStage['verify-queue']||0}</td><td>${q.byStage['trace-later']||0}</td><td>${q.byStage.held||0}</td></tr>`).join('')}
+ </tbody></table></div><p class="hint">${esc(sum.caveat)} Eligible: 0 · send=false.</p></div>
+ <h2 class="sec">Intake — unscored / no-contact</h2><div class="card">${tbl(v.byStage('intake'))}</div>
+ <h2 class="sec">Dedupe review</h2><div class="card">${tbl(v.byStage('dedupe-review'))}</div>
+ <h2 class="sec">Verify queue</h2><div class="card">${tbl(v.byStage('verify-queue'))}</div>
+ <h2 class="sec">Trace-later queue (not traced)</h2><div class="card">${tbl(v.traceQueue())}<p class="hint">Awaiting Troy-approved PropertyReach Core 60K trace. No phone/email is stored in the vault.</p></div>
+ <div id="candidateReview"></div>
+ <h2 class="sec">Classifications — strict separation</h2>
+ <div class="grid g3">
+  <div class="card"><h3>Candidate</h3><div class="num" style="font-size:30px;font-weight:800;color:#fff">${v.classificationCounts().candidate}</div><p class="hint">Property-sale candidate only. Not a verified buyer, not scored, no contact.</p></div>
+  <div class="card"><h3>Probable buyer</h3><div class="num" style="font-size:30px;font-weight:800;color:#fff">${v.classificationCounts()['probable-buyer']}</div><p class="hint">Complete purchase evidence (address+date+price+source), still unverified. Cash not proven.</p></div>
+  <div class="card"><h3>Confirmed buyer</h3><div class="num" style="font-size:30px;font-weight:800;color:#fff">${v.classificationCounts()['confirmed-buyer']}</div><p class="hint">Manual verification required — never inferred from GIS. Seed: 0.</p></div>
+ </div>
+ <h2 class="sec">Duplicate review — manual resolution (never auto-merge)</h2>
+ <div class="card">${v.duplicateReview().map(d=>`<div class="bar-row" style="grid-template-columns:1fr auto"><span><b>${esc(d.vaultId)}</b> ${esc(d.record?d.record.name:'')} vs <b>${esc(d.duplicateOf)}</b> ${esc(d.original?d.original.name:'')}<br><span class="reasons">Resolution: ${esc(d.resolution)} · auto-merge: never · records are kept either way</span></span><span>${d.resolution==='unresolved'?`<button class="btn ghost" data-resolve="${esc(d.vaultId)}:keep-separate">Keep separate</button> <button class="btn ghost" data-resolve="${esc(d.vaultId)}:hold-duplicate">Hold duplicate</button>`:pill('resolved manually','ok')}</span></div>`).join('')||'<p class="hint">No duplicates flagged.</p>'}</div>
+ <h2 class="sec">Purchase evidence verification queue</h2>
+ <div class="card"><div class="tblwrap"><table><thead><tr><th>Candidate</th><th>Classification</th><th>Address</th><th>Date</th><th>Price</th><th>Source</th><th>Missing</th></tr></thead><tbody>
+ ${v.evidenceQueue().map(r=>`<tr><td><b>${esc(r.vaultId)}</b> ${esc(r.name)}</td><td>${classPill(r.classification)}</td>${r.checklist.map(c=>`<td>${c.present?pill('present','ok'):pill('missing','bad')}</td>`).join('')}<td>${esc(r.missing.join(', ')||'none')}</td></tr>`).join('')}
+ </tbody></table></div><p class="hint">Complete evidence makes a probable buyer only. Confirmed requires manual verification; a sale record never proves cash.</p></div>
+ <h2 class="sec">Trace-later eligibility controls</h2>
+ <div class="card"><p class="reasons">Batches run only on Troy's go (e.g. 10,000 at a time) through PropertyReach Core 60K. Controls below are disabled — no trace can start here.</p>
+ ${v.traceQueue().map(r=>{const t=v.traceEligibility(r.vaultId);return `<p class="reasons"><b>${esc(r.vaultId)}</b> ${esc(r.name)} — ${classPill(t.classification)}<br>${t.checks.map(c=>(c.pass?'✓ ':'✗ ')+esc(c.gate)).join('<br>')}<br>Ready pending authorization: <b>${t.readyPendingAuthorization}</b> · traceAuthorized: <b>false</b></p>`;}).join('')||'<p class="hint">Trace-later queue empty.</p>'}
+ <label>Batch size</label><select disabled><option>10,000 (Troy-approved batches only)</option></select>
+ <div style="margin-top:12px"><button class="btn" disabled>Approve trace batch (disabled — separate authorization)</button></div></div>
+ <h2 class="sec">Discovery & verification analytics</h2>
+ <div class="card">${(()=>{const an=PLATFORM.discoveryAnalytics();return bars([['Vault total',an.verification.vaultTotal],['Candidates',an.verification.classifications.candidate],['Probable buyers',an.verification.classifications['probable-buyer']],['Confirmed buyers',an.verification.classifications['confirmed-buyer']],['Evidence complete',an.verification.evidenceComplete],['Duplicates unresolved',an.verification.duplicatesUnresolved],['Trace-later',an.verification.traceLater]])+'<p class="hint">'+esc(an.caveat)+'</p>';})()}</div>
+ <h2 class="sec">Held</h2><div class="card">${tbl(v.byStage('held'))}</div>`;
+ if(el.querySelectorAll){
+  el.querySelectorAll('[data-review]').forEach(b=>b.onclick=()=>{const r=v.reviewCandidate(b.dataset.review);const c=$('candidateReview');
+   if(c&&r.ok)c.innerHTML=`<div class="card" style="margin-top:16px"><h3>Candidate review — ${esc(r.record.vaultId)} ${esc(r.record.name)}</h3><p class="reasons">${classPill(r.classification)} · stage ${esc(r.record.stage)} · ${esc(r.record.county)} County, ${esc(r.record.state)}<br>Evidence: ${r.evidence.map(e=>esc(e.field)+' '+(e.present?'✓':'✗')).join(' · ')}<br>${esc(r.cashLabel)}<br>Gates: unscored · no contact · eligible=false · send=false · traceAuthorized=false · autoMerge=false</p></div>`;});
+  el.querySelectorAll('[data-resolve]').forEach(b=>b.onclick=()=>{const[id,dec]=b.dataset.resolve.split(':');v.resolveDuplicate(id,dec);renderVault();});
+ }
+}
+
+buildNav();renderOverview();renderHunter();renderVault();renderDatabase();renderConsent();renderEngagement();renderAnalytics();renderMarket();renderIntel();renderSettings();
 const sb=$('search');if(sb)sb.onclick=doSearch;
 const qs=$('quickSearch');if(qs)qs.onclick=()=>{const v=($('q')&&$('q').value||'').trim();
  if($('zip'))$('zip').value=/^\d{5}$/.test(v)?v:'';
@@ -214,4 +298,5 @@ const qs=$('quickSearch');if(qs)qs.onclick=()=>{const v=($('q')&&$('q').value||'
  if($('city'))$('city').value=(v&&!/^\d{5}$/.test(v)&&!/^[A-Za-z]{2}$/.test(v))?v:'';
  if($('county'))$('county').value='';doSearch();};
 const mb=$('match');if(mb)mb.onclick=doMatch;
+if(typeof location!=='undefined'&&location.hash){const v=location.hash.slice(1);if(TITLES[v])show(v);}
 })();

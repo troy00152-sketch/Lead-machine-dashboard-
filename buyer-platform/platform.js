@@ -13,6 +13,8 @@ const DB=node?require('./data-interface.js'):window.DB;
 const E=node?require('./evidence.js'):window.E;
 const Q=node?require('./quality.js'):window.Q;
 const MI=node?require('./market-intelligence.js'):window.MI;
+const SV=node?require('./staging-vault.js'):window.SV;
+const HUNTER=node?require('./hunter.js'):window.HUNTER;
 const IMP=node?require('./import-package.js'):null;
 const PR=node?require('./production-readiness.js'):null;
 const PLATFORM={
@@ -30,13 +32,21 @@ const PLATFORM={
  quality:()=>Q.qualityAudit(DB.profiles()),
  coverage:()=>E.coverage(DB.profiles()),
  market:()=>MI.marketIntelligence(DB.profiles()),
+ vault:SV?SV.seed:null, stagingVault:SV, hunter:HUNTER,
+ huntPlan:()=>HUNTER?HUNTER.huntPlan():null, huntDryRun:()=>HUNTER?HUNTER.dryRun():null,
+ hunterDashboard:()=>HUNTER?{plan:HUNTER.huntPlan(),coverage:HUNTER.coverageMap(),
+  history:HUNTER.runHistory(),analytics:HUNTER.discoveryAnalytics(SV?SV.seed:null),
+  gates:{liveFetch:false,scheduled:false,productionImport:false,tracing:false,
+   messaging:false,deployment:false,send:false}}:null,
+ discoveryAnalytics:()=>HUNTER?HUNTER.discoveryAnalytics(SV?SV.seed:null):null,
+ vaultReview:id=>SV?SV.seed.reviewCandidate(id):null,
  provenance:p=>E.normalizeProvenance(p),
  purchaseSummary:p=>E.purchaseSummary(p),
  freshness:p=>E.freshness(p),
  importManifest:records=>IMP?IMP.buildManifest(records||DB.profiles())
    :{basis:PLATFORM.basis,note:'import package Node-only; no live import authorized'},
  benchmark:prop=>E.benchmark(DB.profiles(),prop||{}),
- modules:{BP,EN,DB,E,Q,MI,importPackage:IMP,productionReadiness:PR},
+ modules:{BP,EN,DB,E,Q,MI,SV,HUNTER,importPackage:IMP,productionReadiness:PR},
  workflow(prop){const ranked=PLATFORM.match(prop);
   return {property:prop,ranked,distribution:PLATFORM.distribution(prop),
    analytics:PLATFORM.analytics(),market:PLATFORM.market(),
