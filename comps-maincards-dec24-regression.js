@@ -193,6 +193,7 @@ check('screen payload addr-gated', idx.includes('compScreenPayloadAddr'));
   const c1 = convCtx(), a = c1.panelCompsResultHtml(g), b = c1.panelCompsResultHtml(g);
   check('Greenville conv norecord Screen trio identical', a === b && a.includes('$128,500') && a.includes('NOT APPROVED'), a.slice(0, 250));
   const ctx2 = { console }; vm.createContext(ctx2);
+  vm.runInContext(extract(conv, 'panelCleanStreet'), ctx2);
   vm.runInContext(extract(conv, 'panelCompleteAddress'), ctx2);
   vm.runInContext(extract(conv, 'panelCompsAddress'), ctx2);
   const done = ctx2.panelCompleteAddress({ address1: '2207 E 3rd St', market: 'carolina', phone: '2525550100' });
@@ -206,6 +207,44 @@ check('screen payload addr-gated', idx.includes('compScreenPayloadAddr'));
     && ctx3.compDetailData.property.legalDescription === 'ROYAL TERRACE LOT 4');
   check('overview exact listing governs stale', idx.includes('overview listing fresh') && idx.includes('stale status on file not verified'));
   check('county legal wins stale overview', idx.includes('county wins stale overview'));
+})();
+
+// Dec24 5423620 live: 2224 conv malformed address, Greenville main
+// blank vs prior trio, overview beds/evidence stale, Birmingham fixture.
+(function () {
+  const ctx = { console }; vm.createContext(ctx);
+  ['panelCleanStreet','threadAddressFromMessages','panelCompleteAddress','panelCompsAddress']
+    .forEach(n => vm.runInContext(extract(conv, n), ctx));
+  const runs = [1,2].map(() => ctx.panelCompsAddress({ address1: '000 on 2224 W 44th St', city: 'Jacksonville', state: 'FL', zip: '32209' }));
+  check('2224 conv malformed address cleans identical', runs[0] === runs[1] && runs[0] === '2224 W 44th St, Jacksonville, FL 32209', runs.join(' | '));
+  const fromMsg = ctx.threadAddressFromMessages({ messages: [{ body: 'offer $0,000 on 2224 W 44th St today' }] });
+  check('2224 message address not 000-on', fromMsg === '2224 W 44th St', fromMsg);
+  const srv = require('./netlify/functions/gemini-comps.js')._test;
+  check('server cleanSubjectAddress 2224', srv.cleanSubjectAddress('000 on 2224 W 44th St, Jacksonville, FL 32209') === '2224 W 44th St, Jacksonville, FL 32209');
+  check('server seed matches cleaned 2224', !!srv.seedHeadline('2224 W 44th St, Jacksonville, FL 32209'));
+  // Greenville main: non-ok Screen payload still main trio x2
+  check('Greenville main accepts non-ok Screen payload', idx.includes("d.status === 'ok' || (+d.arv > 0") && idx.includes('Greenville: norecord/no_sales Screen payload'));
+  const gAddr = '2207 E 3rd St, Greenville, NC 27858';
+  const gd = payload(128500, { status: 'norecord' });
+  const els = { compListAddr: el(gAddr) };
+  const gctx = { console, esc, document: { getElementById: id => els[id] || null },
+    compScreenPayload: gd, compScreenPayloadAddr: gAddr, compCanonicalArv: 128500,
+    compLoadedAddr: gAddr, compCurrentHouseAddr: () => gAddr, compAddrSameHouse: (a,b)=>a===b,
+    compRepairsValue: () => 30000, compTier: tier, COMP_UNAPPROVED_HOLD: 'withheld',
+    geminiListingState: null, compStatus: () => '', _compListStatusSource: '' };
+  gctx.window = gctx; vm.createContext(gctx);
+  ['compListingBlocked','compListingTruth','compManualListingBlocked','compSeedScreen','compUnapprovedHoldHtml','compScreenTrioHtml','compScreenMain']
+    .forEach(n => vm.runInContext(extract(idx, n), gctx));
+  const gruns = [1,2].map(() => { const m = gctx.compScreenMain(); return m && [m.arv, m.mao, m.lao]; });
+  check('Greenville main trio identical x2', JSON.stringify(gruns[0]) === JSON.stringify(gruns[1]) && gruns[0][0] === 128500, JSON.stringify(gruns));
+  // Overview beds/evidence overwrite stale
+  const octx = { console, compDetailData: { property: { beds: 5, baths: 3, sqft: 9999, evidenceStatus: 'stale' } } };
+  vm.createContext(octx); vm.runInContext(extract(idx, 'compMergePayloadSubject'), octx);
+  octx.compMergePayloadSubject(gAddr, { subject: { beds: 3, baths: 1, sqft: 1100 }, evidenceStatus: 'screen', verifiedAnchorCount: 1 });
+  const pr = octx.compDetailData.property;
+  check('overview beds/baths/sqft/evidence fresh', pr.beds === 3 && pr.baths === 1 && pr.sqft === 1100 && pr.evidenceStatus === 'screen' && pr.verifiedAnchorCount === 1, JSON.stringify(pr));
+  const daily = fs.readFileSync('comps-daily-reliability-check.js', 'utf8');
+  check('Birmingham fixture 1309 1st Ct W not Ave N', daily.includes('1309 1st Ct W, Birmingham, AL 35208') && !daily.includes('1309 1st Ave'));
 })();
 
 console.log('\ncomps-maincards-dec24: ' + pass + ' pass / ' + fail + ' fail');

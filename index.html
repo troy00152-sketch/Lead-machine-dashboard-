@@ -9199,8 +9199,9 @@ function compDetailViewData(){
     noVerifiedLocation: !prop,
     apn: (compScreenPayload && compScreenPayloadAddr && addr && compAddrSameHouse(compScreenPayloadAddr, addr) && compScreenPayload.subject && compScreenPayload.subject.apn && compScreenPayload.subject.apn!=='NOT FOUND') ? compScreenPayload.subject.apn : (prop ? (prop.apn || '') : ''),
     legalDescription: (compScreenPayload && compScreenPayloadAddr && addr && compAddrSameHouse(compScreenPayloadAddr, addr) && compScreenPayload.subject && compScreenPayload.subject.legal && compScreenPayload.subject.legal!=='NOT FOUND') ? compScreenPayload.subject.legal : (prop ? (prop.legalDescription || '') : ''),
-    beds: prop ? prop.beds : null, baths: prop ? prop.baths : null,
-    sqft: prop ? prop.sqft : (listing.sqft || null),
+    beds: (compScreenPayload && compScreenPayload.subject && compScreenPayload.subject.beds!=null) ? compScreenPayload.subject.beds : (prop ? prop.beds : null),
+    baths: (compScreenPayload && compScreenPayload.subject && compScreenPayload.subject.baths!=null) ? compScreenPayload.subject.baths : (prop ? prop.baths : null),
+    sqft: (compScreenPayload && compScreenPayload.subject && compScreenPayload.subject.sqft!=null) ? compScreenPayload.subject.sqft : (prop ? prop.sqft : (listing.sqft || null)),
     units: prop && prop.units != null ? Number(prop.units) : null, type: listing.type || (prop ? prop.propertyType : '') || '',
     yearBuilt: prop ? prop.yearBuilt : null,
     lotSqft: prop ? prop.lotSqft : null, lotAcres: prop ? prop.lotAcres : null,
@@ -12335,6 +12336,13 @@ function compMergePayloadSubject(addr, d){
   else if((sj.legal==='NOT FOUND' || /not found/i.test(String(sj.legalStatus||''))) && prop.legalDescription && sj.legalSource==='county-exact'){ prop.legalDescription=''; changed=true; }
   if(sj.county && prop.county!==sj.county){ prop.county=sj.county; changed=true; }
   if(sj.owner && !prop.owner1){ prop.owner1=sj.owner; changed=true; }
+  /* Dec24 5423620: beds/baths/sqft/year/evidence fresh too — stale
+     overview facts blanked Greenville + misled exact gate. Payload
+     subject overwrites; absent fields never invent/clear. */
+  [['beds','beds'],['baths','baths'],['sqft','sqft'],['yearBuilt','yearBuilt'],['lotSqft','lotSqft'],['propertyType','propertyType']].forEach(function(pair){
+    var v=sj[pair[0]]; if(v!=null && v!=='' && prop[pair[1]]!==v){ prop[pair[1]]=v; changed=true; } });
+  if(d.evidenceStatus && prop.evidenceStatus!==d.evidenceStatus){ prop.evidenceStatus=d.evidenceStatus; changed=true; }
+  if(d.verifiedAnchorCount!=null && prop.verifiedAnchorCount!==d.verifiedAnchorCount){ prop.verifiedAnchorCount=d.verifiedAnchorCount; changed=true; }
   compDetailData.property=prop; return changed;
 }
 function compFetchCountyLegal(addr){
@@ -12717,11 +12725,17 @@ async function runGeminiComps(){
       d = Object.assign({}, d, { confidence: 'low' });
     }
     if(geminiStale()) return; /* stale answer — another house owns the panel */
-    if(d && d.status === 'ok'){ compScreenPayload = d; compScreenPayloadAddr = addr; if(typeof compMergePayloadSubject==='function') compMergePayloadSubject(addr, d); }
+    if(d && (d.status === 'ok' || (+d.arv > 0 && ((d.best3 && d.best3.length) || d.ownedFallback)))){ compScreenPayload = d; compScreenPayloadAddr = addr; if(typeof compMergePayloadSubject==='function') compMergePayloadSubject(addr, d); } /* Dec24 Greenville: norecord/no_sales Screen payload must not blank main vs prior trio */
     compSetServerApproved(addr, d, _fromCache); /* ONLY fresh server flag approves; cached/client never */
     if(!compServerApproved && !compPendingApproved && d && d.status === 'ok') compClearStaleTrio(addr); /* r15: SCREEN/QUARANTINE/INSUFFICIENT/cached final = blank client/cache/copy; pending listing approval untouched */
     if(typeof renderLeads === 'function') try{ renderLeads(); }catch(e){}
     if(!d || d.status !== 'ok'){
+      if(d && +d.arv > 0 && ((d.best3 && d.best3.length) || d.ownedFallback) && typeof compScreenMain === 'function' && compScreenMain()){
+        var _sm = compScreenMain();
+        box.innerHTML = compScreenTrioHtml(d, _sm.arv, _sm.mao, _sm.lao, _sm.repairs) + geminiListingLineHtml(geminiListingState && geminiListingState.addr === addr ? geminiListingState.li : null);
+        if(typeof calcComp === 'function') calcComp();
+        return;
+      }
       box.innerHTML = '<div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px">'
         + '<div style="font-weight:800">✨ Gemini second read</div>'
         + '<div style="color:var(--muted);margin-top:4px">' + esc((d && d.error) || 'Gemini read unavailable right now — the numbers above still stand.') + '</div>'

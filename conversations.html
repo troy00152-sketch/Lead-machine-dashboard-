@@ -3007,6 +3007,20 @@ function scrollThreadIntoView() {
    state.selectedContact), and the street address named in the
    message text itself. Nothing here invents a name or an address —
    when none of those has one, the field stays "—". */
+function panelCleanStreet(a1) {
+  var s = String(a1 || '').trim();
+  var m = s.match(/\b(\d{1,6}\s+(?:[A-Za-z0-9.'-]+\s+){0,4}?(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Ct|Court|Blvd|Boulevard|Way|Ter|Terrace|Pl|Place)\b[^,]*)/i);
+  if (m && !/^0+\b/.test(s)) {
+    var inner = s.slice(m.index).match(/\b([1-9]\d{0,5}\s+(?:[A-Za-z0-9.'-]+\s+){0,4}?(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Ct|Court|Blvd|Boulevard|Way|Ter|Terrace|Pl|Place)\b[^,]*)/i);
+    if (inner && inner.index > 0) return inner[1].trim();
+  }
+  if (/^0+\b/.test(s) && m) {
+    var rest = s.replace(/^0+\s+(?:on\s+)?/i, '');
+    var m2 = rest.match(/\b([1-9]\d{0,5}\s+(?:[A-Za-z0-9.'-]+\s+){0,4}?(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Ct|Court|Blvd|Boulevard|Way|Ter|Terrace|Pl|Place)\b[^,]*)/i);
+    if (m2) return m2[1].trim();
+  }
+  return s;
+}
 function threadAddressFromMessages(t) {
   var msgs = (t && t.messages) || [];
   var re = /\b\d{1,6}\s+(?:[A-Za-z0-9.'-]+\s+){0,4}?(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Ct|Court|Blvd|Boulevard|Way|Ter|Terrace|Pl|Place)\b/i;
@@ -3014,7 +3028,7 @@ function threadAddressFromMessages(t) {
     var b = msgs[i] && msgs[i].body;
     if (typeof b !== 'string') continue;
     var hit = b.match(re);
-    if (hit) return hit[0];
+    if (hit) return (typeof panelCleanStreet === 'function') ? panelCleanStreet(hit[0]) : hit[0];
   }
   return '';
 }
@@ -5003,7 +5017,7 @@ function panelCompsResultHtml(g) {
    order: embedded address text, contact city/state/zip fields,
    ZIP-prefix state, market city/state. Refuse only truly unknown. */
 function panelCompleteAddress(rc) {
-  var a1 = String((rc && rc.address1) || '').trim();
+  var a1 = (typeof panelCleanStreet === 'function') ? panelCleanStreet(String((rc && rc.address1) || '').trim()) : String((rc && rc.address1) || '').trim();
   var city = String((rc && rc.city) || '').trim();
   var st = String((rc && rc.state) || '').trim().toUpperCase();
   var zip = String((rc && rc.zip) || '').trim();
