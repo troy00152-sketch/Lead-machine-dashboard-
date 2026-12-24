@@ -3451,6 +3451,7 @@ function allFieldsSection() {
     panelField('pApn', 'Parcel number (APN)', c.apn) +
     panelDateField('pContractDate', 'Contract date', panelVal(c, 'contract date', c.contractDate)) +
     panelField('pArv', 'ARV — value after repairs ($)', panelValuationApproved(panelCompsAddress(resolvedThreadContact()), p.arv) ? p.arv : '') +
+    panelScreenDealNoteHtml() +
     ((p.arv || p.mao || p.lao) && !panelValuationApproved(panelCompsAddress(resolvedThreadContact()), p.arv) ? panelUnapprovedHoldHtml() : '') +
     panelCompsSection() +
     panelField('pClosing', 'Closing', c.closingDate || '') +
@@ -4099,11 +4100,29 @@ function panelUnapprovedHoldHtml() {
    not stamped / do-not-quote. Stamp, copy, offer and Sam-ladder
    gates stay approved-only — nothing here authorizes an offer.
    Listed PASS and zero-anchor houses still show no trio. */
+/* Dec24: Deal & contract fields stay BLANK unapproved (save/contract
+   gates read pArv/pMao/pLao) — Screen numbers show as a labeled note
+   beside them, never as field values, never saved. */
+function panelScreenDealNoteHtml() {
+  try {
+    var g = state.panelComps, d = g && g.gemini;
+    if (!d || d.status !== 'ok' || panelValuationApproved(g.address, d.arv || d.screenArv)) return '';
+    var arv = +d.arv > 0 ? +d.arv : +d.screenArv;
+    var mao = d.mao != null ? d.mao : d.screenMao;
+    var lao = d.lao != null ? d.lao : d.screenLao;
+    if (!(arv > 0) || d.quarantineHold || !((d.best3 && d.best3.length) || d.ownedFallback)) return '';
+    var li = g.geminiListing || d.listing;
+    if (li && (li.listed === true || li.pass === true)) return '';
+    var m = function (n) { return '$' + Number(n).toLocaleString(); };
+    return '<div data-screen-deal-note="1" style="color:#ffcc66;font-weight:800;font-size:13px;margin:6px 0">Screen (NOT APPROVED, not saved): ARV ' + m(arv) + ' · MAO ' + m(mao) + ' · LAO ' + m(lao) + ' — fields above stay blank until approved + listing checked.</div>';
+  } catch (e) { return ''; }
+}
 function panelScreenTrioHtml(g, d) {
   /* Dec 23: county-appraised fallback (43 Cherry, 0 anchors) computed
      numbers the screen withheld because best3 was empty. Show the
      labeled Screen trio for owned-fallback reads too — basis line
      says appraised, never comp-approved. Zero-evidence still holds. */
+  if (!d) return panelUnapprovedHoldHtml();
   var _arv = +d.arv > 0 ? +d.arv : +d.screenArv;
   var _mao = d.mao != null ? d.mao : d.screenMao;
   var _lao = d.lao != null ? d.lao : d.screenLao;
@@ -4920,11 +4939,11 @@ function panelCompsResultHtml(g) {
   /* Dec 23 dedupe: panelGeminiHtml renders the ONE listing line;
      listingWarn0 suppressed whenever that leg exists (Taylor Rd x2). */
   var listingWarn0 = (g.listingNote && !g.gemini && g.geminiListing === undefined) ? '<div class="panel-comps-note">' + ((g.listingChecked && /not listed|no live listing/.test(g.listingNote)) ? '✓ ' : '⚠️ ') + esc(g.listingNote) + '</div>' : '';
-  if (g.status === 'noaddr' || g.status === 'error') {
-    return '<div class="panel-comps-note">' + esc(panelScrubValuationText(g.message || 'Comparable sales unavailable right now — try again in a moment.', g.address, g.arv)) + '</div>' + listingWarn0 + (typeof panelGeminiHtml === 'function' ? panelGeminiHtml(g) : '');
-  }
-  if (g.status === 'norecord') {
-    return '<div class="panel-comps-note">' + esc(panelScrubValuationText(g.message || 'No ownership records found for this address.', g.address, g.arv)) + '</div>' + listingWarn0 + (typeof panelGeminiHtml === 'function' ? panelGeminiHtml(g) : '');
+  if (g.status === 'noaddr' || g.status === 'error' || g.status === 'norecord') {
+    /* Dec24 main-cards: canonical Screen trio on TOP even when the
+       feed leg errored/no-record — lower box alone read blank main. */
+    var _topScr = (g.gemini && g.gemini.status === 'ok') ? panelScreenTrioHtml(g, g.gemini) : '';
+    return '<div class="panel-comps-note">' + esc(panelScrubValuationText(g.message || (g.status === 'norecord' ? 'No ownership records found for this address.' : 'Comparable sales unavailable right now — try again in a moment.'), g.address, g.arv)) + '</div>' + _topScr + listingWarn0 + (typeof panelGeminiHtml === 'function' ? panelGeminiHtml(g) : '');
   }
   var _ok = panelValuationApproved(g.address, g.arv);
   var src = g.source ? '<div class="panel-comps-note">Source: ' + esc(g.source) + (g.confidence ? ' · ' + esc(g.confidence) + ' confidence' : '') + (g.basis ? ' · basis: ' + esc(panelScrubValuationText(g.basis, g.address, g.arv)) + ' (distressed sales never anchor ARV)' : '') + (g.confidenceText ? ' — ' + esc(panelScrubValuationText(g.confidenceText, g.address, g.arv)) : '') + ((g.distressedContext && g.distressedContext.length) ? '<br>⚠️ Distressed/as-is context excluded from ARV: ' + g.distressedContext.map(function (c) { return esc(c.address) + ' · $' + Number(c.amount).toLocaleString(); }).join(' · ') : '') + '</div>' : '';

@@ -1004,6 +1004,17 @@ function ccValuationApproved(canon, listingNotFound){
 function ccHoldHtml(){
   return '<div style="background:#3d2b0d;border:1px solid #e6a200;border-radius:10px;padding:10px 12px;font-size:13px;font-weight:800;color:#ffcf6e;margin-bottom:12px">⛔ Valuation not approved — ARV/MAO/LAO withheld until server-approved with listing checked not-found. Comp sale prices below are evidence only.</div>';
 }
+/* Dec24 main-cards: Check-a-House Screen trio (same rule as Comps
+   tab/Conversations). Listed/quarantine/zero-anchor = null. Offer
+   Mode shows it labeled; Deal Sheet/buyer-match stay approved-only. */
+function ccScreenMain(d){
+  const canon=d&&d._ccCanonical;
+  if(!canon||canon.quarantineHold||!(Number(canon.arv)>0))return null;
+  if(d._ccListed===true)return null;
+  if(!(((canon.best3||[]).length>0)||canon.ownedFallback))return null;
+  if(ccValuationApproved(canon,d._ccListingNotFound===true))return null;
+  return {arv:Number(canon.arv)};
+}
 function ccScrubDollars(t){
   return String(t == null ? '' : t).replace(/\$[\d,]+(?:\.\d+)?\s*[kK]?\b/g, '[withheld]');
 }
@@ -1721,11 +1732,12 @@ function offerCtxForSubject(){
   const isLot=ccIsLotRecord(p,d);
   const comps=(d._ccCanonical&&d._ccCanonical.best3&&d._ccCanonical.best3.length)?d._ccCanonical.best3:((d.comps&&d.comps.best)||[]);
   const arv=ccValuationApproved(d._ccCanonical, d._ccListingNotFound===true&&d._ccListed!==true)?Number(d._ccCanonical.arv):null;
+  const _scr=arv?null:((typeof ccScreenMain==='function')?ccScreenMain(d):null);
   return {
     kind:'subject',address:p.address||window._ccLastAddr||'',stage:'',isLot:isLot,
     score:null,scoreLabel:'',
-    arv:arv,
-    arvSource:arv?ccCompsSourceLabel(d,isLot):('Not enough sold '+(isLot?'lots':'comps')+' yet — no number guessed'),
+    arv:arv||(_scr?_scr.arv:null), screen:!!_scr,
+    arvSource:arv?ccCompsSourceLabel(d,isLot):(_scr?'Screen ARV (NOT APPROVED) — low confidence, not stamped, do not quote/copy':('Not enough sold '+(isLot?'lots':'comps')+' yet — no number guessed')),
     listed:d._ccListed===true?true:(d._ccListed===false?false:isListedProperty(p)),
     listingNote:d._ccListingNote||'',comps:comps
   };
@@ -1756,9 +1768,9 @@ function renderOfferMode(){
     +'</select></div>';
   const moneyOrDash=function(v){return (v&&v>0)?fmtMoney(v):'—';};
   html+='<div class="offer-grid">'
-    +'<div class="calc-box"><div class="k">'+ccValueLabel(ctx.isLot)+'</div><div class="v">'+moneyOrDash(ctx.arv)+'</div><div style="font-size:11px;color:var(--muted);margin-top:4px">'+esc(ctx.arvSource)+'</div></div>'
-    +'<div class="calc-box"><div class="k">MAO ('+esc(calc.label)+')</div><div class="v">'+(ctx.listed===true?'— PASS —':moneyOrDash(calc.mao))+'</div></div>'
-    +'<div class="calc-box"><div class="k">LAO (70%)</div><div class="v">'+(ctx.listed===true?'— PASS —':moneyOrDash(calc.lao))+'</div></div>'
+    +'<div class="calc-box"><div class="k">'+(ctx.screen?'Screen ARV (NOT APPROVED)':ccValueLabel(ctx.isLot))+'</div><div class="v">'+moneyOrDash(ctx.arv)+'</div><div style="font-size:11px;color:var(--muted);margin-top:4px">'+esc(ctx.arvSource)+'</div></div>'
+    +'<div class="calc-box"><div class="k">'+(ctx.screen?'Screen MAO (NOT APPROVED)':'MAO')+' ('+esc(calc.label)+')</div><div class="v">'+(ctx.listed===true?'— PASS —':moneyOrDash(calc.mao))+'</div></div>'
+    +'<div class="calc-box"><div class="k">'+(ctx.screen?'Screen LAO (NOT APPROVED)':'LAO')+' (70%)</div><div class="v">'+(ctx.listed===true?'— PASS —':moneyOrDash(calc.lao))+'</div></div>'
     +'</div>';
   if(!ctx.arv){
     html+='<div style="font-size:12px;color:var(--muted)">No '+(ctx.isLot?'lot value':'ARV')+' on file yet, so MAO and LAO stay blank — no number is guessed. Tap the seller card (or Analyze the address) to run the comps first.</div>';
@@ -2258,7 +2270,7 @@ function openDealSheetSubject(){
   const arv=ccValuationApproved(d._ccCanonical, d._ccListingNotFound===true&&d._ccListed!==true)?Number(d._ccCanonical.arv):null;
   const market=marketFromAddress(p.address||window._ccLastAddr||'');
   const repairs=isLot?0:Number((document.getElementById('subjRepairs')||{}).value||30000);
-  const mao=calcMAO(arv,repairs); /* canonical tier MAO/LAO, same every surface */
+  const mao=calcMAO(arv||(_scrA?_scrA.arv:null),repairs); /* canonical tier MAO/LAO, same every surface */
   openDealSheetFor({
     address:p.address||window._ccLastAddr||'',stage:'',isLot:isLot,lotAcres:p.lotAcres,
     city:p.city,state:p.state,zip:p.zipCode||p.zip,propertyType:p.propertyType,
@@ -2786,6 +2798,7 @@ function renderSubjectAnalysis(d,addr){
   // indication ($156,479/$204,688) is context only, never the number.
   const approved=ccValuationApproved(canon, d._ccListingNotFound===true&&!listed);
   const arv=approved?Number(canon.arv):null;
+  const _scrA=arv?null:((typeof ccScreenMain==='function')?ccScreenMain(d):null); /* Dec24 main calc boxes */
   // Fewer than 3 sales: the county value is an anchor, never an ARV.
   const countyVal=(!listed&&!arv)?(p.marketValue||null):null;
   const repairs=isLot?0:Number((document.getElementById('subjRepairs')||{}).value||30000);
@@ -2832,7 +2845,7 @@ function renderSubjectAnalysis(d,addr){
   var dc=(d.comps&&d.comps.distressedContext)||[];
   if(dc.length)html+='<div style="font-size:12px;color:#e6a200;margin-bottom:8px">⚠️ '+dc.length+' distressed/as-is sale(s) excluded from ARV (context only, never anchor): '+dc.slice(0,4).map(function(c){return esc(c.address||'—')+' · '+fmtMoney(c.amount);}).join(' · ')+'</div>';
   var _evSt=(typeof ccEvidenceStatus==='function')?ccEvidenceStatus(canon,p.address||addr):{verified:false,disclosure:'Screen ARV — Not Approved — supporting sale evidence unverified'};
-  if(approved)html+=ccScreenDisclosureHtml(canon,p.address||addr);
+  if(approved||_scrA)html+=ccScreenDisclosureHtml(canon,p.address||addr);
   else if(canon&&Number(canon.arv)>0&&!listed)html+=ccHoldHtml();
   if(approved&&d.comps&&d.comps.range)html+='<div style="font-size:12px;color:var(--muted);margin-bottom:8px">ARV range '+fmtMoney(d.comps.range.low)+' – '+fmtMoney(d.comps.range.high)+' · '+esc(_evSt.verified?(d.comps.confidence||'LOW'):'LOW')+' confidence · basis: '+esc(d.comps.basis||'selected anchors')+'</div>';
   if(comps.length)html+='<div style="font-size:12px;color:var(--muted);margin-bottom:8px">'+comps.map(function(c){
@@ -2847,13 +2860,14 @@ function renderSubjectAnalysis(d,addr){
       +'<div class="calc-box"><div class="k">MAO</div><div class="v">— PASS —</div></div>'
       +'<div class="calc-box"><div class="k">LAO</div><div class="v">— PASS —</div></div>'
       +'</div>';
-  }else if(arv){
+  }else if(arv||_scrA){
+    const _dispArv=arv||_scrA.arv;
     html+='<div class="calc-row">'
-      +'<div class="calc-box"><div class="k">'+ccValueLabel(isLot)+'</div><div class="v">'+fmtMoney(arv)+'</div></div>'
-      +'<div class="calc-box"><div class="k">MAO ('+esc(maoLabel)+')</div><div class="v">'+(mao.mao>0?fmtMoney(mao.mao):'— no room at these repairs')+'</div></div>'
-      +'<div class="calc-box"><div class="k">LAO (70% of MAO)</div><div class="v">'+(mao.lao>0?fmtMoney(mao.lao):'—')+'</div></div>'
+      +'<div class="calc-box"><div class="k">'+(_scrA?'Screen ARV (NOT APPROVED)':ccValueLabel(isLot))+'</div><div class="v">'+fmtMoney(_dispArv)+'</div></div>'
+      +'<div class="calc-box"><div class="k">'+(_scrA?'Screen MAO (NOT APPROVED)':'MAO')+' ('+esc(maoLabel)+')</div><div class="v">'+(mao.mao>0?fmtMoney(mao.mao):'— no room at these repairs')+'</div></div>'
+      +'<div class="calc-box"><div class="k">'+(_scrA?'Screen LAO (NOT APPROVED)':'LAO')+' (70% of MAO)</div><div class="v">'+(mao.lao>0?fmtMoney(mao.lao):'—')+'</div></div>'
       +'</div>'
-      +'<div style="font-size:12px;color:var(--muted);margin-top:8px">'+(isLot?'No repairs — vacant lot.':'Repairs: '+esc(repairsLabel(repairs))+'.')+' '+esc(ccCompsSourceLabel(d,isLot))+'. The Comps tab has every sale around it.</div>';
+      +'<div style="font-size:12px;color:var(--muted);margin-top:8px">'+(_scrA?'Screen only — low confidence, not stamped, do not quote/copy until approved + listing checked. ':'')+(isLot?'No repairs — vacant lot.':'Repairs: '+esc(repairsLabel(repairs))+'.')+' '+esc(ccCompsSourceLabel(d,isLot))+'. The Comps tab has every sale around it.</div>';
   }else{
     html+='<div class="calc-row">'
       +'<div class="calc-box"><div class="k">County value — anchor only</div><div class="v">'+fmtMoney(countyVal)+'</div></div>'
@@ -2871,7 +2885,7 @@ function renderSubjectAnalysis(d,addr){
       +' · Est. '+fmtMoney(lp.estimatedValue)+'</div></div>').join('');
   }
   out.innerHTML=html;
-  drawArvChart(comps,arv,isLot);
+  drawArvChart(comps,arv||(_scrA?_scrA.arv:null),isLot);
   // Drop a pin on the map
   if(p.latitude&&p.longitude)addMapPin(p.latitude,p.longitude,p.address||addr);
 }

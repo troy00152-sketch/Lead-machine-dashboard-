@@ -959,7 +959,12 @@
         '<br>Repairs ' + money(rep) + ' · <b>MAO ' + money(m.mao) + '</b> (' + (m.tier * 100) + '% tier) · <b>LAO ' +
         money(m.lao) + '</b> · Spread ' + money(m.spread) +
         (st.edited ? '<br><small>Your edited ARV/repairs — saved, restored on reload.</small>' : '')
-      : '<b style="color:#ffcc66">⛔ ' + PI_UNAPPROVED_HOLD + '</b>';
+      : (st.screenArv > 0 && !(st.screenQuarantine) && !piListingBlocked(st.screenListing)
+          ? '<b style="color:#ffcc66">Screen ARV (NOT APPROVED) ' + money(st.screenArv) + ' · Screen MAO ' +
+            money(Math.round((st.screenArv - rep) * tier(st.screenArv))) + ' · Screen LAO ' +
+            money(Math.round(Math.round((st.screenArv - rep) * tier(st.screenArv)) * 0.70)) +
+            '</b><br><small>Low confidence · repairs ' + money(rep) + ' · not stamped · do not quote/copy until approved + listing checked.</small>'
+          : '<b style="color:#ffcc66">⛔ ' + PI_UNAPPROVED_HOLD + '</b>');
     if (userEdit && st.addr && store()) {
       st.edited = true;
       saveEdit(store(), st.addr, { arv: _approved ? (arv || null) : null, repairs: rep, range: _approved ? r : {},
@@ -1124,7 +1129,15 @@
         saveEdit(store(), addr, { arv: null, repairs: repairs, range: ev.range,
           confidence: ev.confidence || null, fields: fields });
       g.__pi = { range: ev.range, best: ev.anchors, p: p, addr: addr, fields: fields,
-                 confidence: ev.confidence, edited: !!(saved && saved.repairs != null) };
+                 confidence: ev.confidence, edited: !!(saved && saved.repairs != null),
+                 /* Dec24 main-cards: Screen trio source — canonical payload
+                    first, else ev range with anchors. piArv stays blank. */
+                 screenArv: (gdRawSaved && gdRawSaved.status === 'ok' && +gdRawSaved.arv > 0
+                     && ((gdRawSaved.best3 && gdRawSaved.best3.length) || gdRawSaved.ownedFallback))
+                   ? Math.round(+gdRawSaved.arv)
+                   : ((ev.range && ev.range.est > 0 && ev.anchors && ev.anchors.length) ? Math.round(ev.range.est) : 0),
+                 screenQuarantine: !!(gdRawSaved && gdRawSaved.quarantineHold),
+                 screenListing: listingSaved || (gdRawSaved && gdRawSaved.listing) || null };
       var lg = legal(p);
       var droppedHtml = ev.dropped.length
         ? '<p><small>Excluded from ARV: ' + ev.dropped.slice(0, 8).map(function (x) {
@@ -1156,7 +1169,9 @@
         '<h3>Gemini Second Read</h3><p>' + esc(gdRawSaved && gdRawSaved.status==='ok'
           ? (piValuationApproved(addr, gdRawSaved.arv)
             ? ((gdRawSaved.geminiUsed||gdRawSaved.model ? 'Gemini-found anchors, owned weighted-p40 math' : 'Owned deterministic read (Gemini not used this run)') + ' · ARV ' + money(gdRawSaved.arv) + ' · MAO ' + money(gdRawSaved.mao) + ' · LAO ' + money(gdRawSaved.lao) + (gdRawSaved.basis ? ' · Basis: '+gdRawSaved.basis : ''))
-            : PI_UNAPPROVED_HOLD)
+            : (gdRawSaved.arv > 0 && !gdRawSaved.quarantineHold && ((gdRawSaved.best3 && gdRawSaved.best3.length) || gdRawSaved.ownedFallback)
+                ? 'Screen ARV (NOT APPROVED) ' + money(gdRawSaved.arv) + ' · Screen MAO ' + money(gdRawSaved.mao) + ' · Screen LAO ' + money(gdRawSaved.lao) + ' · low confidence, not stamped'
+                : PI_UNAPPROVED_HOLD))
           : 'Gemini second read unavailable') + '</p>' +
         '<h3>Owner Phones (mobile only)</h3><div id="piPhones">Checking Command Center contacts\u2026</div>';
       g.piRecalc(false);
@@ -1234,7 +1249,7 @@
       if (saved.repairs != null) q('piRepairs').value = saved.repairs;
       var _edited=!!(saved.arv && Math.round(+saved.arv)===_arv && !_prior);
       g.__pi = { range: _range, addr: addr, fields: saved.fields,
-                 confidence: saved.confidence, edited: _edited };
+                 confidence: saved.confidence, edited: _edited, screenArv: _arv };
       q('piOut').innerHTML = '<h3>Underwriting (restored)</h3><div id="piMath"></div>' +
         '<p><small>Restored address for ' + esc(addr) + '. ' + PI_UNAPPROVED_HOLD + ' ' +
         'Hit ANALYZE PROPERTY for a fresh server read.</small></p>';

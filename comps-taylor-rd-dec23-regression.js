@@ -86,8 +86,8 @@ const panelFetchJsonTimeout = eval(grab(conv, 'panelFetchJsonTimeout') + ';panel
 let fb = panelListingFallback({ listingChecked: true, listingStatus: 'not-listed',
   listingNote: 'Listing checked — not listed, no live listing found.' },
   'Listing not checked — Gemini credits depleted; hand-check before offering');
-ok('feed fallback resolves depleted listing line', fb.listed === false &&
-  /no live listing/.test(fb.label) && fb.source === 'listing feed');
+ok('exact not-checked failure beats feed not-listed (Dec24, no fake-clear)', fb.listed === false &&
+  fb.status === 'not-checked' && /not checked/i.test(fb.label));
 fb = panelListingFallback({ listingChecked: true, listingStatus: 'active',
   listingPrice: 199000, listingMls: '123' }, null);
 ok('feed PASS fallback = LISTED', fb.listed === true && fb.pass === true && fb.price === 199000);

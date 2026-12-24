@@ -6,7 +6,7 @@ const fs=require('fs'),path=require('path'),vm=require('vm');
 const read=f=>fs.readFileSync(path.join(__dirname,f),'utf8');
 const idx=read('index.html'),conv=read('conversations.html'),srv=read('netlify/functions/gemini-comps.js');
 let pass=0,fail=0;const check=(n,ok)=>{console.log((ok?'PASS ':'FAIL ')+n);ok?pass++:fail++;};
-check('calcComp unapproved renders Screen trio (not hold-only)',/compScreenPayload && compCanonicalArv > 0[\s\S]{0,300}compScreenTrioHtml\(compScreenPayload/.test(idx));
+check('calcComp unapproved renders Screen trio (not hold-only)',/compScreenMain[\s\S]{0,300}compScreenTrioHtml\(_scrU\.payload/.test(idx));
 check('blank listing gate still shows Screen trio',idx.includes("compStatus() === '' && !headlineMathStands")&&idx.split("compStatus() === ''")[1].slice(0,500).includes('compScreenTrioHtml'));
 check('QuickOffer never auto hand-sets not-listed',!idx.includes("if(st && !st.value) st.value = 'not-listed'"));
 check('gate label exact not-checked failure beats hand-set',idx.includes("geminiListingState.li.status === 'not-checked'")&&!idx.includes('live search: no listing found'));
