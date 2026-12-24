@@ -341,8 +341,16 @@ const ROUTES = {
     { engine: 'deepread', provider: 'openrouter', model: 'meta/muse-spark-1.3', paid: true, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'anthropic/claude-sonnet-5.5', paid: true, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'anthropic/claude-haiku-5.5', paid: true, reasoning: 'low' },
+    // Grok leg via OpenRouter FIRST (Troy Dec 24 2026: xAI direct team
+    // balance empty, $20 minimum refused, OpenRouter has credits).
+    // Exact grok-4.20-0309-non-reasoning is xAI-direct only — NOT sold
+    // on OpenRouter. Closest OpenRouter model is x-ai/grok-4.20 (same
+    // $1.25/$2.50, reasoning optional -> effort low), verified Dec 24
+    // 2026 catalogue. Engine stays 'grok' so AI Network onlyEngine
+    // identity lock passes honestly as Grok via OpenRouter; xAI direct
+    // remains second if Troy ever funds it / OpenRouter runs dry.
+    { engine: 'grok', provider: 'openrouter', model: 'x-ai/grok-4.20', paid: true, reasoning: 'low' },
     { engine: 'grok', provider: 'xai', model: 'grok-4.20-0309-non-reasoning', paid: false },
-    { engine: 'deepread', provider: 'openrouter', model: 'x-ai/grok-4.20', paid: true, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'baidu/ernie-5.5-flash-preview:free', paid: false, reasoning: 'low' },
     { engine: 'deepread', provider: 'openrouter', model: 'nvidia/nemotron-3.5-super-vl:free', paid: false },
     { engine: 'deepread', provider: 'openrouter', model: 'google/gemma-4-31b-it:free', paid: false },
@@ -466,11 +474,31 @@ function resetFundingCache() {
 function isBillingError(httpStatus, bodyText) {
   if (httpStatus === 402) return true;
   if ((httpStatus === 400 || httpStatus === 403) && /credit|billing|balance/i.test(bodyText || '')) return true;
+  // Google prepayment depletion can arrive as 429 RESOURCE_EXHAUSTED
+  // naming depleted credits — that is billing, not transient quota:
+  // never retry it, never label it a generic error.
+  if (httpStatus === 429 && /credit|prepay|billing|balance/i.test(bodyText || '')) return true;
   return false;
 }
 
+// Provider error detail, sanitized + truncated, so a no_credit leg
+// names the provider's exact reason (team balance vs key ACL vs
+// model access) instead of a generic label. Never includes the key.
+function providerErrorDetail(raw) {
+  let detail = '';
+  try {
+    const d = JSON.parse(raw || '');
+    const e = (d && d.error) || {};
+    detail = String(e.message || e.code || (typeof e === 'string' ? e : '') || '').slice(0, 220);
+  } catch (err) { detail = String(raw || '').slice(0, 220); }
+  return detail.replace(/sk-[A-Za-z0-9_-]+/g, '[redacted]').replace(/\s+/g, ' ').trim();
+}
+
 function keyFor(provider) {
-  return (process.env[PROVIDER_KEYS[provider]] || '').trim();
+  // Strip wrapping quotes: a Netlify env value pasted as "key" must
+  // not silently become a different (invalid) credential.
+  return String(process.env[PROVIDER_KEYS[provider]] || '').trim()
+    .replace(/^[\"']|[\"']$/g, '').trim();
 }
 
 function isUnfunded(provider) {
@@ -652,7 +680,7 @@ async function tryCandidate(candidate, messages, maxTokens, timeoutMs, opts) {
         if (billing) markUnfunded(provider);
         // retryable: only an HTTP 429/5xx gets one retry. A timeout or
         // network throw never does (see the catch below).
-        const retryable = res.status === 429 || res.status >= 500;
+        const retryable = !billing && (res.status === 429 || res.status >= 500);
         let gDetail = '';
         try { const ge = JSON.parse(raw); gDetail = String((ge && ge.error && (ge.error.status + ': ' + ge.error.message)) || '').slice(0, 220); } catch (e) { /* ignore */ }
         return { ok: false, billing, quota: res.status === 429, status: res.status, transient: retryable, retryable, error: 'google HTTP ' + res.status + (gDetail ? ' ' + gDetail : '') };
@@ -688,7 +716,8 @@ async function tryCandidate(candidate, messages, maxTokens, timeoutMs, opts) {
       const billing = isBillingError(res.status, raw);
       if (billing) markUnfunded(provider);
       const retryable = res.status === 429 || res.status >= 500;
-      return { ok: false, billing, status: res.status, transient: retryable, retryable, error: provider + ' HTTP ' + res.status };
+      const detail = providerErrorDetail(raw);
+      return { ok: false, billing, status: res.status, transient: retryable, retryable, error: provider + ' HTTP ' + res.status + (detail ? ' ' + detail : '') };
     }
     let data = null;
     try { data = JSON.parse(raw); } catch (e) { /* below */ }
@@ -854,4 +883,4 @@ module.exports = {
 };
 
 // Offline checks (no network): node -e "const r=require('./cc-model-router.js'); console.log(r.JOBS)"
-exports._test = { ROUTES, JOBS, routeFor, complete, isBillingError, extractText, extractMessage, toGeminiTools, resetFundingCache };
+module.exports._test = { ROUTES, JOBS, routeFor, complete, isBillingError, providerErrorDetail, keyFor, extractText, extractMessage, toGeminiTools, resetFundingCache };

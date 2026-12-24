@@ -217,6 +217,34 @@ const finding = (stance, claim) => JSON.stringify({
     rHang.exchangeProof.round1Failed.some(f=>f.agent==='gemini') && rHang.exchangeProof.round2Ok.length===2);
   check('J7 endpoint settle/refund + onlyEngine + allAgents',
     epSrc.includes('onlyEngine: true') && epSrc.includes('allAgents: true') && epSrc.includes('settledUsd'));
+  // K: no_credit diagnosis (Dec 24: Grok $5 funded yet no_credit,
+  // generic label hid provider reason)
+  check('K1 google 429 prepayment-depleted = billing', router._test.isBillingError(429,'RESOURCE_EXHAUSTED: prepayment credits depleted'));
+  check('K2 plain 429 quota != billing', !router._test.isBillingError(429,'quota exceeded, retry later'));
+  check('K3 provider detail extracted + key redacted', router._test.providerErrorDetail(JSON.stringify({error:{message:'team balance empty sk-abc123'}})).includes('team balance empty') && !router._test.providerErrorDetail(JSON.stringify({error:{message:'x sk-abc123'}})).includes('sk-abc123'));
+  process.env.XAI_API_KEY='"quoted-key"';
+  check('K4 env key wrapping quotes stripped', router._test.keyFor('xai')==='quoted-key');
+  delete process.env.XAI_API_KEY;
+  check('K5 endpoint surfaces attempt detail', epSrc.includes("a.httpStatus") && epSrc.includes('det ?'));
+  // L: Grok via OpenRouter (Troy Dec 24 2026 — xAI team balance empty,
+  // $20 min refused, OpenRouter has credits). Exact non-reasoning ID is
+  // xAI-direct only; closest OpenRouter model x-ai/grok-4.20 same price.
+  const grokOnly = router.routeFor('agent-default','grok',true);
+  check('L1 Grok leg leads OpenRouter x-ai/grok-4.20 paid', grokOnly[0].provider==='openrouter' && grokOnly[0].model==='x-ai/grok-4.20' && grokOnly[0].paid===true && grokOnly[0].engine==='grok');
+  check('L2 xAI direct remains Grok fallback second', grokOnly[1].provider==='xai' && grokOnly[1].model==='grok-4.20-0309-non-reasoning');
+  check('L3 roster labels Grok via OpenRouter honestly', lib.AGENTS[0].provider==='openrouter' && /x-ai\/grok-4\.20/.test(lib.AGENTS[0].model));
+  // Mocked complete(): OpenRouter key only, fetch stubbed — no network/spend.
+  process.env.OPENROUTER_API_KEY='test-or-key'; delete process.env.XAI_API_KEY;
+  router.resetFundingCache();
+  const realFetch = global.fetch; let seenUrl='', seenModel='', seenAuth='';
+  global.fetch = async (url, opts) => { seenUrl=String(url); seenAuth=(opts.headers||{}).Authorization||'';
+    seenModel=JSON.parse(opts.body).model;
+    return { ok:true, status:200, text: async()=>JSON.stringify({choices:[{message:{content:'{"stance":"agree","claim":"or grok ok","confidence":0.8,"evidenceRefs":[],"unsupported":[]}'}}]}) }; };
+  const rOr = await router.complete({ job:'agent-default', engine:'grok', onlyEngine:true,
+    messages:[{role:'user',content:'ops check'}], maxTokens:100, timeoutMs:5000 });
+  global.fetch = realFetch; delete process.env.OPENROUTER_API_KEY;
+  check('L4 mocked Grok leg answers via OpenRouter URL+model+key', rOr.ok && rOr.provider==='openrouter' && rOr.model==='x-ai/grok-4.20' && rOr.engine==='grok' && seenUrl==='https://openrouter.ai/api/v1/chat/completions' && seenModel==='x-ai/grok-4.20' && seenAuth==='Bearer test-or-key');
+  check('L5 no xAI attempt when OpenRouter answers', !(rOr.tried||[]).some(t=>/0309/.test(t)));
   console.log('\n' + pass + '/' + (pass + fail) + ' PASS' + (fail ? ' — ' + fail + ' FAIL' : ''));
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.error('CRASH', e); process.exit(1); });

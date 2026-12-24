@@ -23,8 +23,8 @@ const crypto = require('crypto');
 // ---- Agent roster: existing engines only, no new master, no duplicates ----
 // engine pins match cc-model-router.js candidate engines. job = router job.
 const AGENTS = [
-  { id: 'grok', name: 'Grok (xAI direct)', engine: 'grok', provider: 'xai',
-    model: 'grok-4.20-0309-non-reasoning', job: 'agent-default',
+  { id: 'grok', name: 'Grok (OpenRouter)', engine: 'grok', provider: 'openrouter',
+    model: 'x-ai/grok-4.20 (OpenRouter; xAI direct grok-4.20-0309-non-reasoning fallback)', job: 'agent-default',
     capabilities: ['research-review', 'thread-review', 'data-quality', 'ops-review', 'second-opinion'],
     clearance: 'internal' },
   { id: 'gemini', name: 'Gemini (Google direct)', engine: 'gemini', provider: 'google',
@@ -599,8 +599,8 @@ function buildScorecard(runs, feedback) {
 function inventory(routerJobs) {
   return {
     providers: [
-      { id: 'xai', name: 'xAI (Grok direct)', keyEnv: 'XAI_API_KEY', model: 'grok-4.20-0309-non-reasoning',
-        evidence: 'cc-model-router.js ROUTES + grok-assist.js (draft-only)' },
+      { id: 'xai', name: 'xAI (Grok direct, fallback)', keyEnv: 'XAI_API_KEY', model: 'grok-4.20-0309-non-reasoning',
+        evidence: 'cc-model-router.js ROUTES + grok-assist.js (draft-only); AI Network Grok leg leads via OpenRouter x-ai/grok-4.20 (Troy Dec 24 2026, OpenRouter credits)' },
       { id: 'openrouter', name: 'OpenRouter (Muse Spark, Claude, Grok, free readers)', keyEnv: 'OPENROUTER_API_KEY',
         evidence: 'cc-model-router.js chains; paid primaries asleep on $0, free readers answer' },
       { id: 'google', name: 'Google Gemini direct', keyEnv: 'GEMINI_API_KEY',
