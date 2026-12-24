@@ -44,11 +44,12 @@ async function runTask(){const q=$('run-question').value.trim();if(!q){$('run-st
   body:JSON.stringify({task:{type:$('run-type').value,question:q},evidence})});
   const d=await r.json().catch(()=>({}));
   if(!r.ok||!d.ok){$('run-result').innerHTML='<p class="bad">'+esc(d.error||('Failed '+r.status))+'</p>';return;}
-  const f=(d.findings||[]).map(x=>'<p><b>'+esc(x.agent)+'</b> <span class="muted">'+esc(x.model||'')+'</span> — '+esc(x.stance||'')+(x.confidence!=null?' · confidence '+esc(x.confidence):'')+'<br>'+esc(x.claim||(x.unsupported||[]).join('; '))+'</p>').join('');
+  const f=(d.findings||[]).map(x=>'<p><b>'+esc(x.agent)+'</b> <span class="muted">round '+num(x.round||1)+' · '+esc(x.provider||'')+' · '+esc(x.model||'')+'</span> — '+esc(x.stance||'')+(x.confidence!=null?' · confidence '+esc(x.confidence):'')+((x.corroborates||[]).length?' · corroborates '+esc(x.corroborates.join(', ')):'')+((x.disputes||[]).length?' · disputes '+esc(x.disputes.join(', ')):'')+'<br>'+esc(x.claim||(x.unsupported||[]).join('; '))+'</p>').join('');
   const c=(d.contradictions||[]).length?'<p class="warn">⚠️ Disagreement: '+esc(JSON.stringify(d.contradictions))+'</p>':'<p class="ok">No contradiction detected.</p>';
   $('run-result').innerHTML='<h3>Result — '+esc((d.agentsUsed||[]).join(', '))+'</h3>'+f+c+
    '<p><b>Consolidated:</b> '+esc(d.summary?d.summary.majority:'')+' — '+esc(d.summary?d.summary.note:'')+'</p>'+
-   '<p class="muted">Knowledge recorded UNVERIFIED: '+num((d.knowledge||[]).length)+' item(s). AI agreement is not verified fact.</p>';
+   '<p class="muted">Knowledge recorded: '+num((d.knowledge||[]).length)+' item(s), '+num((d.exchangeProof||{}).corroborated)+' corroborated by other models, '+num((d.exchangeProof||{}).verified)+' verified. Corroboration is not verification — verified needs human + primary evidence.</p>'+
+   '<p class="muted">Exchange proof: round1 ok '+esc(((d.exchangeProof||{}).round1Ok||[]).join(', ')||'none')+' · round2 ok '+esc(((d.exchangeProof||{}).round2Ok||[]).join(', ')||'none')+' · settled $'+num((d.usage||{}).settledUsd)+' of $'+num((d.usage||{}).dailyCapUsd)+' cap</p>';
   load();
  }catch(e){$('run-result').innerHTML='<p class="bad">Failed: '+esc(e.message)+'</p>';}
  finally{$('btn-run').disabled=false;$('run-status').textContent='';}}
