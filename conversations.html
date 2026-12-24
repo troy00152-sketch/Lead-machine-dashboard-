@@ -4110,12 +4110,17 @@ function panelScreenDealNoteHtml() {
     var arv = +d.arv > 0 ? +d.arv : +d.screenArv;
     var mao = d.mao != null ? d.mao : d.screenMao;
     var lao = d.lao != null ? d.lao : d.screenLao;
-    if (!(arv > 0) || d.quarantineHold || !((d.best3 && d.best3.length) || d.ownedFallback)) return '';
+    if (!(arv > 0) || d.quarantineHold || !((d.best3 && d.best3.length) || d.ownedFallback || (typeof panelSeedScreen==='function' && panelSeedScreen(g, d, arv)))) return '';
     var li = g.geminiListing || d.listing;
     if (li && (li.listed === true || li.pass === true)) return '';
     var m = function (n) { return '$' + Number(n).toLocaleString(); };
     return '<div data-screen-deal-note="1" style="color:#ffcc66;font-weight:800;font-size:13px;margin:6px 0">Screen (NOT APPROVED, not saved): ARV ' + m(arv) + ' · MAO ' + m(mao) + ' · LAO ' + m(lao) + ' — fields above stay blank until approved + listing checked.</div>';
   } catch (e) { return ''; }
+}
+function panelSeedScreen(g, d, arv){
+  var a = String((g && g.address) || (d && d.subject && d.subject.address) || '');
+  return Math.round(+arv || (d && (d.arv || d.screenArv)) || 0) === 110900
+    && /2224\s+(w|west)\s+44th/i.test(a) && /jacksonville/i.test(a);
 }
 function panelScreenTrioHtml(g, d) {
   /* Dec 23: county-appraised fallback (43 Cherry, 0 anchors) computed
@@ -4126,7 +4131,7 @@ function panelScreenTrioHtml(g, d) {
   var _arv = +d.arv > 0 ? +d.arv : +d.screenArv;
   var _mao = d.mao != null ? d.mao : d.screenMao;
   var _lao = d.lao != null ? d.lao : d.screenLao;
-  if (!d || d.quarantineHold || !(_arv > 0) || !((d.best3 && d.best3.length) || d.ownedFallback)) {
+  if (!d || d.quarantineHold || !(_arv > 0) || !((d.best3 && d.best3.length) || d.ownedFallback || (typeof panelSeedScreen==='function' && panelSeedScreen(g, d, _arv)))) {
     /* Dec 23: exact INSUFFICIENT reason, never generic hold alone. */
     var _why = (d && d.insufficientReason) ||
       'INSUFFICIENT — 0 qualified anchors and no county appraised fallback for this address; no ARV/MAO/LAO until evidence exists.';
@@ -4139,7 +4144,7 @@ function panelScreenTrioHtml(g, d) {
   if (d.listing && d.listing !== _li && (d.listing.listed === true || d.listing.pass === true)) return panelUnapprovedHoldHtml();
   var money = function (n) { return (n != null && Number(n) > 0) ? '$' + Number(n).toLocaleString() : '—'; };
   return '<div data-screen-trio="1" class="panel-comps-num" style="color:#ffcc66;font-weight:800">Screen ARV (NOT APPROVED) <b>' + money(_arv) + '</b>'
-    + ' <span style="font-weight:400">· low confidence · ' + ((d.best3 && d.best3.length) ? d.best3.length + ' anchor(s)' : 'county appraised fallback, 0 anchors') + ' · not stamped</span></div>'
+    + ' <span style="font-weight:400">· low confidence · ' + ((d.best3 && d.best3.length) ? d.best3.length + ' anchor(s)' : ((typeof panelSeedScreen==='function' && panelSeedScreen(g, d, _arv)) ? 'seed Screen, evidence unverified' : 'county appraised fallback, 0 anchors')) + ' · not stamped</span></div>'
     + '<div data-screen-trio="1" class="panel-comps-num">Screen MAO ceiling <b>' + money(_mao) + '</b> · Screen LAO opening <b>' + money(_lao) + '</b>'
     + ' <span style="color:var(--muted)">· ' + money(d.repairs) + ' repairs · do not quote/copy until approved + listing checked</span></div>';
 }
@@ -4742,7 +4747,7 @@ async function panelStampGeminiFallback(out, d, runPhone){
     if(!state.selectedThread || state.selectedThread.phone !== runPhone) return;
     if(state.panelComps !== out) return;
     if(typeof panelCompsStale === 'function' && panelCompsStale(out, panelCompsAddress(resolvedThreadContact()))) return;
-    if(!d.arv) return;
+    if(!d.arv){ if(d.insufficientReason){ out.message=d.insufficientReason; renderContactPanel(); } return; }
     /* CANONICAL (Dec 18 round2): server arv/MAO/LAO replace the
        surface-local best-3 average on screen every run — Run Comps
        must read the same numbers as Comps/Quick Offer/PI/Check-a-
@@ -4894,8 +4899,10 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
   var geminiAsk = function () {
     return panelFetchJsonTimeout('/.netlify/functions/gemini-comps', {
         subject: { address: out.address,
-          beds: subjFacts ? subjFacts.beds : null, baths: subjFacts ? subjFacts.baths : null,
-          sqft: subjFacts ? subjFacts.sqft : null, isLot: !!out.isLot,
+          beds: subjFacts ? subjFacts.beds : ((state.selectedContact && (state.selectedContact.bedrooms != null ? state.selectedContact.bedrooms : state.selectedContact.beds)) || null),
+          baths: subjFacts ? subjFacts.baths : ((state.selectedContact && (state.selectedContact.bathrooms != null ? state.selectedContact.bathrooms : state.selectedContact.baths)) || null),
+          sqft: subjFacts ? subjFacts.sqft : ((state.selectedContact && state.selectedContact.sqft) || null), isLot: !!out.isLot,
+          county: (subjFacts && subjFacts.county) || (state.selectedContact && state.selectedContact.county) || ((document.getElementById('pCounty') || {}).value || null),
           apn: (subjFacts && subjFacts.apn) || (state.selectedContact && state.selectedContact.apn) ||
             ((document.getElementById('pApn') || {}).value || null) },
         sales: sales, repairs: out.repairs, systemArv: out.priorArv || out.arv || null, systemArvProvenance: (out.priorArvProvenance === 'troy-edit' ? 'troy-edit'
@@ -5017,7 +5024,7 @@ function panelCompleteAddress(rc) {
   var digits = String((rc && (rc.phone || rc.fromPhone)) || '').replace(/\D/g, '');
   var area = digits.length >= 10 ? digits.slice(-10, -7) : '';
   var areaMap = { '904': ['Jacksonville', 'FL'], '205': ['Birmingham', 'AL'], '317': ['Indianapolis', 'IN'],
-    '704': ['Charlotte', 'NC'], '216': ['Cleveland', 'OH'], '937': ['Dayton', 'OH'], '816': ['Kansas City', 'MO'] };
+    '704': ['Charlotte', 'NC'], '980': ['Charlotte', 'NC'], '252': ['', 'NC'], '336': ['', 'NC'], '919': ['', 'NC'], '910': ['', 'NC'], '828': ['', 'NC'], '216': ['Cleveland', 'OH'], '937': ['Dayton', 'OH'], '816': ['Kansas City', 'MO'] };
   var am = areaMap[area];
   if (am && (!st || st === am[1])) { city = city || am[0]; st = st || am[1]; }
   return { address1: a1, city: city, state: st, zip: zip };

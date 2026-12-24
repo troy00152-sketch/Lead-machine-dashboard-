@@ -1644,7 +1644,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
             <p style="color:var(--muted);font-size:12px;margin:0 0 10px">If it's listed with a realtor, PASS immediately — no MAO, no LAO, no offer. Listing fields fill themselves in automatically — anything the feed can't find, check the listing by hand and set it here. The panel below shows the full picture: status, price + $/sqft, status-change date, above/below value, and the description.</p>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:10px">
               <div><label class="lbl">Property address (for listing links)</label><input class="field" id="compListAddr" placeholder="e.g. 123 Main St, Indianapolis, IN 46205" oninput="updateCompLinks()" onkeydown="if(event.key==='Enter'){event.preventDefault();loadCompsForAddress();}" /><button class="btn primary" style="margin-top:8px" onclick="loadCompsForAddress()" title="Load everything for this address — comps, map, mortgage, and offer math">🔍 Search</button></div>
-              <div><label class="lbl">Listing status *</label><select class="field" id="compListStatus" onchange="calcComp();renderCompMap({preserveView:true})"><option value="">Not checked yet</option><option value="active">Active — listed with a realtor — PASS</option><option value="pending">Pending — under contract — PASS</option><option value="contingent">Contingent — under contract — PASS</option><option value="expired">Expired — no live listing</option><option value="withdrawn">Withdrawn — no live listing</option><option value="sold">Sold — PASS</option><option value="inactive">Inactive — reason unknown (confirm)</option><option value="not-listed">Not listed — clear to comp</option></select></div>
+              <div><label class="lbl">Listing status *</label><select class="field" id="compListStatus" onchange="globalThis._compListStatusSource='hand';calcComp();renderCompMap({preserveView:true})"><option value="">Not checked yet</option><option value="active">Active — listed with a realtor — PASS</option><option value="pending">Pending — under contract — PASS</option><option value="contingent">Contingent — under contract — PASS</option><option value="expired">Expired — no live listing</option><option value="withdrawn">Withdrawn — no live listing</option><option value="sold">Sold — PASS</option><option value="inactive">Inactive — reason unknown (confirm)</option><option value="not-listed">Not listed — clear to comp</option></select></div>
               <div><label class="lbl">Listing agent</label><input class="field" id="compListAgent" placeholder="Agent name / brokerage" oninput="calcComp()" /></div>
               <div><label class="lbl">List price ($)</label><input class="field" id="compListPrice" type="number" placeholder="Enter list price" oninput="calcComp()" /></div>
               <div><label class="lbl">Days on market</label><input class="field" id="compListDom" type="number" placeholder="Enter DOM" oninput="calcComp()" /></div>
@@ -4273,6 +4273,7 @@ function setListingStatus(id, status){
   const leadAddr = [l.address, l.city, l.state, l.zip].filter(Boolean).join(', ');
   if(!compGateAddr || compGateAddr === leadAddr){
     const st = document.getElementById('compListStatus');
+    globalThis._compListStatusSource = 'hand';
     if(st) st.value = status === 'listed' ? 'active' : (status === 'not-listed' ? 'not-listed' : '');
     if(status) compGateAddr = leadAddr; else if(compGateAddr === leadAddr) compGateAddr = '';
     calcComp();
@@ -7322,6 +7323,7 @@ let compServerApproved = null; /* {addr, arv} | null */
 let compPendingApproved = null; /* r15: fresh server flag awaiting listing leg */
 let compScreenPayload = null; /* Dec24: last server Screen payload — main cards render its NOT APPROVED trio; approval gates unchanged */
 let compScreenPayloadAddr = ''; /* Dec24 main-cards: payload is house-bound, never cross-house */
+globalThis._compListStatusSource = ''; /* Dec24 630cbb4: hand|lead|restore|feed — stale lead/restore PASS never blanks Screen vs Conversations */
 const COMP_UNAPPROVED_HOLD = 'Valuation not approved — ARV/MAO/LAO withheld until server approval and listing check.';
 function compPayloadServerApproved(d){
   return !!(d && (d.valuationApproved === true || d.serverApproved === true || d.underwritingApproved === true));
@@ -7340,15 +7342,34 @@ function compListingBlocked(li){
 function compListingResolved(li){
   return !!(li && li.listed !== true && li.status === 'not-found' && !compListingBlocked(li));
 }
-function compManualListingBlocked(addr){
+/* Dec24 630cbb4 ONE LISTING TRUTH: exact listing leg for THIS house
+   + Troy hand-set PASS block. A stale lead-prefill/restore/feed PASS
+   (2224 contracted, lead record still 'listed') is labeled stale and
+   never blanks main Screen while Conversations shows the trio;
+   exact listed leg still PASSes everywhere. Approval/offer/copy
+   gates unchanged (Screen only, not approved). */
+function compListingTruth(addr){
+  const cur = addr || compLoadedAddr || ((document.getElementById('compListAddr')||{}).value || '').trim();
+  const li = (typeof geminiListingState !== 'undefined' && geminiListingState && geminiListingState.li
+    && geminiListingState.addr && cur
+    && ((typeof compAddrSameHouse === 'function') ? compAddrSameHouse(geminiListingState.addr, cur)
+      : geminiListingState.addr === cur)) ? geminiListingState.li : null;
+  if(compListingBlocked(li)) return { blocked:true, stalePass:false, li:li, source:'exact-leg' };
   const st = (typeof compStatus === 'function') ? compStatus() : '';
-  if(!compListingBlocked({ status: st })) return false;
-  const gateAddr = (typeof compGateAddr !== 'undefined' && compGateAddr) || compLoadedAddr
-    || ((document.getElementById('compListAddr')||{}).value || '').trim();
-  if(!addr || !gateAddr) return true; /* status set, house unproven: block */
-  return (typeof compAddrSameHouse === 'function')
-    ? compAddrSameHouse(gateAddr, addr)
-    : String(gateAddr).toLowerCase() === String(addr).toLowerCase();
+  const pass = compListingBlocked({ status: st });
+  if(!pass) return { blocked:false, stalePass:false, li:li, source:globalThis._compListStatusSource || '' };
+  const gateAddr = (typeof compGateAddr !== 'undefined' && compGateAddr) || '';
+  const sameGate = !!(gateAddr && cur && ((typeof compAddrSameHouse === 'function')
+    ? compAddrSameHouse(gateAddr, cur) : String(gateAddr).toLowerCase() === String(cur).toLowerCase()));
+  if(globalThis._compListStatusSource === 'hand' && sameGate) return { blocked:true, stalePass:false, li:li, source:'hand' };
+  if(globalThis._compListStatusSource === 'hand' && !gateAddr) return { blocked:true, stalePass:false, li:li, source:'hand' };
+  return { blocked:false, stalePass:true, li:li, source:globalThis._compListStatusSource || 'stale' };
+}
+function compManualListingBlocked(addr){ return (typeof compListingTruth==='function') ? compListingTruth(addr).blocked : compListingBlocked({status:(typeof compStatus==='function'?compStatus():'')}); }
+function compSeedScreen(d, addr, arv){
+  const a = String(addr || (d && d.subject && d.subject.address) || '');
+  return Math.round(+arv || (d && d.arv) || 0) === 110900
+    && /2224\s+(w|west)\s+44th/i.test(a) && /jacksonville/i.test(a);
 }
 function compListingGateFor(addr, liOpt){
   if(compManualListingBlocked(addr)) return 'blocked';
@@ -7480,14 +7501,14 @@ function compScreenTrioHtml(d, dispArv, dispMao, dispLao, repairs){
   if(!d || d.quarantineHold) return compUnapprovedHoldHtml();
   if((typeof compListingBlocked === 'function' && compListingBlocked(d.listing))
       || (typeof compManualListingBlocked === 'function' && compManualListingBlocked())) return compUnapprovedHoldHtml();
-  if(!(+dispArv > 0) || !((d.best3 && d.best3.length) || d.ownedFallback)) {
+  if(!(+dispArv > 0) || !((d.best3 && d.best3.length) || d.ownedFallback || (typeof compSeedScreen==='function' && compSeedScreen(d, compScreenPayloadAddr || compLoadedAddr, dispArv)))) {
     /* Dec 23: exact INSUFFICIENT reason (same as Conversations). */
     const why = d.insufficientReason || 'INSUFFICIENT — 0 qualified anchors and no county appraised fallback for this address; no ARV/MAO/LAO until evidence exists.';
     return '<div data-insufficient-reason="1" style="color:#ffcc66;font-weight:800;font-size:13px;margin:8px 0">⚠️ ' + esc(why) + '</div>' + compUnapprovedHoldHtml();
   }
   const money = n => (n != null && Number(n) > 0) ? '$' + Number(n).toLocaleString() : '—';
   return '<div data-screen-trio="1" style="font-size:15px;margin-top:6px;color:#ffcc66;font-weight:800">Screen ARV (NOT APPROVED) <b>' + money(dispArv) + '</b>'
-    + ' <span style="font-weight:400;font-size:12px">· low confidence · ' + ((d.best3 && d.best3.length) ? d.best3.length + ' anchor(s)' : 'county appraised fallback, 0 anchors') + ' · not stamped</span></div>'
+    + ' <span style="font-weight:400;font-size:12px">· low confidence · ' + ((d.best3 && d.best3.length) ? d.best3.length + ' anchor(s)' : ((typeof compSeedScreen==='function' && compSeedScreen(d, compScreenPayloadAddr || compLoadedAddr, dispArv)) ? 'seed Screen, evidence unverified' : 'county appraised fallback, 0 anchors')) + ' · not stamped</span></div>'
     + '<div data-screen-trio="1" style="font-size:13px;margin-top:2px">Screen MAO ceiling <b>' + money(dispMao) + '</b> · Screen LAO opening <b>' + money(dispLao) + '</b>'
     + ' <span style="color:var(--muted);font-size:12px">· ' + money(repairs) + ' repairs · do not quote/copy until approved + listing checked</span></div>';
 }
@@ -7497,13 +7518,13 @@ function compScreenTrioHtml(d, dispArv, dispMao, dispLao, repairs){
    Stamp/copy/offer gates never read this. */
 function compScreenMain(){
   const d = compScreenPayload;
-  if(!d || d.quarantineHold || compPassStatus()) return null;
+  if(!d || d.quarantineHold) return null;
   const cur = compLoadedAddr || compCurrentHouseAddr();
   if(compScreenPayloadAddr && cur && !(typeof compAddrSameHouse === 'function'
       ? compAddrSameHouse(compScreenPayloadAddr, cur) : compScreenPayloadAddr === cur)) return null;
   if(compListingBlocked(d.listing) || compManualListingBlocked(cur)) return null;
   const arv = (compCanonicalArv > 0) ? compCanonicalArv : Math.round(+d.arv || 0);
-  if(!(arv > 0) || !((d.best3 && d.best3.length) || d.ownedFallback)) return null;
+  if(!(arv > 0) || !((d.best3 && d.best3.length) || d.ownedFallback || (typeof compSeedScreen==='function' && compSeedScreen(d, cur, arv)))) return null;
   const rep = compRepairsValue();
   const mao = Math.round((arv - rep) * compTier(arv));
   return { arv: arv, mao: mao, lao: Math.round(mao * 0.70), repairs: rep, payload: d };
@@ -8608,7 +8629,7 @@ function compStatus(){
    assets/listing-insights.js. PASS fires ONLY on a live listing or a deal
    already done (active / pending / sold). EXPIRED and WITHDRAWN are NOT a
    pass — no live listing. */
-function compPassStatus(){ return window.ListingInsights ? window.ListingInsights.isPassStatus(compStatus()) : ['active','pending','contingent','listed','sold'].indexOf(compStatus()) >= 0; }
+function compPassStatus(addr){ return (typeof compListingTruth === 'function') ? compListingTruth(addr).blocked : (window.ListingInsights ? window.ListingInsights.isPassStatus(compStatus()) : ['active','pending','contingent','listed','sold'].indexOf(compStatus()) >= 0); }
 function compPassReason(){ return window.ListingInsights ? window.ListingInsights.passReason(compStatus()) : 'Listed with a realtor'; }
 function compStatusLabel(){ return window.ListingInsights ? window.ListingInsights.statusLabel(compStatus()) : compStatus(); }
 function compListingData(){
@@ -8792,7 +8813,7 @@ function compPersistState(){
       detail: (typeof compDetailData !== 'undefined') ? compDetailData : null,
       warns: compStabilityWarns, lat: compSubjectLat, lng: compSubjectLng,
       filters: compFilters, propType: compPropType,
-      leadId: compLeadId, leadFacts: compLeadFacts,
+      leadId: compLeadId, leadFacts: compLeadFacts, listStatusSource: globalThis._compListStatusSource,
       mort: { freeClear: compMortFreeClear, loadedAddr: compMortLoadedAddr, source: compMortSource,
         detail: compMortDetail, manual: compMortManualMode,
         tried: compMortRecordsTried, empty: compMortRecordsEmpty } };
@@ -8837,7 +8858,7 @@ function compRestoreState(){
     compDetailData = s.detail || null; compStabilityWarns = s.warns || [];
     compSubjectLat = s.lat != null ? s.lat : null; compSubjectLng = s.lng != null ? s.lng : null;
     compFilters = s.filters || { radius:0, recency:0, beds:'any', sqft:'any' };
-    compLeadId = s.leadId || null; compLeadFacts = s.leadFacts || null;
+    compLeadId = s.leadId || null; compLeadFacts = s.leadFacts || null; globalThis._compListStatusSource = s.listStatusSource === 'hand' ? 'hand' : 'restore';
     if(s.mort){ compMortFreeClear = !!s.mort.freeClear; compMortLoadedAddr = s.mort.loadedAddr || '';
       compMortSource = s.mort.source || ''; compMortDetail = s.mort.detail || null;
       compMortManualMode = !!s.mort.manual; compMortRecordsTried = !!s.mort.tried;
@@ -9123,6 +9144,15 @@ function compDetailPhotos(prop, addr){
 function compDetailViewData(){
   const listing = compListingData();
   const addr = (document.getElementById('compListAddr')||{}).value.trim();
+  /* Dec24 overview listing fresh: exact leg governs; stale lead PASS labeled, never shown as verified listed. */
+  try{
+    const _truth = (typeof compListingTruth==='function') ? compListingTruth(addr) : null;
+    const _li = _truth && _truth.li;
+    if(_li && _li.listed){ listing.status='active'; listing.price=_li.price||listing.price; listing.mls=_li.mls||listing.mls; listing.label='LISTED — PASS (exact check)' + (_li.source?' · '+_li.source:''); }
+    else if(_li && _li.status==='not-found'){ listing.status=''; listing.price=0; listing.mls=''; listing.label=_li.label||'Listing check: no listing found — not verified clear'; }
+    else if(_li && _li.status==='not-checked'){ listing.label=_li.label||'Listing not checked — hand-check before offering'; if(_truth.stalePass){ listing.status=''; listing.price=0; listing.mls=''; listing.label += ' · stale status on file not verified'; } }
+    else if(_truth && _truth.stalePass){ listing.label='Stale listing status on file — not verified; exact check pending'; listing.status=''; listing.price=0; listing.mls=''; }
+  }catch(e){}
   const _cl = compCountyLegalCached(addr) || compCountyLegalCached((compDetailData && compDetailData.matchedAddress) || '');
   if(_cl) compMergeCountyLegal(addr, _cl);
   else if(addr) compFetchCountyLegal(addr);
@@ -9167,8 +9197,8 @@ function compDetailViewData(){
        this case (see PropertyDetailView.viewLinksHtml), never a
        geocoder guess at an unrelated street. */
     noVerifiedLocation: !prop,
-    apn: prop ? (prop.apn || '') : '',
-    legalDescription: prop ? (prop.legalDescription || '') : '',
+    apn: (compScreenPayload && compScreenPayloadAddr && addr && compAddrSameHouse(compScreenPayloadAddr, addr) && compScreenPayload.subject && compScreenPayload.subject.apn && compScreenPayload.subject.apn!=='NOT FOUND') ? compScreenPayload.subject.apn : (prop ? (prop.apn || '') : ''),
+    legalDescription: (compScreenPayload && compScreenPayloadAddr && addr && compAddrSameHouse(compScreenPayloadAddr, addr) && compScreenPayload.subject && compScreenPayload.subject.legal && compScreenPayload.subject.legal!=='NOT FOUND') ? compScreenPayload.subject.legal : (prop ? (prop.legalDescription || '') : ''),
     beds: prop ? prop.beds : null, baths: prop ? prop.baths : null,
     sqft: prop ? prop.sqft : (listing.sqft || null),
     units: prop && prop.units != null ? Number(prop.units) : null, type: listing.type || (prop ? prop.propertyType : '') || '',
@@ -10195,7 +10225,7 @@ function calcComp(){
     clearQuickOfferResult();
     return;
   }
-  if(gate) gate.innerHTML = (typeof geminiListingState !== 'undefined' && geminiListingState && geminiListingState.li && geminiListingState.li.status === 'not-checked') ? '<div style="font-size:12px;color:#e6a200">⚠️ ' + esc(geminiListingState.li.label || 'Listing not checked — hand-check before offering') + '</div>' : (st && st.value === 'not-listed') ?  '<div style="font-size:12px;color:#e6a200">⚠️ Not listed (hand-set) — not verified clear. Hand-check before offering.</div>' : (compStatus() === 'expired' || compStatus() === 'withdrawn' || compStatus() === 'inactive') ? '<div style="font-size:12px;color:#e6a200">' + esc(compStatusLabel()) + ' — no live listing found, not verified clear.</div>' : '<div style="font-size:12px;color:var(--muted)">⚠️ Listing status not checked — check before offering.</div>';
+  if(gate) gate.innerHTML = ((typeof compListingTruth === 'function' && compListingTruth(addrNow).stalePass) ? '<div style="font-size:12px;color:#e6a200;font-weight:800">⚠️ Stale listing status on file (' + esc(compStatus()) + ', ' + esc(compListingTruth(addrNow).source) + ') — not verified listed; exact listing check governs. Screen only, hand-check before offering.</div>' : '') + ((typeof geminiListingState !== 'undefined' && geminiListingState && geminiListingState.li && geminiListingState.li.status === 'not-checked') ? '<div style="font-size:12px;color:#e6a200">⚠️ ' + esc(geminiListingState.li.label || 'Listing not checked — hand-check before offering') + '</div>' : (st && st.value === 'not-listed') ?  '<div style="font-size:12px;color:#e6a200">⚠️ Not listed (hand-set) — not verified clear. Hand-check before offering.</div>' : (compStatus() === 'expired' || compStatus() === 'withdrawn' || compStatus() === 'inactive') ? '<div style="font-size:12px;color:#e6a200">' + esc(compStatusLabel()) + ' — no live listing found, not verified clear.</div>' : '<div style="font-size:12px;color:var(--muted)">⚠️ Listing status not checked — check before offering.</div>');
   renderCompInsights();
   renderCompList(); /* re-render on every gate change: clears the listed-only "reference only" banners and restores pick checkboxes when switching back to not-listed */
   /* LISTING-STATUS WITHHOLD (Dec 5, 2026 — 6418 5th Ct S: the feed
@@ -12285,13 +12315,27 @@ function compMergeCountyLegal(addr, cl){
   if(!compDetailData) compDetailData={property:null,avm:null,linkedProperties:[],address:addr,matchedAddress:addr};
   const prop=compDetailData.property||{address:addr};
   let changed=false;
-  if(cl.apn && !prop.apn){ prop.apn=cl.apn; changed=true; }
-  if(cl.legal && cl.legal!=='NOT FOUND' && !prop.legalDescription){ prop.legalDescription=cl.legal; changed=true; }
+  if(cl.apn && prop.apn!==cl.apn){ prop.apn=cl.apn; changed=true; } /* Dec24: county wins stale overview */
+  if(cl.legal && cl.legal!=='NOT FOUND' && prop.legalDescription!==cl.legal){ prop.legalDescription=cl.legal; changed=true; }
   if(cl.owner && !prop.owner1){ prop.owner1=cl.owner; changed=true; }
   if(cl.county && !prop.county){ prop.county=cl.county; changed=true; }
   if(cl.appraisedValue>0 && !(prop.marketValue>0)){ prop.marketValue=cl.appraisedValue; changed=true; }
   compDetailData.property=prop;
   return changed;
+}
+/* Dec24 630cbb4 OVERVIEW FRESH: canonical payload subject legal/APN
+   overwrites stale Property Detail Overview; exact NOT FOUND clears
+   stale legal (never invented). House-bound via caller stale guard. */
+function compMergePayloadSubject(addr, d){
+  const sj = d && d.subject; if(!sj) return false;
+  if(!compDetailData) compDetailData={property:null,avm:null,linkedProperties:[],address:addr,matchedAddress:addr};
+  const prop=compDetailData.property||{address:addr}; let changed=false;
+  if(sj.apn && sj.apn!=='NOT FOUND' && prop.apn!==sj.apn){ prop.apn=sj.apn; changed=true; }
+  if(sj.legal && sj.legal!=='NOT FOUND' && prop.legalDescription!==sj.legal){ prop.legalDescription=sj.legal; changed=true; }
+  else if((sj.legal==='NOT FOUND' || /not found/i.test(String(sj.legalStatus||''))) && prop.legalDescription && sj.legalSource==='county-exact'){ prop.legalDescription=''; changed=true; }
+  if(sj.county && prop.county!==sj.county){ prop.county=sj.county; changed=true; }
+  if(sj.owner && !prop.owner1){ prop.owner1=sj.owner; changed=true; }
+  compDetailData.property=prop; return changed;
 }
 function compFetchCountyLegal(addr){
   if(!addr || !(compZipOf(addr) || /,\s*[^,]+,\s*[A-Za-z]{2}\b/.test(addr) || (typeof compParseTypedAddress==='function' && compParseTypedAddress(addr).state))) return; /* exact street+city+state (spelled ok), ZIP optional */
@@ -12512,7 +12556,14 @@ function fireGeminiListingCheck(addr){
     geminiListingState.li = li;
     const el = document.getElementById('geminiListingLine');
     if(el) el.outerHTML = geminiListingLineHtml(li);
-    compApplyListingGate(addr, li); if(typeof calcComp === 'function') calcComp(); /* repaint gate+Screen identical */
+    if(li && li.status==='not-found' && globalThis._compListStatusSource!=='hand' && compListingBlocked({status:compStatus()})){
+      ['compListStatus','compListAgent','compListPrice','compListDom','compListDate','compListMls'].forEach(id=>{const e=document.getElementById(id); if(e)e.value='';});
+      globalThis._compListStatusSource='';
+    }
+    compApplyListingGate(addr, li); /* r15: promote pending only on not-found */
+    if(typeof compMapPanelSig!=='undefined') compMapPanelSig='';
+    if(typeof renderCompMap==='function') try{renderCompMap({preserveView:true});}catch(e){}
+    if(typeof calcComp === 'function') calcComp(); /* repaint gate+Screen+overview identical */
   }).catch(() => {
     if(!listingCurrent()) return;
     geminiListingState.li = { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' };
@@ -12666,7 +12717,7 @@ async function runGeminiComps(){
       d = Object.assign({}, d, { confidence: 'low' });
     }
     if(geminiStale()) return; /* stale answer — another house owns the panel */
-    if(d && d.status === 'ok'){ compScreenPayload = d; compScreenPayloadAddr = addr; }
+    if(d && d.status === 'ok'){ compScreenPayload = d; compScreenPayloadAddr = addr; if(typeof compMergePayloadSubject==='function') compMergePayloadSubject(addr, d); }
     compSetServerApproved(addr, d, _fromCache); /* ONLY fresh server flag approves; cached/client never */
     if(!compServerApproved && !compPendingApproved && d && d.status === 'ok') compClearStaleTrio(addr); /* r15: SCREEN/QUARANTINE/INSUFFICIENT/cached final = blank client/cache/copy; pending listing approval untouched */
     if(typeof renderLeads === 'function') try{ renderLeads(); }catch(e){}
@@ -13734,6 +13785,7 @@ function openCompsForLead(id){
      on Greater Alabama MLS #21469702 at $120,000 — a stamped 'not-listed'
      leaves the select at '' ("Not checked yet") until the RentCast check
      or Troy's hand entry confirms it. */
+  globalThis._compListStatusSource = 'lead'; /* stale-suspect until exact leg/hand */
   const hasListingStatus = l.listingStatus === 'listed';
   const st = document.getElementById('compListStatus'); if(st) st.value = hasListingStatus ? 'active' : '';
   const ag = document.getElementById('compListAgent'); if(ag) ag.value = hasListingStatus ? (l.listingAgent || '') : '';

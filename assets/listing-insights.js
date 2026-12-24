@@ -181,7 +181,7 @@
       + '</div>';
     html += '<div style="margin-top:10px"><div style="font-size:12px;font-weight:800;color:var(--muted);margin-bottom:4px">Listing Description</div>'
       + '<div style="font-size:13px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere">' + (d.description ? esc(d.description) : '—') + '</div></div>';
-    html += '<div style="font-size:11px;color:var(--muted);margin-top:8px">Source: hand-checked · listing not checked — hand-check before offering.</div>';
+    html += '<div style="font-size:11px;color:var(--muted);margin-top:8px">Source: ' + esc(d.label || 'hand-checked \u00b7 listing not checked \u2014 hand-check before offering') + '</div>';
     return html;
   }
 

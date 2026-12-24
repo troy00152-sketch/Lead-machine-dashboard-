@@ -69,7 +69,7 @@ function indexCtx(addr, d) {
   ['compUnapprovedHoldHtml', 'compScreenTrioHtml', 'updateQuickOfferResult', 'renderCompMapPanel', 'calcComp']
     .forEach(n => { try { vm.runInContext(extract(idx, n), ctx); } catch (e) { check('extract ' + n, false, e.message); } });
   // optional helper added by fix
-  try { vm.runInContext(extract(idx, 'compScreenMain'), ctx); } catch (e) {}
+  try { vm.runInContext(extract(idx, 'compSeedScreen'), ctx); vm.runInContext(extract(idx, 'compScreenMain'), ctx); } catch (e) {}
   return { ctx, els };
 }
 for (const [name, arv] of houses) {
@@ -105,7 +105,7 @@ function convCtx() {
     panelGeminiHtml: () => '<div>LOWER</div>', panelCompsAllRows: () => '', panelScreenDisclosure: () => '',
     panelScreenDisclosureHtml: () => '' };
   vm.createContext(ctx);
-  ['panelUnapprovedHoldHtml', 'panelScreenTrioHtml', 'panelCompsResultHtml']
+  ['panelUnapprovedHoldHtml', 'panelSeedScreen', 'panelScreenTrioHtml', 'panelCompsResultHtml']
     .forEach(n => vm.runInContext(extract(conv, n), ctx));
   return ctx;
 }
@@ -156,5 +156,57 @@ check('index listing Grok402 exact label path kept', idx.includes("geminiListing
 check('conv listing exact failure beats feed', conv.includes('exact failure beats feed not-listed'));
 check('screen payload cleared on house switch', (idx.match(/compScreenPayload = null/g) || []).length >= 3);
 check('screen payload addr-gated', idx.includes('compScreenPayloadAddr'));
+
+// Dec24 630cbb4 live: 2224 main withheld (stale lead PASS + seed
+// best3-empty) vs conv trio; Greenville conv norecord; overview stale.
+(function () {
+  const addr = '2224 W 44th St, Jacksonville, FL 32209';
+  const d = payload(110900, { best3: [], headlineProvenance: 'seed-exact3' });
+  function truthCtx(source, li) {
+    const els = { compListAddr: el(addr), compListStatus: el('active') };
+    const ctx = { console, esc, document: { getElementById: id => els[id] || null },
+      compScreenPayload: JSON.parse(JSON.stringify(d)), compScreenPayloadAddr: addr,
+      compCanonicalArv: 110900, compLoadedAddr: addr, compGateAddr: addr,
+      _compListStatusSource: source, geminiListingState: { addr, li },
+      compStatus: () => 'active', compCurrentHouseAddr: () => addr,
+      compAddrSameHouse: (a, b) => a === b, compRepairsValue: () => 30000, compTier: tier,
+      COMP_UNAPPROVED_HOLD: 'withheld' };
+    ctx.window = ctx; vm.createContext(ctx);
+    ['compListingBlocked', 'compListingTruth', 'compManualListingBlocked', 'compSeedScreen',
+     'compUnapprovedHoldHtml', 'compScreenTrioHtml', 'compScreenMain']
+      .forEach(n => vm.runInContext(extract(idx, n), ctx));
+    return ctx;
+  }
+  for (const [name, source, li, want] of [
+    ['stale lead PASS + not-checked leg', 'lead', d.listing, true],
+    ['stale restore PASS + not-found leg', 'restore', { status: 'not-found', listed: false }, true],
+    ['hand PASS blocks', 'hand', d.listing, false],
+    ['exact listed leg blocks', 'lead', { status: 'active', listed: true, price: 1 }, false]]) {
+    const runs = [1, 2].map(() => { const c = truthCtx(source, li); const m = c.compScreenMain();
+      return m ? [m.arv, m.mao, m.lao, c.compScreenTrioHtml(d, m.arv, m.mao, m.lao, 30000).includes('seed Screen')] : null; });
+    check('2224 ' + name + ' identical', JSON.stringify(runs[0]) === JSON.stringify(runs[1]) && (!!runs[0] === want)
+      && (!want || (runs[0][0] === 110900 && runs[0][3])), JSON.stringify(runs));
+  }
+  // Greenville conv norecord payload trio + address completion NC area
+  const g = { status: 'norecord', address: '2207 E 3rd St, Greenville, NC 27858', repairs: 30000,
+    message: 'No subject record', gemini: payload(128500) };
+  const c1 = convCtx(), a = c1.panelCompsResultHtml(g), b = c1.panelCompsResultHtml(g);
+  check('Greenville conv norecord Screen trio identical', a === b && a.includes('$128,500') && a.includes('NOT APPROVED'), a.slice(0, 250));
+  const ctx2 = { console }; vm.createContext(ctx2);
+  vm.runInContext(extract(conv, 'panelCompleteAddress'), ctx2);
+  vm.runInContext(extract(conv, 'panelCompsAddress'), ctx2);
+  const done = ctx2.panelCompleteAddress({ address1: '2207 E 3rd St', market: 'carolina', phone: '2525550100' });
+  check('Greenville panel address NC completes, no invented city', done.state === 'NC' && done.city === '', JSON.stringify(done));
+  check('panel subject facts from contact when no record', conv.includes('state.selectedContact.bedrooms') && conv.includes('pCounty'));
+  // Overview merge overwrites stale legal/APN; exact listing label
+  const ctx3 = { console, compDetailData: { property: { apn: 'OLD', legalDescription: 'STALE LEGAL', county: 'Old' } } };
+  vm.createContext(ctx3); vm.runInContext(extract(idx, 'compMergePayloadSubject'), ctx3);
+  const changed = ctx3.compMergePayloadSubject(addr, { subject: { apn: '086329-0000', legal: 'ROYAL TERRACE LOT 4', county: 'Duval' } });
+  check('overview payload legal/APN overwrites stale', changed && ctx3.compDetailData.property.apn === '086329-0000'
+    && ctx3.compDetailData.property.legalDescription === 'ROYAL TERRACE LOT 4');
+  check('overview exact listing governs stale', idx.includes('overview listing fresh') && idx.includes('stale status on file not verified'));
+  check('county legal wins stale overview', idx.includes('county wins stale overview'));
+})();
+
 console.log('\ncomps-maincards-dec24: ' + pass + ' pass / ' + fail + ' fail');
 process.exit(fail ? 1 : 0);
