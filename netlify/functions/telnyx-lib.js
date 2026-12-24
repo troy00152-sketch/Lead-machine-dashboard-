@@ -101,11 +101,17 @@ function phoneKey(v) {
 }
 
 // ---- round-robin sender pick ----
-// In-memory cursors (per function instance). Good enough for even
-// distribution across a warm instance; the pool itself is the source of
-// truth, so a cold start just restarts the rotation.
+// Dec 23, 2026 (40002 carrier spam blocks): the in-memory cursor
+// restarted at pool[0] on every cold start, so one number per market
+// absorbed most volume and reputation burn (dialer had this bug,
+// fixed Nov 28; SMS was left). SMS picks now persist the cursor in
+// Blobs (store 'cc-sms-rotation', key 'cursor') so volume spreads
+// across all numbers in the pool across restarts. Fail-soft: if
+// Blobs is unavailable the in-memory cursor (random cold-start
+// offset, never always pool[0]) still spreads within the instance.
+// A lost/raced cursor write is harmless — counts are guardrails.
 const cursors = {};
-function pickSender(market, poolOverride) {
+function poolFor(market, poolOverride) {
   const pool = poolOverride || SENDER_POOLS[market];
   if (!pool) throw new Error('Unknown market: ' + market);
   if (!pool.length) {
@@ -113,9 +119,43 @@ function pickSender(market, poolOverride) {
       'No sender numbers configured for market "' + market + '" yet (numbers not purchased).'
     );
   }
-  const i = cursors[market] || 0;
+  return pool;
+}
+function pickSender(market, poolOverride) {
+  const pool = poolFor(market, poolOverride);
+  if (cursors[market] == null) cursors[market] = Math.floor(Math.random() * pool.length);
+  const i = cursors[market];
   cursors[market] = i + 1;
   return pool[i % pool.length];
+}
+
+const SMS_ROTATION_STORE = 'cc-sms-rotation';
+const SMS_ROTATION_KEY = 'cursor';
+let _blobs = null;
+try { _blobs = require('@netlify/blobs'); } catch (e) { _blobs = null; }
+function rotationStore(override) {
+  if (override) return override;
+  if (!_blobs || typeof _blobs.getStore !== 'function') return null;
+  try { return _blobs.getStore(SMS_ROTATION_STORE); } catch (e) { return null; }
+}
+// Async persisted pick used by sendSms. storeOverride is for tests.
+async function pickSenderPersisted(market, storeOverride) {
+  const pool = poolFor(market);
+  const store = rotationStore(storeOverride);
+  if (!store) return pickSender(market);
+  try {
+    const doc = await store.get(SMS_ROTATION_KEY, { type: 'json' });
+    const cur = (doc && doc.cursor && typeof doc.cursor === 'object') ? doc.cursor : {};
+    let i = Number(cur[market]);
+    if (!Number.isFinite(i) || i < 0) i = Math.floor(Math.random() * pool.length);
+    i = Math.floor(i);
+    cur[market] = i + 1;
+    cursors[market] = i + 1;
+    await store.set(SMS_ROTATION_KEY, JSON.stringify({ cursor: cur, updatedAt: Date.now() }), { contentType: 'application/json' });
+    return pool[i % pool.length];
+  } catch (e) {
+    return pickSender(market);
+  }
 }
 
 // ---- GSM-7 segment counting ----
@@ -195,7 +235,7 @@ async function sendSms(opts) {
   const to = toE164(o.to);
   const body = String(o.body == null ? '' : o.body);
   if (!body.trim()) throw new Error('Message body is empty.');
-  const from = o.from ? toE164(o.from) : pickSender(o.market);
+  const from = o.from ? toE164(o.from) : await pickSenderPersisted(o.market, o.rotationStore);
   const mediaUrls = validMediaUrls(o.mediaUrls);
 
   const payload = {
@@ -385,6 +425,9 @@ module.exports = {
   toE164,
   phoneKey,
   pickSender,
+  pickSenderPersisted,
+  SMS_ROTATION_STORE,
+  SMS_ROTATION_KEY,
   isGsm7,
   countSegments,
   sendSms,
