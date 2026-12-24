@@ -298,10 +298,20 @@ function renderLiveHunter(d){
  const runs=(d.runs||[]).map(r=>`<tr><td>${esc(r.dateET)}</td><td>${r.seen}</td><td>${r.stacked}</td><td>${r.duplicates}</td><td>${r.excludedBelowThreshold}</td><td>$${r.spend}</td></tr>`).join('');
  const a=d.analytics||{};
  const html=`<div class="notice"><b>Autonomous hunter LIVE</b> — daily 8:00 AM ET, repeat buyers only (4+ verified purchases), caps 500/run · 200/county · $0. Candidates stack unscored/no-contact; GIS sale is not proof of cash; sending/tracing disabled.</div>
+ <div class="card" style="margin-top:16px"><button class="btn" id="hunterKick">Run Hunter now</button> <span class="hint" id="hunterKickStatus">Manual test kick — same caps/gates as the 8 AM run, $0, no tracing/sending.</span></div>
  <div class="grid g4" style="margin-top:16px">${kpi('Live vault',a.vaultTotal,'Repeat buyers stacked automatically.')}${kpi('Live runs',a.liveRuns,'Seen '+(a.seen||0)+' · stacked '+(a.stacked||0)+'.')}${kpi('Ledger buyers',a.ledgerBuyers,(a.ledgerAtThreshold||0)+' at 4+ threshold.')}${kpi('Duplicates unresolved',a.duplicatesUnresolved,'Manual review only — never auto-merge.')}</div>
  <h2 class="sec">Live staging vault</h2><div class="card"><div class="tblwrap"><table><thead><tr><th>Vault ID</th><th>Candidate</th><th>Market</th><th>Pattern</th><th>Latest purchase</th><th>Stage</th><th>Class</th></tr></thead><tbody>${rows||'<tr><td colspan="7">No repeat buyers stacked yet.</td></tr>'}</tbody></table></div></div>
  <h2 class="sec">Live run history</h2><div class="card"><div class="tblwrap"><table><thead><tr><th>Date (ET)</th><th>Seen</th><th>Stacked</th><th>Duplicates</th><th>Below 4+</th><th>Spend</th></tr></thead><tbody>${runs||'<tr><td colspan="6">No live runs yet.</td></tr>'}</tbody></table></div><p class="hint">${esc(a.caveat||'')}</p></div>`;
  ['hunter','vault'].forEach(id=>{const el=$(id);if(el)el.innerHTML=html;
+  const kick=el&&el.querySelector?el.querySelector('#hunterKick'):null;
+  if(kick)kick.onclick=async()=>{kick.disabled=true;const st=el.querySelector('#hunterKickStatus');
+   if(st)st.textContent='Running hunt…';
+   try{const r=await fetch('/.netlify/functions/cc-buyer-hunter-api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'run-hunt'})});
+    const out=await r.json().catch(()=>null);
+    if(st)st.textContent=out&&out.ok?('Done — seen '+(out.run.seen||0)+', stacked '+(out.run.stacked||0)+'. Reloading…')
+      :('Hunt failed: '+((out&&(out.reason||out.error))||('HTTP '+r.status))+' — no run recorded, safe to retry.');
+    if(out&&out.ok)loadLiveHunter();else kick.disabled=false;
+   }catch(e){if(st)st.textContent='Hunt failed: '+e.message+' — safe to retry.';kick.disabled=false;}};
   if(el&&el.querySelectorAll)el.querySelectorAll('[data-live-resolve]').forEach(b=>b.onclick=async()=>{
    const[vid,dec]=b.dataset.liveResolve.split(':');
    await fetch('/.netlify/functions/cc-buyer-hunter-api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'resolve-duplicate',vaultId:vid,decision:dec})});
