@@ -169,8 +169,15 @@ function finalizeAnchors(list, subjectAddr, nowMs, subjectFacts) {
        subjects keep land anchors. */
     const subjHouse = !!(subjectFacts && ((subjectFacts.beds > 0) || (subjectFacts.sqft > 0) ||
       /single family|sfr|residence|dwelling/i.test(String(subjectFacts.propertyType || ''))));
-    const anchorVacant = /vacant|land only|platted lot/i.test(String(a.propertyType || '')) ||
-      a.buildings === 0;
+    /* Dec 24 Plainfield flip: Marion type "RES ONE FAMILY PLATTED
+       LOT-510" is a HOUSE class (510) — bare "platted lot" substring
+       marked every enriched house vacant, verified 5->0 run to run
+       depending on enrichment timing. Vacant only on explicit vacant/
+       land-only wording or buildings=0 WITH no dwelling specs. */
+    const _dwelling = (a.beds > 0) || (a.sqft > 0) ||
+      /one family|single family|sfr|residence|dwelling|manufactured|duplex/i.test(String(a.propertyType || ''));
+    const anchorVacant = !_dwelling && (/\bvacant\b|land only/i.test(String(a.propertyType || '')) ||
+      a.buildings === 0);
     if (subjHouse && anchorVacant) missing.push('vacant/land sale — not a house comp');
     return Object.assign({}, a, { date: v.date || a.date || null,
       verified: missing.length === 0, verifyMissing: missing });
@@ -849,7 +856,7 @@ async function inEvidence(q, fetchFn) {
     const body = 'searchProperty=' + encodeURIComponent(JSON.stringify({
       Year: String(year), County: gisMarketFor(q) === 'marion' ? '49' : '',
       ParcelNumber: '', ParcelAddress: streetQ, ZipCode: q.zip || '',
-      ValidforTrending: 'Selected', PropertyClass: 'Selected' })) + '&draw=1&start=0&length=50';
+      ValidforTrending: 'Selected', PropertyClass: 'Selected' })) + '&draw=1&start=0&length=200';
     return fetchJson('https://gatewaysdf.ifionline.org/api/fileApi/SearchList',
       { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body }, fetchFn, 8000);
   }));
@@ -867,6 +874,7 @@ async function inEvidence(q, fetchFn) {
         sourceRef: 'SDF ' + r.sdF_ID + ' parcel ' + r.parcelNumber, apn: clean(r.parcelNumber) });
     }
   }
+  anchors.sort(anchorTie); /* Dec24: SDF page order must never decide the set */
   const base = await basePromise;
   return { adapter: 'in-dlgf-sdf', county: base ? base.county : null,
     source: 'Indiana DLGF Gateway Sales Disclosure + Marion GIS', subjectFacts: base ? base.subjectFacts : null, anchors,
@@ -957,7 +965,7 @@ async function inEnrich(records, q, fetchFn) {
   const ps = countyLegal.parseStreet(q.street);
   const feats = await arcgisQuery(GIS_MARKETS.marion.url,
     { where: `UPPER(STREET_NAME) LIKE '${ps.core}%' AND ZIPCODE='${escSql(String(q.zip || ''))}'`,
-      outFields: GIS_MARKETS.marion.outFields, returnGeometry: 'false', resultRecordCount: '200' }, fetchFn, 4000, 0); /* enrich-only: no retry (Broadway) */
+      outFields: GIS_MARKETS.marion.outFields, returnGeometry: 'false', resultRecordCount: '200' }, fetchFn, 6000, 4000); /* Dec24: one retry — 4s no-retry flipped specs/verified run to run */
   const parcels = feats.map(f => { const r = GIS_MARKETS.marion.parse(f.attributes || {});
     return Object.assign({}, r, { state: 'IN', county: 'Marion' }); });
   return records.map(r => {
@@ -1137,7 +1145,7 @@ async function marionPrcEnrich(records, q, fetchFn) {
   const ps = countyLegal.parseStreet(q.street);
   const feats = await arcgisQuery(GIS_MARKETS.marion.url,
     { where: `UPPER(STREET_NAME) LIKE '${ps.core}%' AND ZIPCODE='${escSql(String(q.zip || ''))}'`,
-      outFields: GIS_MARKETS.marion.outFields, returnGeometry: 'false', resultRecordCount: '200' }, fetchFn, 4000, 0); /* enrich-only: no retry (Broadway) */
+      outFields: GIS_MARKETS.marion.outFields, returnGeometry: 'false', resultRecordCount: '200' }, fetchFn, 6000, 4000); /* Dec24: one retry — 4s no-retry flipped specs/verified run to run */
   const parcels = feats.map(f => Object.assign({}, GIS_MARKETS.marion.parse(f.attributes || {}), { state: 'IN', county: 'Marion' }));
   const out = records.slice();
   const jobs = [];

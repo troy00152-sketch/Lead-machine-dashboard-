@@ -235,12 +235,12 @@ function propertyClassOf(rec) {
   const code = type.replace(/[^0-9]/g, '');
   if (rec.isLot === true || rec.vacant === true || /vacant/i.test(type) ||
       (rec.sqft != null && Number(rec.sqft) === 0 && !(rec.beds > 0)) ||
-      (rec.buildings != null && Number(rec.buildings) === 0)) return 'vacant';
+      (rec.buildings != null && Number(rec.buildings) === 0 && !(rec.beds > 0) && !(rec.sqft > 0))) return 'vacant';
   if (rec.manufactured === true || /manufactured|mobile|single ?wide|double ?wide/i.test(type)) return 'manufactured';
   if (/condo|townhouse|co-?op/i.test(type)) return 'condo';
   if ((rec.units != null && Number(rec.units) > 1) ||
       /duplex|triplex|fourplex|multi|two[ -]?family|2[ -]?family/i.test(type)) return 'multi';
-  if (/single|sfr|detached|residential|house|ranch|bungalow/i.test(type)) return 'sfr';
+  if (/single|one family|sfr|detached|residential|house|ranch|bungalow/i.test(type) || /[- ]510\b/.test(type)) return 'sfr'; /* Dec24 Marion RES ONE FAMILY PLATTED LOT-510 */
   /* Numeric assessor codes: IN DLGF 500 vacant / 510 SFR / 520+
      multi; FL FDOR DOR_UC 000 vacant / 001 SFR / 002 mfg /
      003+008 multi / 004+005 condo. */
@@ -885,7 +885,7 @@ function mergeAnchorPool(reads) {
    logged + carried on the payload, no credits bought here. */
 function geminiCreditState(attempts) {
   const a = attempts || [];
-  const hit = a.find(x => x && (x.httpStatus === 429 ||
+  const hit = a.find(x => x && (x.httpStatus === 429 || x.httpStatus === 402 ||
     /RESOURCE_EXHAUSTED|prepayment|credits? (are )?depleted|quota/i.test(String(x.error || ''))));
   return hit ? 'exhausted' : (a.some(x => x && x.status === 'ok') ? 'ok' : 'unavailable');
 }
@@ -1023,6 +1023,61 @@ async function tryListing(apiKey, address, deadline) {
     if (pro) return { listing: pro.listing, model: pro.model, sources: pro.sources, attempts };
   }
   return { listing: null, attempts };
+}
+/* Dec 24 Troy: "why triangle if Grok carrying?" Listing fallback:
+   Gemini depleted -> Grok web_search (Responses API, server-side
+   search + citations). Exact LISTED gate unchanged. No citations =
+   search unproven = not-checked, never fake-clear. ~$0.005/search
+   + tokens on xAI prepaid. */
+async function tryListingGrok(address, deadline, fetchFn) {
+  const key = String(process.env.XAI_API_KEY || '').trim().replace(/^["']|["']$/g, '').trim();
+  const attempts = [];
+  if (!key && !fetchFn) return { listing: null, attempts: [{ model: 'grok', error: 'XAI_API_KEY missing' }] };
+  const left = Math.min(20000, deadline - Date.now());
+  if (left < 3000) return { listing: null, attempts: [{ model: 'grok', error: 'skipped: budget' }] };
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), left);
+  const t0 = Date.now();
+  try {
+    const res = await (fetchFn || fetch)('https://api.x.ai/v1/responses', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+      body: JSON.stringify({
+        model: 'grok-4.20-0309-non-reasoning',
+        input: buildListingPrompt(address).replace('Use Google Search', 'Use web search'),
+        tools: [{ type: 'web_search' }],
+        temperature: 0.1, max_output_tokens: 600,
+      }),
+      signal: ctrl.signal });
+    clearTimeout(timer);
+    if (!res.ok) { attempts.push({ model: 'grok-4.20-0309-non-reasoning', httpStatus: res.status, ms: Date.now() - t0 }); return { listing: null, attempts }; }
+    const data = await res.json();
+    let text = data.output_text || '';
+    const sources = [];
+    for (const item of data.output || []) {
+      for (const c of item.content || []) {
+        if (c.text) text += c.text;
+        for (const a of c.annotations || []) if (a.url) sources.push(a.url);
+      }
+      if (item.type === 'web_search_call') sources.push('web_search_call');
+    }
+    for (const c of data.citations || []) sources.push(typeof c === 'string' ? c : c.url);
+    const listing = parseListingRead(text);
+    if (!listing) { attempts.push({ model: 'grok', error: 'unparseable listing', ms: Date.now() - t0 }); return { listing: null, attempts }; }
+    const searched = sources.filter(Boolean).length > 0;
+    if (!searched) { attempts.push({ model: 'grok', error: 'no search citations — unproven', ms: Date.now() - t0 }); return { listing: null, attempts }; }
+    attempts.push({ model: 'grok-4.20-0309-non-reasoning', status: 'ok', ms: Date.now() - t0 });
+    return { listing, model: 'grok-4.20-0309-non-reasoning (web search)', sources: [...new Set(sources.filter(Boolean))].slice(0, 8), attempts };
+  } catch (e) {
+    clearTimeout(timer);
+    attempts.push({ model: 'grok', error: (e && e.name === 'AbortError') ? 'timeout' : String((e && e.message) || e), ms: Date.now() - t0 });
+    return { listing: null, attempts };
+  }
+}
+function grokListingLabel(gated, model) {
+  if (gated.listed) return gated;
+  return Object.assign({}, gated, { status: 'not-found', checkedBy: model || 'Grok web search',
+    label: 'Listing checked by Grok web search — no exact-address listing found (not verified clear)' });
 }
 
 
@@ -1179,12 +1234,23 @@ function normApn(v) {
 }
 const ENGINE_VERSION = 'p0-12'; /* r13 underwriting hardening: orphan pre-r13 freeze/cache/headline */ /* Dec20 P1 sold-only: orphan p0-10 freeze/cache (active/pending/appraised qualified) */ /* Dec20 enrichment: assessor characteristics joined APN-first; orphan p0-7 freeze/cache */ /* Dec20 root-cause qualification gate: orphan p0-6 freeze/cache (2224 vacant/new-build/5bd selected set) */ /* r7 live-fix: orphan pre-county freeze/cache/headline keys (2224 verified0 live) */ /* Dec18 round2: canonical result every surface; p0-3 same-day poison (Hillside $156,479 / 2224 $204,688 / PI $190k surface-local reads) orphaned */ /* Dec17 Garrie: canonical identity no surface facts, NC TRIM/Brook Haven */ /* Dec17 fresh: exhausted-credit cache invalidated */ /* P0 canonical identity version */
 const COUNTY_BY_CITY = { 'birmingham-al':'jefferson','jacksonville-fl':'duval','indianapolis-in':'marion',
-  'kinston-nc':'lenoir','pantego-nc':'beaufort','greenville-nc':'pitt','washington-nc':'beaufort','waterbury-ct':'new-haven','aurora-nc':'beaufort','plantation-fl':'broward',
+  'kinston-nc':'lenoir','pantego-nc':'beaufort','greenville-nc':'pitt','washington-nc':'beaufort','chocowinity-nc':'beaufort','bath-nc':'beaufort','belhaven-nc':'beaufort','waterbury-ct':'new-haven','aurora-nc':'beaufort','plantation-fl':'broward',
   'cleveland-oh':'cuyahoga','kansas-city-mo':'jackson','middletown-ct':'middlesex','fort-lauderdale-fl':'broward','ft-lauderdale-fl':'broward',
   'charlotte-nc':'mecklenburg','raleigh-nc':'wake','durham-nc':'durham','greensboro-nc':'guilford','winston-salem-nc':'forsyth',
   'dayton-oh':'montgomery','columbus-oh':'franklin','cincinnati-oh':'hamilton','akron-oh':'summit','toledo-oh':'lucas',
   'orlando-fl':'orange','tampa-fl':'hillsborough','miami-fl':'miami-dade','atlanta-ga':'fulton','memphis-tn':'shelby','nashville-tn':'davidson',
   'louisville-ky':'jefferson','lexington-ky':'fayette','richmond-va':'richmond-city','norfolk-va':'norfolk-city','houston-tx':'harris','dallas-tx':'dallas' };
+/* Dec 23 Taylor Rd (Chocowinity NC 27817): city missing from the
+   county map split canonical/cache/pool identity from Beaufort
+   (county 'nocounty', zip+city pool only) — rural thin pool, blank
+   panel. ZIP fallback covers Beaufort towns even when the city
+   spelling/map misses; city map still wins when present. */
+const COUNTY_BY_ZIP = { '27817':'beaufort-nc','27808':'beaufort-nc','27810':'beaufort-nc',
+  '27889':'beaufort-nc','27806':'beaufort-nc','27860':'beaufort-nc' };
+function countyForCityZip(city, state, zip) {
+  return COUNTY_BY_CITY[String(city || '') + '-' + String(state || '')] ||
+    (COUNTY_BY_ZIP[String(zip || '').slice(0, 5)] || '').replace(/-[a-z]{2}$/, '') || '';
+}
 function canonicalIdentity(subject) {
   /* P0: identity = street+city+state+ZIP+county (+APN alias),
      subject facts, engine version, effective date (in cache key).
@@ -1235,7 +1301,7 @@ function canonicalIdentity(subject) {
     state = STATE_CODES.has(t1) ? t1 : '';
   }
   const county = normCounty((subject && subject.county) || '') ||
-    COUNTY_BY_CITY[city + '-' + state] || 'nocounty';
+    countyForCityZip(city, state, zip) || 'nocounty';
   const facts = [subject && subject.beds != null ? subject.beds : '?',
     subject && subject.baths != null ? subject.baths : '?',
     subject && subject.sqft > 0 ? Math.round(subject.sqft) : '?',
@@ -1467,6 +1533,11 @@ function anchorMarketKeys(a) {
   const keys = [];
   if (zip) keys.push('market:zip:' + zip);
   if (city && st) keys.push('market:city:' + city + '-' + st);
+  /* Dec 23: county pool — rural Beaufort towns (Chocowinity/Bath/
+     Belhaven) share one county evidence pool instead of splitting
+     into thin zip/city pools that price nothing. Widened/labeled. */
+  const county = countyForCityZip(city, st, zip);
+  if (county && st) keys.push('market:county:' + county + '-' + st);
   return keys;
 }
 function subjectMarketKeys(subject) {
@@ -1590,7 +1661,8 @@ function adjustPoolRead(subject, det, appraisedValue, county) {
 }
 async function marketPoolGet(event, subject, scope) {
   const store = compsCacheStore(event); if (!store) return [];
-  const keys = subjectMarketKeys(subject).filter(k => scope === 'zip' ? k.startsWith('market:zip:') : k.startsWith('market:city:'));
+  const keys = subjectMarketKeys(subject).filter(k => scope === 'zip' ? k.startsWith('market:zip:')
+    : scope === 'county' ? k.startsWith('market:county:') : k.startsWith('market:city:'));
   let pooled = [];
   for (const k of keys) {
     try { const v = await store.get(k, { type: 'json' });
@@ -1599,8 +1671,16 @@ async function marketPoolGet(event, subject, scope) {
   /* ZIP can span cities: a same-ZIP anchor from another city never
      prices this house. City/state must match when both known. */
   const subjCs = parseCityState(subject && subject.address);
+  const subjCounty = countyForCityZip(subjCs.city, subjCs.state,
+    ((String((subject && subject.address) || '').match(/\b(\d{5})(?:-\d{4})?\b/) || [])[1] || ''));
   const cityOk = (a) => { const c = parseCityState(a && a.address);
-    return !(subjCs.city && c.city && subjCs.city !== c.city) && !(subjCs.state && c.state && subjCs.state !== c.state); };
+    if (subjCs.state && c.state && subjCs.state !== c.state) return false;
+    if (scope === 'county') { /* widened county pool: same county, any town in it */
+      const az = ((String((a && a.address) || '').match(/\b(\d{5})(?:-\d{4})?\b/) || [])[1] || '');
+      const ac = countyForCityZip(c.city, c.state, az);
+      return !!(subjCounty && ac && ac === subjCounty);
+    }
+    return !(subjCs.city && c.city && subjCs.city !== c.city); };
   pooled = pooled.filter(cityOk);
   if (pooled.length || typeof store.list !== 'function') return pooled;
   /* Backfill: anchors verified before round8 live only in
@@ -1609,6 +1689,7 @@ async function marketPoolGet(event, subject, scope) {
   try {
     const wantZip = scope === 'zip' ? (subjectMarketKeys(subject).find(k => k.startsWith('market:zip:')) || '').slice(11) : '';
     const wantCity = scope === 'city' ? (subjectMarketKeys(subject).find(k => k.startsWith('market:city:')) || '') : '';
+    const wantCounty = scope === 'county' ? (subjectMarketKeys(subject).find(k => k.startsWith('market:county:')) || '') : '';
     const listed = await store.list({ prefix: 'anchors:' }).catch(() => null);
     const hListed = await store.list({ prefix: 'headline:' }).catch(() => null);
     const keysAll = (((listed && listed.blobs) || []).concat((hListed && hListed.blobs) || []))
@@ -1619,7 +1700,7 @@ async function marketPoolGet(event, subject, scope) {
         const anchors = (v && (v.anchors || v.best3)) || [];
         for (const a of anchors) {
           const mk = anchorMarketKeys(a);
-          if ((wantZip && mk.includes('market:zip:' + wantZip)) || (wantCity && mk.includes(wantCity)))
+          if ((wantZip && mk.includes('market:zip:' + wantZip)) || (wantCity && mk.includes(wantCity)) || (wantCounty && mk.includes(wantCounty)))
             if (cityOk(a)) pooled = mergeAnchorPool([{ best3: pooled }, { best3: [a] }]);
         }
       } catch (e) {}
@@ -3237,20 +3318,28 @@ exports.handler = async (event) => {
   if (body.mode === 'listing') {
     const lhit = await listingCacheGet(event, subject);
     if (lhit) return json(200, corsHeaders, Object.assign({}, lhit, { cached: true }));
-    if (!apiKey) {
-      return json(200, corsHeaders, { status: 'error', mode: 'listing',
-        listing: { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' },
-        diag: 'live search: GEMINI_API_KEY missing in Netlify' });
-    }
-    const r = await tryListing(apiKey, subject.address, Date.now() + budgetMs);
+    let r = apiKey ? await tryListing(apiKey, subject.address, Date.now() + budgetMs) : { listing: null, attempts: [] };
     if (!r.listing) {
-      return json(200, corsHeaders, { status: 'error', mode: 'listing',
-        listing: { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' },
+      const g = await tryListingGrok(subject.address, Date.now() + budgetMs);
+      r = { listing: g.listing, model: g.model, sources: g.sources,
+        attempts: (r.attempts || []).concat(g.attempts || []), grok: !!g.listing };
+    }
+    if (!r.listing) {
+      /* Dec 23: Gemini credits depleted must say so — generic
+         "not checked" hid the cause on every house. Exact LISTED
+         gate unchanged; client falls back to the listing feed. */
+      const cs = geminiCreditState(r.attempts);
+      return json(200, corsHeaders, { status: 'error', mode: 'listing', geminiCreditState: cs,
+        listing: { status: 'not-checked', listed: false,
+          label: cs === 'exhausted'
+            ? 'Listing not checked — Gemini credits depleted; hand-check before offering'
+            : 'Listing not checked — hand-check before offering' },
         listingAttempts: r.attempts, diag: diagLine(r.attempts, []) });
     }
+    const gated = gateListing(r.listing, subject.address, 'listing');
     const lpayload = { status: 'ok', mode: 'listing', model: r.model,
       sources: r.sources, listingAttempts: r.attempts,
-      listing: gateListing(r.listing, subject.address, 'listing') };
+      listing: r.grok ? grokListingLabel(gated, r.model) : gated };
     await listingCacheSet(event, subject, lpayload); // first gated result (listed PASS stands) wins today
     return json(200, corsHeaders, lpayload);
   }
@@ -3474,7 +3563,7 @@ exports.handler = async (event) => {
         const pool = await marketPoolGet(event, subject, scope).catch(() => []);
         if (!pool.length) return null;
         const d = deterministicComps(subject,
-          pool.map(a => Object.assign({ widenedArea: scope === 'city' }, a)), null);
+          pool.map(a => Object.assign({ widenedArea: scope !== 'zip' }, a)), null);
         return (d.arv > 0) ? d : null;
       };
       let owned = await tryPool('zip');
@@ -3486,6 +3575,9 @@ exports.handler = async (event) => {
          35218) priced at raw appraised with zero anchors and no
          adjustment transparency while city anchors sat unused. */
       if (!owned) { owned = await tryPool('city'); if (owned) { owned = adjustPoolRead(subject, owned, (cl && cl.appraisedValue) || subject.appraisedValue, cl); ownedKind = 'same-city market pool anchors (WIDENED area)'; } }
+      /* Dec 23 Taylor Rd: rural town pools are thin — same-county
+         widened pool (Beaufort) before county-appraised fallback. */
+      if (!owned) { owned = await tryPool('county'); if (owned) { owned = adjustPoolRead(subject, owned, (cl && cl.appraisedValue) || subject.appraisedValue, cl); ownedKind = 'same-county market pool anchors (WIDENED area)'; } }
       const _appraisedFb = (cl && cl.appraisedValue > 0) ? cl.appraisedValue : subject.appraisedValue;
       if (!owned && _appraisedFb > 0) {
         const arvC = Math.round(_appraisedFb);
@@ -3609,6 +3701,20 @@ exports.handler = async (event) => {
         verified: false,
         label: 'UNVERIFIED REFERENCE — historical headline retained for record; not a verified ARV, SCREEN/REVIEW until qualified comps prove it' };
       payload.verify = (payload.verify || []).concat([payload.headlineReference.label + '.']);
+    }
+    /* Dec 23: zero-evidence houses must state the EXACT reason,
+       never a generic disconnected/busy line (Taylor Rd). */
+    if (!(payload.arv > 0)) {
+      const reasons = ['0 qualified sold anchors in owned evidence'];
+      if (!((cl && cl.appraisedValue > 0) || subject.appraisedValue > 0))
+        reasons.push('no county appraised record matched this address');
+      reasons.push(creditState === 'exhausted'
+        ? 'Gemini credits depleted (live search unavailable)'
+        : 'live search returned no usable anchors');
+      reasons.push('paid comp feed disconnected (Troy, Dec 20)');
+      payload.insufficientReason = 'INSUFFICIENT — ' + reasons.join('; ') +
+        '. No ARV/MAO/LAO until evidence exists — hand-check county records.';
+      payload.verify = (payload.verify || []).concat([payload.insufficientReason]);
     }
     payload.countyEvidence = countyEv ? { adapter: countyEv.adapter, county: countyEv.county, source: countyEv.source,
       verifiedAnchorCount: countyEv.verifiedAnchorCount, approvedPath: countyEv.approvedPath, status: countyEv.status,
@@ -3767,4 +3873,4 @@ exports.handler = async (event) => {
   return json(200, corsHeaders, payload);
 };
 
-exports._test = { valuationApprovedFor, listingBlocksApproval, stripValuationApproval, anchorTie, effectiveNowMs, stableRowKey, propertyClassOf, compQualification, saleClassification, trustedSaleSource, payloadAnchorsRevalidate, freezePayloadValid, guardRead, verifiedSelectedDistinct, distinctAnchors, attachFactorBreakdowns, canonicalAuditTrail, auditSaleEvidence, compEvidenceClass, compFactorBreakdown, compMissingFactors, compMarketContext, compSelectionExplanation, COMP_EVIDENCE_LABEL, exact3EvidenceComplete, isTroyEditRecord, provenanceClaimTrusted, historicalHeadline, downgradeServedProvenance, ensureCanonicalAudit, auditAddrKey, subjectVerificationFor, priorVerifiedFacts, ENGINE_VERSION, cachePayloadValid, canonicalIdentity, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, canonicalFreezeKeys, canonicalFreezeGet, freezePayloadValid, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, tryListing, tierAnchors, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, parseCityState, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { valuationApprovedFor, listingBlocksApproval, stripValuationApproval, anchorTie, effectiveNowMs, stableRowKey, propertyClassOf, compQualification, saleClassification, trustedSaleSource, payloadAnchorsRevalidate, freezePayloadValid, guardRead, verifiedSelectedDistinct, distinctAnchors, attachFactorBreakdowns, canonicalAuditTrail, auditSaleEvidence, compEvidenceClass, compFactorBreakdown, compMissingFactors, compMarketContext, compSelectionExplanation, COMP_EVIDENCE_LABEL, exact3EvidenceComplete, isTroyEditRecord, provenanceClaimTrusted, historicalHeadline, downgradeServedProvenance, ensureCanonicalAudit, auditAddrKey, subjectVerificationFor, priorVerifiedFacts, ENGINE_VERSION, cachePayloadValid, canonicalIdentity, countyForCityZip, COUNTY_BY_ZIP, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, canonicalFreezeKeys, canonicalFreezeGet, freezePayloadValid, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, tryListing, tryListingGrok, grokListingLabel, tierAnchors, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, parseCityState, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };

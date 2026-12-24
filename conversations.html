@@ -4107,7 +4107,12 @@ function panelScreenTrioHtml(g, d) {
   var _arv = +d.arv > 0 ? +d.arv : +d.screenArv;
   var _mao = d.mao != null ? d.mao : d.screenMao;
   var _lao = d.lao != null ? d.lao : d.screenLao;
-  if (!d || d.quarantineHold || !(_arv > 0) || !((d.best3 && d.best3.length) || d.ownedFallback)) return panelUnapprovedHoldHtml();
+  if (!d || d.quarantineHold || !(_arv > 0) || !((d.best3 && d.best3.length) || d.ownedFallback)) {
+    /* Dec 23: exact INSUFFICIENT reason, never generic hold alone. */
+    var _why = (d && d.insufficientReason) ||
+      'INSUFFICIENT — 0 qualified anchors and no county appraised fallback for this address; no ARV/MAO/LAO until evidence exists.';
+    return '<div data-insufficient-reason="1" class="panel-comps-warn" style="font-weight:800">⚠️ ' + esc(_why) + '</div>' + panelUnapprovedHoldHtml();
+  }
   var _li = (g && g.geminiListing) || d.listing || null;
   var _blocked = ['active','pending','contingent','listed','for sale','for-sale','forsale','under contract','under-contract','coming soon','coming-soon'];
   if (_li && (_li.listed === true || _li.pass === true
@@ -4768,6 +4773,40 @@ async function panelStampGeminiFallback(out, d, runPhone){
     renderContactPanel();
   }catch(e){}
 }
+/* Dec 23 Taylor Rd: canonical/listing fetches had NO client
+   timeout — a hung leg sat "busy" forever. 30s AbortController
+   bound on both; timeout renders exact reason + Retry. */
+function panelFetchJsonTimeout(url, body, timeoutMs) {
+  var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  var timer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, timeoutMs || 30000) : null;
+  return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body), signal: ctrl ? ctrl.signal : undefined })
+    .then(function (r) { return r.json(); })
+    .then(function (d) { if (timer) clearTimeout(timer); return d; })
+    .catch(function (e) {
+      if (timer) clearTimeout(timer);
+      if (e && e.name === 'AbortError') { var t = new Error('panel-fetch-timeout'); t.panelTimeout = true; throw t; }
+      throw e;
+    });
+}
+/* Listing fallback: Gemini listing leg failed/depleted -> resolve
+   from the listing feed merge already on the panel (exact LISTED
+   gate: feed PASS only; checked-not-listed stays honest; unknown
+   stays not-checked, never fake-clear). Pure. */
+function panelListingFallback(out, serverDiag) {
+  if (out && out.listingChecked) {
+    var st = String(out.listingStatus || '').toLowerCase();
+    if (['active','pending','contingent','listed','sold','for sale','under contract'].indexOf(st) >= 0) {
+      return { status: 'listed', listed: true, pass: true, price: out.listingPrice || null,
+        mls: out.listingMls || '', source: 'listing feed',
+        label: 'LISTED — PASS (listed-first)' };
+    }
+    return { status: st || 'not-listed', listed: false, source: 'listing feed',
+      label: out.listingNote || 'Listing checked — no live listing found.' };
+  }
+  return { status: 'not-checked', listed: false,
+    label: serverDiag || 'Listing not checked — hand-check before offering' };
+}
 function runPanelGemini(out, subjFacts, runPhone) {
   try { return runPanelGeminiInner(out, subjFacts, runPhone); } catch (e) { /* second read must never break comps */ return Promise.resolve(); }
 }
@@ -4807,17 +4846,19 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
   out.gemini = { status: 'busy' };
   out.geminiListing = null; /* Checking listing… until parallel call lands */
   renderContactPanel();
-  fetch('/.netlify/functions/gemini-comps', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ mode: 'listing', subject: { address: out.address } }),
-  }).then(function (r) { return r.json(); }).then(function (d) {
+  panelFetchJsonTimeout('/.netlify/functions/gemini-comps',
+    { mode: 'listing', subject: { address: out.address } }, 30000).then(function (d) {
     if (!geminiCurrent()) return;
-    out.geminiListing = (d && d.listing) || { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' };
+    var li = d && d.listing;
+    /* Gemini depleted/failed (not-checked) -> listing-feed fallback
+       resolves the line; a real gated result stands as-is. */
+    out.geminiListing = (li && li.status !== 'not-checked') ? li
+      : panelListingFallback(out, li && li.label);
     renderContactPanel();
     if (out.gemini && out.gemini.status === 'ok') return panelStampGeminiFallback(out, out.gemini, runPhone);
   }).catch(function () {
     if (!geminiCurrent()) return;
-    out.geminiListing = { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' };
+    out.geminiListing = panelListingFallback(out, null);
     panelClearApproved();
     renderContactPanel();
   });
@@ -4831,9 +4872,7 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
     return panelStampGeminiFallback(out, out.gemini, runPhone);
   }
   var geminiAsk = function () {
-    return fetch('/.netlify/functions/gemini-comps', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    return panelFetchJsonTimeout('/.netlify/functions/gemini-comps', {
         subject: { address: out.address,
           beds: subjFacts ? subjFacts.beds : null, baths: subjFacts ? subjFacts.baths : null,
           sqft: subjFacts ? subjFacts.sqft : null, isLot: !!out.isLot,
@@ -4841,15 +4880,17 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
             ((document.getElementById('pApn') || {}).value || null) },
         sales: sales, repairs: out.repairs, systemArv: out.priorArv || out.arv || null, systemArvProvenance: (out.priorArvProvenance === 'troy-edit' ? 'troy-edit'
           : ((typeof panelVerifiedSelectedCount === 'function' && panelVerifiedSelectedCount({ selected: out.best || [], subject: out.address }) >= 3) ? 'exact3' : null)), /* B2 stampable/legacy alone asserts no exact3 */
-      }),
-    }).then(function (r) { return r.json(); });
+    }, 30000);
   };
   /* Dec 12 Carolyn blank: one failed Gemini call rendered blank/manual.
      Retry ONCE automatically (fresh server budget) before any error. */
   return geminiAsk().then(function (d) {
     if (d && d.status === 'ok') return d;
     return geminiAsk();
-  }).catch(function () { return geminiAsk(); }).then(function (d) {
+  }).catch(function (e) {
+    if (e && e.panelTimeout) throw e; /* timeout: exact reason, never a second 30s hang */
+    return geminiAsk();
+  }).then(function (d) {
     if (d && d.status === 'ok') {
       if (out.geminiFallback) d.confidence = 'low';
       panelGeminiCacheSet(out.address, out.repairs, d, out.geminiFallback);
@@ -4860,9 +4901,11 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
     out.gemini = d || { status: 'error', error: 'unavailable right now — the numbers above still stand.' };
     renderContactPanel();
     return panelStampGeminiFallback(out, out.gemini, runPhone);
-  }).catch(function () {
+  }).catch(function (e) {
     if (!geminiCurrent()) return;
-    out.gemini = { status: 'error', error: 'unavailable right now — the numbers above still stand.' };
+    out.gemini = { status: 'error', error: (e && e.panelTimeout)
+      ? 'INSUFFICIENT — canonical comp read timed out after 30s; no numbers until it answers. Tap Run comps to retry.'
+      : 'unavailable right now — the numbers above still stand.' };
     renderContactPanel();
   });
 }
@@ -4873,7 +4916,9 @@ function panelCompsResultHtml(g) {
   if (g.status === 'busy') {
     return '<div class="panel-comps-note">Loading comparable sales…</div>';
   }
-  var listingWarn0 = g.listingNote ? '<div class="panel-comps-note">' + ((g.listingChecked && /not listed|no live listing/.test(g.listingNote)) ? '✓ ' : '⚠️ ') + esc(g.listingNote) + '</div>' : '';
+  /* Dec 23 dedupe: panelGeminiHtml renders the ONE listing line;
+     listingWarn0 suppressed whenever that leg exists (Taylor Rd x2). */
+  var listingWarn0 = (g.listingNote && !g.gemini && g.geminiListing === undefined) ? '<div class="panel-comps-note">' + ((g.listingChecked && /not listed|no live listing/.test(g.listingNote)) ? '✓ ' : '⚠️ ') + esc(g.listingNote) + '</div>' : '';
   if (g.status === 'noaddr' || g.status === 'error') {
     return '<div class="panel-comps-note">' + esc(panelScrubValuationText(g.message || 'Comparable sales unavailable right now — try again in a moment.', g.address, g.arv)) + '</div>' + listingWarn0 + (typeof panelGeminiHtml === 'function' ? panelGeminiHtml(g) : '');
   }
@@ -4897,11 +4942,11 @@ function panelCompsResultHtml(g) {
       '<br><span>' + PANEL_UNAPPROVED_HOLD + '</span>'
       + (((typeof panelScreenDisclosure === 'function') && panelScreenDisclosure(g)) ? '<br><span style="color:#ffcc66;font-weight:800">⚠️ ' + esc(panelScreenDisclosure(g)) + '</span>' : '') + '</div>' +
       panelCompsAllRows(g) +
-      (g.listingNote ? '<div class="panel-comps-note">' + ((g.listingChecked && /not listed|no live listing/.test(g.listingNote)) ? '✓ ' : '⚠️ ') + esc(g.listingNote) + '</div>' : '') +
+      ((g.listingNote && !g.gemini && g.geminiListing === undefined) ? '<div class="panel-comps-note">' + ((g.listingChecked && /not listed|no live listing/.test(g.listingNote)) ? '✓ ' : '⚠️ ') + esc(g.listingNote) + '</div>' : '') +
       '<div class="panel-comps-note">Thin — headline prior ARV stands; poisoned contact fields repaired to headline, no new comps stamped.</div>' + (typeof panelGeminiHtml === 'function' ? panelGeminiHtml(g) : '') + src;
   }
   /* status 'ok' — full 3, not listed: numbers + repairs input. */
-  var listingWarn = g.listingNote ? '<div class="panel-comps-note">' + ((g.listingChecked && /not listed|no live listing/.test(g.listingNote)) ? '✓ ' : '⚠️ ') + esc(g.listingNote) + '</div>' : '';
+  var listingWarn = (g.listingNote && !g.gemini && g.geminiListing === undefined) ? '<div class="panel-comps-note">' + ((g.listingChecked && /not listed|no live listing/.test(g.listingNote)) ? '✓ ' : '⚠️ ') + esc(g.listingNote) + '</div>' : '';
   return (g.isLot ? '<div class="panel-comps-warn">' + esc(panelCompsLotBanner(g)) + '</div>' : '') +
     (g.isFallback ? '<div class="panel-comps-warn">📐 ' + esc(g.fallbackLabel || (g.isCloseMatch ? 'Close-match estimate — subject bed/bath unknown, LOW confidence' : 'Appraiser fallback — closest bed/bath sales, adjusted, LOW confidence')) + '. NOT exact matches.</div>' : '') +
     (((typeof panelScreenDisclosureHtml === 'function')) ? panelScreenDisclosureHtml(g) : '') +

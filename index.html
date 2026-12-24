@@ -7478,7 +7478,11 @@ function compScreenTrioHtml(d, dispArv, dispMao, dispLao, repairs){
   if(!d || d.quarantineHold) return compUnapprovedHoldHtml();
   if((typeof compListingBlocked === 'function' && compListingBlocked(d.listing))
       || (typeof compManualListingBlocked === 'function' && compManualListingBlocked())) return compUnapprovedHoldHtml();
-  if(!(+dispArv > 0) || !((d.best3 && d.best3.length) || d.ownedFallback)) return compUnapprovedHoldHtml();
+  if(!(+dispArv > 0) || !((d.best3 && d.best3.length) || d.ownedFallback)) {
+    /* Dec 23: exact INSUFFICIENT reason (same as Conversations). */
+    const why = d.insufficientReason || 'INSUFFICIENT — 0 qualified anchors and no county appraised fallback for this address; no ARV/MAO/LAO until evidence exists.';
+    return '<div data-insufficient-reason="1" style="color:#ffcc66;font-weight:800;font-size:13px;margin:8px 0">⚠️ ' + esc(why) + '</div>' + compUnapprovedHoldHtml();
+  }
   const money = n => (n != null && Number(n) > 0) ? '$' + Number(n).toLocaleString() : '—';
   return '<div data-screen-trio="1" style="font-size:15px;margin-top:6px;color:#ffcc66;font-weight:800">Screen ARV (NOT APPROVED) <b>' + money(dispArv) + '</b>'
     + ' <span style="font-weight:400;font-size:12px">· low confidence · ' + ((d.best3 && d.best3.length) ? d.best3.length + ' anchor(s)' : 'county appraised fallback, 0 anchors') + ' · not stamped</span></div>'
