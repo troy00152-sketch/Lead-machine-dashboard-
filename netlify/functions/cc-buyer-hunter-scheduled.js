@@ -31,8 +31,16 @@ async function runScheduled(event, deps = {}) {
     return { statusCode: 200, body: JSON.stringify({ ok: true, ran: false, reason: run.reason, run }) };
   return { statusCode: 200, body: JSON.stringify({ ok: true, ran: true, run }) };
 }
-exports.handler = event => runScheduled(event);
-module.exports = { handler: exports.handler, runScheduled };
+exports.handler = event => runScheduled(event).catch(e =>
+  ({ statusCode: 500, body: JSON.stringify({ ok: false, ran: false,
+    reason: 'scheduled_error', error: String((e && e.message) || e) }) }));
+/* Belt-and-suspenders schedule declaration (Dec 24, 2026 zero-run
+   audit): netlify.toml already declares it; declaring in-code too
+   guarantees Netlify registers the schedule even if toml parsing of
+   the function block is ever dropped. Same cron, no double-fire:
+   already_ran_today_et guard still applies. */
+exports.config = { schedule: '0 12,13,14 * * *' };
+module.exports = { handler: exports.handler, runScheduled, config: exports.config };
 
 /* Reliability heartbeat (fail-open, gate-closed default) */
 try{const _h=exports.handler;exports.handler=(event)=>require('./cc-reliability-integrate').heartbeat('buyer-hunter',()=>_h(event),{event});if(module.exports&&module.exports.handler)module.exports.handler=exports.handler;}catch(e){}

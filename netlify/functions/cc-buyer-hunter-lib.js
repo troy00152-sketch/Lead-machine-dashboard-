@@ -165,7 +165,7 @@ async function fetchAll(fetchImpl) {
 }
 
 /* One hunt over injected state+fetch (synthetic-testable, no I/O here). */
-async function runHunt(state, fetchImpl, now) {
+async function runHunt(state, fetchImpl, now, opts = {}) {
   const { rows, perSource } = await fetchAll(fetchImpl);
   const normalized = [], skipped = {};
   rows.forEach(({ src, attrs }) => {
@@ -175,8 +175,9 @@ async function runHunt(state, fetchImpl, now) {
   });
   const gate = repeatGate(normalized, state.ledger);
   const intake = vaultIntake(state.vault, gate.stackable);
-  const run = { id: 'run-' + etParts(now).date, dateET: etParts(now).date,
-    mode: 'live-scheduled', seen: rows.length, normalized: normalized.length,
+  const run = { id: 'run-' + etParts(now).date + (opts.mode === 'manual-kick'
+      ? '-manual-' + (now || new Date()).getTime() : ''), dateET: etParts(now).date,
+    mode: opts.mode || 'live-scheduled', seen: rows.length, normalized: normalized.length,
     stacked: gate.stackable.length, accepted: intake.accepted, duplicates: intake.duplicates,
     excludedBelowThreshold: gate.excluded.length, skipped, perSource,
     traced: 0, contacted: 0, spend: 0, send: false, at: (now || new Date()).toISOString() };
