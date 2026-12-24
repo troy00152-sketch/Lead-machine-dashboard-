@@ -4,6 +4,9 @@
    cc-buyer-contacted; edge gate also covers this path).
    GET  -> {enabled, vault, duplicates, runs, analytics, coverage}
    POST {action:'resolve-duplicate', vaultId, decision} manual only.
+   POST {action:'run-hunt'} authenticated manual kick (Dec 24, 2026,
+   Troy): same runHunt/caps/gates as scheduled, mode 'manual-kick',
+   so Hunter can be tested on demand instead of waiting for 8 AM.
    Gate closed (BUYER_HUNTER_LIVE!=='1'): enabled:false, NO Blobs
    read/write — production storage stays unactivated until Troy's
    separate authorization. No send/trace/distribution endpoints exist. */
@@ -36,6 +39,14 @@ async function handle(event, deps = {}) {
   const state = await lib.loadState(store);
   if (event.httpMethod === 'POST') {
     let body = {}; try { body = JSON.parse(event.body || '{}'); } catch (e) {}
+    if (body.action === 'run-hunt') {
+      const run = await lib.runHunt(state, deps.fetchImpl || fetch,
+        deps.now || new Date(), { mode: 'manual-kick' });
+      await lib.saveState(store, state);
+      return json(run.failed ? 502 : 200, { ok: !run.failed, ran: !run.failed,
+        reason: run.failed ? run.reason : undefined, run,
+        analytics: lib.analytics(state), send: false });
+    }
     if (body.action !== 'resolve-duplicate') return json(400, { error: 'unknown_action' });
     const out = lib.resolveDuplicate(state.vault, body.vaultId, body.decision);
     if (!out.ok) return json(400, out);
