@@ -48,8 +48,8 @@ const finding = (stance, claim) => JSON.stringify({
   check('B1 Grok synthetic task completes', r1.ok && r1.findings.some((f) => f.agent === 'grok' && f.ok));
   check('B2 Grok received authorized shared context', grokPrompt.includes('County record extract'));
   check('B3 findings returned to coordinator', r1.summary.majority === 'agree');
-  check('B4 knowledge stored UNVERIFIED with provenance',
-    r1.knowledge.length >= 1 && r1.knowledge.every((k) => k.verificationStatus === 'unverified' && k.originatingAgent && k.taskId));
+  check('B4 knowledge corroborated (never verified) with provenance',
+    r1.knowledge.length >= 1 && r1.knowledge.every((k) => k.verificationStatus === 'corroborated' && k.originatingAgent && k.taskId));
   check('B5 intelligent routing: not every model (2 of 3)', r1.agentsUsed.length === 2);
   const mockGrokDown = async (agent) => {
     if (agent.id === 'grok') throw new Error('xAI unavailable (synthetic)');
@@ -70,7 +70,7 @@ const finding = (stance, claim) => JSON.stringify({
   const r2 = await lib.runCollaboration({
     task: { type: 'research-review', question: 'Absentee?' }, evidence, completeFn: mockSplit });
   check('C1 contradiction detected', r2.contradictions.length >= 1);
-  check('C2 second opinion from unused agent', !!r2.secondOpinion && !r2.agentsUsed.includes(r2.secondOpinion.agent));
+  check('C2 exchange second opinion recorded', !!r2.secondOpinion && r2.exchange.length >= 1);
   check('C3 unresolved labeled, not settled by vote', r2.summary.unresolved.length >= 1);
   let item = lib.createKnowledgeItem({ claim: 'X is true', originatingAgent: 'grok',
     evidence: [{ source: 'ai guess', kind: 'ai' }] });
@@ -179,7 +179,7 @@ const finding = (stance, claim) => JSON.stringify({
   check('H13 reservation pre-charge math', lib.reservationUsd(3) === 0.15 &&
     !lib.costGate({ live: true, allowPaid: true, dailyCapUsd: 0.10 }, 0, lib.reservationUsd(3)).ok);
   check('H14 endpoint pre-charges + whitelists proposer',
-    epSrc.includes('reservationUsd(3)') && epSrc.includes('AGENT_IDS.includes(b.proposedBy)'));
+    epSrc.includes('reservationUsd(6)') && epSrc.includes('AGENT_IDS.includes(b.proposedBy)'));
   const pageSrc = fs.readFileSync(path.join(__dirname, 'ai-network.html'), 'utf8');
   check('H15 page numeric-escapes + refresh toggle both ways',
     pageSrc.includes('num(m.succeeded)') && pageSrc.includes("disabled=true") && pageSrc.includes("disabled=false"));
@@ -187,8 +187,36 @@ const finding = (stance, claim) => JSON.stringify({
   check('I1 UI runner present', pageSrc.includes('id="btn-run"') && pageSrc.includes('action=collaborate') && pageSrc.includes('run-type'));
   check('I2 cap/spend cards', pageSrc.includes('Daily cap') && pageSrc.includes('Spent today') && pageSrc.includes('todayUsd'));
   check('I3 home returns usage', epSrc.includes('todayUsd'));
-  check('I4 runner renders disagreement+knowledge', pageSrc.includes('Disagreement') && pageSrc.includes('Knowledge recorded UNVERIFIED'));
+  check('I4 runner renders disagreement+knowledge', pageSrc.includes('Disagreement') && pageSrc.includes('Knowledge recorded:'));
   check('I5 runner toggle both ways', pageSrc.includes("$('btn-run').disabled=true") && pageSrc.includes("$('btn-run').disabled=false"));
+  // ---- J. Dec 24 exchange fix: all models talk, identity, timeout ----
+  check('J1 ops-review matches all 3 agents', lib.selectAgents({type:'ops-review'},{allAgents:true}).length===3 &&
+    lib.AGENTS.every(a=>a.capabilities.includes('ops-review')));
+  check('J2 onlyEngine route = own engine only',
+    router.routeFor('agent-default','grok',true).every(c=>c.engine==='grok') &&
+    router.routeFor('agent-default','gemini',true).every(c=>c.engine==='gemini') &&
+    router.routeFor('thread-summarize','deepread',true).every(c=>c.engine==='deepread'));
+  let calls=0;
+  const mockAll=async(agent,messages)=>{calls++;const ex=messages[0].content.includes('EXCHANGE ROUND');
+    return {content:JSON.stringify({stance:'agree',claim:'lesson by '+agent.id,confidence:.8,evidenceRefs:['[0]'],unsupported:[],
+      corroborates:ex?lib.AGENT_IDS.filter(x=>x!==agent.id):[],disputes:[]}),
+      model:'synthetic-'+agent.id,provider:agent.provider,engine:agent.engine};};
+  const rAll=await lib.runCollaboration({task:{type:'ops-review',question:'Are models talking?'},evidence,completeFn:mockAll,allAgents:true});
+  check('J3 all 3 round1 + all 3 exchange', rAll.exchangeProof.round1Ok.length===3 && rAll.exchangeProof.round2Ok.length===3 && calls===6);
+  check('J4 lessons corroborated by other models, never verified',
+    rAll.knowledge.length===3 && rAll.knowledge.every(k=>k.verificationStatus==='corroborated'&&k.corroborations.length===2));
+  const mockIdentity=async(agent)=>({content:finding('agree','x'),model:'nvidia/nemotron-3.5-super-vl:free',provider:'openrouter',engine:agent.id==='grok'?'deepread':agent.engine});
+  const rId=await lib.runCollaboration({task:{type:'ops-review',question:'q'},evidence,completeFn:mockIdentity,allAgents:true});
+  check('J5 identity mismatch = failed leg, no finding', !rId.findings.some(f=>f.agent==='grok'&&f.ok) &&
+    rId.runs.some(r=>r.agent==='grok'&&/identity mismatch/.test(r.error||'')));
+  const mockHang=async(agent)=>{if(agent.id==='gemini')return new Promise(()=>{});
+    return {content:finding('agree','ok'),model:'synthetic-'+agent.id,provider:agent.provider,engine:agent.engine};};
+  const t0=Date.now();
+  const rHang=await lib.runCollaboration({task:{type:'ops-review',question:'q'},evidence,completeFn:mockHang,allAgents:true,legTimeoutMs:300});
+  check('J6 hung leg times out, others exchange, no 504 hang', Date.now()-t0<3000 &&
+    rHang.exchangeProof.round1Failed.some(f=>f.agent==='gemini') && rHang.exchangeProof.round2Ok.length===2);
+  check('J7 endpoint settle/refund + onlyEngine + allAgents',
+    epSrc.includes('onlyEngine: true') && epSrc.includes('allAgents: true') && epSrc.includes('settledUsd'));
   console.log('\n' + pass + '/' + (pass + fail) + ' PASS' + (fail ? ' — ' + fail + ' FAIL' : ''));
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.error('CRASH', e); process.exit(1); });
