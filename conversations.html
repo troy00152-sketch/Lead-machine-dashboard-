@@ -4801,6 +4801,7 @@ function panelListingFallback(out, serverDiag) {
         mls: out.listingMls || '', source: 'listing feed',
         label: 'LISTED — PASS (listed-first)' };
     }
+    if (serverDiag && /not checked/i.test(serverDiag)) return { status: 'not-checked', listed: false, label: serverDiag }; /* Dec24 exact failure beats feed not-listed flip */
     return { status: st || 'not-listed', listed: false, source: 'listing feed',
       label: out.listingNote || 'Listing checked — no live listing found.' };
   }
@@ -4943,7 +4944,7 @@ function panelCompsResultHtml(g) {
       + (((typeof panelScreenDisclosure === 'function') && panelScreenDisclosure(g)) ? '<br><span style="color:#ffcc66;font-weight:800">⚠️ ' + esc(panelScreenDisclosure(g)) + '</span>' : '') + '</div>' +
       panelCompsAllRows(g) +
       ((g.listingNote && !g.gemini && g.geminiListing === undefined) ? '<div class="panel-comps-note">' + ((g.listingChecked && /not listed|no live listing/.test(g.listingNote)) ? '✓ ' : '⚠️ ') + esc(g.listingNote) + '</div>' : '') +
-      '<div class="panel-comps-note">Thin — headline prior ARV stands; poisoned contact fields repaired to headline, no new comps stamped.</div>' + (typeof panelGeminiHtml === 'function' ? panelGeminiHtml(g) : '') + src;
+      '<div class="panel-comps-note">Thin — headline prior ARV stands; poisoned contact fields repaired to headline, no new comps stamped.</div>' + (g.gemini ? panelScreenTrioHtml(g, g.gemini) : '') + (typeof panelGeminiHtml === 'function' ? panelGeminiHtml(g) : '') + src;
   }
   /* status 'ok' — full 3, not listed: numbers + repairs input. */
   var listingWarn = (g.listingNote && !g.gemini && g.geminiListing === undefined) ? '<div class="panel-comps-note">' + ((g.listingChecked && /not listed|no live listing/.test(g.listingNote)) ? '✓ ' : '⚠️ ') + esc(g.listingNote) + '</div>' : '';
@@ -4957,7 +4958,7 @@ function panelCompsResultHtml(g) {
       ? '<div class="panel-comps-num">' + (g.isLot ? 'Land value' : 'ARV') + ' <b>$' + Number(g.arv).toLocaleString() + '</b> <span style="color:var(--muted)">· avg of 3 selected anchors</span></div>' +
         '<div class="panel-comps-num">MAO (ceiling) <b id="panelCompsMao">$' + Number(g.mao).toLocaleString() + '</b> <span style="color:var(--muted)" id="panelCompsTier">· ' + esc(g.tierLabel) + '</span></div>' +
         '<div class="panel-comps-num">LAO (opening) <b id="panelCompsLao">$' + Number(g.lao).toLocaleString() + '</b> <span style="color:var(--muted)">· 70% of MAO</span></div>'
-      : panelUnapprovedHoldHtml()) +
+      : panelScreenTrioHtml(g, g.gemini || { arv: g.screenArv || g.arv, mao: g.screenMao || g.mao, lao: g.screenLao || g.lao, best3: g.best || [], repairs: g.repairs })) +
     '<label style="display:block;margin-top:8px;font-size:13px">Repairs ($) <input type="number" id="panelCompsRepairs" data-panel-comps-field="repairs" min="0" step="500" value="' + esc(g.repairs != null ? String(g.repairs) : '') + '" placeholder="Enter repairs" style="width:130px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--text);font-size:13px;margin-left:4px"></label>' +
     listingWarn +
     '<div class="panel-comps-note" id="panelCompsSaveNote">' + (g.stamped && _ok ? 'Saved to contact — ARV/MAO/LAO on this contact.' : esc(panelScrubValuationText(g.message || '', g.address, g.arv))) + '</div>' + (typeof panelGeminiHtml === 'function' ? panelGeminiHtml(g) : '') + src;

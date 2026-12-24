@@ -3211,17 +3211,18 @@ async function lockCachedPayload(event, subject, payload, opts, room) {
       if (_clShared === undefined) _clShared = await subjectCountyLegal(subject.address, event).catch(() => null);
       return _clShared; }; /* Dec24: one bounded legal call, never two sequential */
     const sj = out.subject || {};
-    if (!sj.legal || /^not found$/i.test(String(sj.legal))) {
+    if (!sj.legal || /^not found$/i.test(String(sj.legal)) || !sj.apn) { /* Dec24 APN gains run2: fill missing APN too, identical twice */
       const cl = await _legalOnce(); /* round10 was undefined legalPromise */
     /* Round10 fetch subject specs/appraised BEFORE pool pricing. */
     if (cl) { if (subject.beds == null && cl.beds > 0) subject.beds = cl.beds;
       if (subject.baths == null && cl.baths > 0) subject.baths = cl.baths;
       if (!(subject.sqft > 0) && cl.sqft > 0) subject.sqft = cl.sqft;
       if (!(subject.appraisedValue > 0) && cl.appraisedValue > 0) subject.appraisedValue = cl.appraisedValue; }
-      if (cl && cl.found && cl.legal) {
+      if (cl && (cl.legal || cl.apn)) {
         out = Object.assign({}, out, { subject: Object.assign({}, sj, {
-          legal: cl.legal, apn: cl.apn || sj.apn || null, county: cl.county || sj.county || null,
-          owner: cl.owner || sj.owner || null, legalStatus: cl.status || sj.legalStatus }) });
+          legal: (sj.legal && !/^not found$/i.test(String(sj.legal))) ? sj.legal : (cl.legal || sj.legal || 'NOT FOUND'),
+          apn: sj.apn || cl.apn || null, county: cl.county || sj.county || null,
+          owner: cl.owner || sj.owner || null, legalStatus: sj.legalStatus || cl.status }) });
       }
     }
   } catch (e) {}
@@ -3347,7 +3348,7 @@ exports.handler = async (event) => {
             : 'Listing not checked — hand-check before offering')
             + (() => { const ga = (r.attempts || []).filter(a => /grok/i.test(a.model || ''));
                 const ge = ga.length && (ga[ga.length - 1].error || (ga[ga.length - 1].httpStatus ? 'HTTP ' + ga[ga.length - 1].httpStatus : ''));
-                return ge ? ' (Grok: ' + ge + ')' : ''; })() },
+                return ge ? ' (Grok: ' + ge + (ge === 'HTTP 402' ? ' — xAI prepaid credits depleted / spending limit; top-up needed' : '') + ')' : ''; })() },
         listingAttempts: r.attempts, diag: diagLine(r.attempts, []) });
     }
     const gated = gateListing(r.listing, subject.address, 'listing');

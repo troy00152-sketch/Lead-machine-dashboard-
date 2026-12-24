@@ -7320,6 +7320,7 @@ let compCanonicalArv = 0; /* Dec18 round2: ONE canonical server ARV this load �
    switch / restore / new load. Formulas below are untouched. */
 let compServerApproved = null; /* {addr, arv} | null */
 let compPendingApproved = null; /* r15: fresh server flag awaiting listing leg */
+let compScreenPayload = null; /* Dec24: last server Screen payload — main cards render its NOT APPROVED trio; approval gates unchanged */
 const COMP_UNAPPROVED_HOLD = 'Valuation not approved — ARV/MAO/LAO withheld until server approval and listing check.';
 function compPayloadServerApproved(d){
   return !!(d && (d.valuationApproved === true || d.serverApproved === true || d.underwritingApproved === true));
@@ -9899,9 +9900,9 @@ async function runQuickOffer(){
   try{ if(typeof compExplicitSubject === 'function') compExplicitSubject(addr); }catch(e){}
   try{ syncQuickOfferAddr(); }catch(e){ if(typeof console !== 'undefined' && console.warn) console.warn('Quick Offer sync failed:', e); }
   if(status) status.textContent = '⚡ Loading property, comps, and offer math…';
-  // Default listing status to not-listed if not set (user can override)
-  const st = document.getElementById('compListStatus');
-  if(st && !st.value) st.value = 'not-listed';
+  /* Dec24: NEVER auto hand-set not-listed — that flipped listing
+     gate to 'hand-set/no listing found' with no check run. Blank
+     stays not-checked exact until a real check/Troy sets it. */
   try{ await loadCompsForAddress(); }
   catch(e){ if(typeof console !== 'undefined' && console.warn) console.warn('Quick Offer load failed:', e); }
   if(status) status.textContent = '';
@@ -10166,7 +10167,7 @@ function calcComp(){
     clearQuickOfferResult();
     return;
   }
-  if(gate) gate.innerHTML = (st && st.value === 'not-listed') ?  '<div style="font-size:12px;color:#e6a200">⚠️ Not listed (hand-set) — live search: no listing found, not verified clear. Hand-check before offering.</div>' : (compStatus() === 'expired' || compStatus() === 'withdrawn' || compStatus() === 'inactive') ? '<div style="font-size:12px;color:#e6a200">' + esc(compStatusLabel()) + ' — no live listing found, not verified clear.</div>' : '<div style="font-size:12px;color:var(--muted)">⚠️ Listing status not checked — check before offering.</div>';
+  if(gate) gate.innerHTML = (typeof geminiListingState !== 'undefined' && geminiListingState && geminiListingState.li && geminiListingState.li.status === 'not-checked') ? '<div style="font-size:12px;color:#e6a200">⚠️ ' + esc(geminiListingState.li.label || 'Listing not checked — hand-check before offering') + '</div>' : (st && st.value === 'not-listed') ?  '<div style="font-size:12px;color:#e6a200">⚠️ Not listed (hand-set) — not verified clear. Hand-check before offering.</div>' : (compStatus() === 'expired' || compStatus() === 'withdrawn' || compStatus() === 'inactive') ? '<div style="font-size:12px;color:#e6a200">' + esc(compStatusLabel()) + ' — no live listing found, not verified clear.</div>' : '<div style="font-size:12px;color:var(--muted)">⚠️ Listing status not checked — check before offering.</div>';
   renderCompInsights();
   renderCompList(); /* re-render on every gate change: clears the listed-only "reference only" banners and restores pick checkboxes when switching back to not-listed */
   /* LISTING-STATUS WITHHOLD (Dec 5, 2026 — 6418 5th Ct S: the feed
@@ -10182,7 +10183,9 @@ function calcComp(){
     && ((compHeadlineArv > 0 && Math.round(_arvGate) === compHeadlineArv)
      || (compCanonicalArv > 0 && Math.round(_arvGate) === compCanonicalArv) || ((typeof compSolidArv === 'function' && compSolidArv()) && Math.round(_arvGate) === compSolidArv().arv));
   if(compStatus() === '' && !headlineMathStands){
-    if(el) el.innerHTML = '';
+    if(el) el.innerHTML = (compScreenPayload && compCanonicalArv > 0)
+      ? compScreenTrioHtml(compScreenPayload, compCanonicalArv, Math.round((compCanonicalArv - compRepairsValue()) * compTier(compCanonicalArv)), Math.round(Math.round((compCanonicalArv - compRepairsValue()) * compTier(compCanonicalArv)) * 0.70), compRepairsValue())
+      : '';
     const tt = document.getElementById('compTierTable'); if(tt) tt.innerHTML = '';
     renderCompWarnBar();
     clearQuickOfferResult();
@@ -10230,7 +10233,9 @@ function calcComp(){
      tier table, offer line, payoff or Quick Offer numbers — whatever
      the client math, headline lock or hand-typed field says. */
   if(!compValuationApproved(null, arv || null)){
-    if(el) el.innerHTML = (arv > 0 || compLoadedAddr) ? compUnapprovedHoldHtml() : '';
+    if(el) el.innerHTML = (compScreenPayload && compCanonicalArv > 0)
+      ? compScreenTrioHtml(compScreenPayload, compCanonicalArv, Math.round((compCanonicalArv - compRepairsValue()) * compTier(compCanonicalArv)), Math.round(Math.round((compCanonicalArv - compRepairsValue()) * compTier(compCanonicalArv)) * 0.70), compRepairsValue())
+      : ((arv > 0 || compLoadedAddr) ? compUnapprovedHoldHtml() : '');
     const ttH = document.getElementById('compTierTable'); if(ttH) ttH.innerHTML = '';
     renderCompWarnBar();
     if(typeof updateQuickOfferResult === 'function') updateQuickOfferResult();
@@ -12476,13 +12481,13 @@ function fireGeminiListingCheck(addr){
     geminiListingState.li = li;
     const el = document.getElementById('geminiListingLine');
     if(el) el.outerHTML = geminiListingLineHtml(li);
-    compApplyListingGate(addr, li); /* r15: promote pending only on not-found */
+    compApplyListingGate(addr, li); if(typeof calcComp === 'function') calcComp(); /* repaint gate+Screen identical */
   }).catch(() => {
     if(!listingCurrent()) return;
     geminiListingState.li = { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' };
     const el = document.getElementById('geminiListingLine');
     if(el) el.outerHTML = geminiListingLineHtml(geminiListingState.li);
-    compApplyListingGate(addr, geminiListingState.li); /* not-checked: trio stays withheld */
+    compApplyListingGate(addr, geminiListingState.li); if(typeof calcComp === 'function') calcComp(); /* Screen trio stays, exact failure label */
   });
 }
 
@@ -12630,6 +12635,7 @@ async function runGeminiComps(){
       d = Object.assign({}, d, { confidence: 'low' });
     }
     if(geminiStale()) return; /* stale answer — another house owns the panel */
+    compScreenPayload = (d && d.status === 'ok') ? d : compScreenPayload;
     compSetServerApproved(addr, d, _fromCache); /* ONLY fresh server flag approves; cached/client never */
     if(!compServerApproved && !compPendingApproved && d && d.status === 'ok') compClearStaleTrio(addr); /* r15: SCREEN/QUARANTINE/INSUFFICIENT/cached final = blank client/cache/copy; pending listing approval untouched */
     if(typeof renderLeads === 'function') try{ renderLeads(); }catch(e){}
