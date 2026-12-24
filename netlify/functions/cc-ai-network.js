@@ -160,7 +160,8 @@ exports.handler = async (event) => {
         attempted++;
         const r = await router.complete({ job: agent.job, engine: agent.engine, onlyEngine: true,
           messages, maxTokens: 400, timeoutMs: 9000, attemptTimeoutMs: 7000, json: true });
-        if (!r.ok) { const e = new Error(r.status + ': ' + r.error); e.attempts = r.attempts || []; throw e; }
+        if (!r.ok) { const det = (r.attempts || []).map((a) => a.model + ' ' + (a.httpStatus || a.status || '') + ' ' + (a.error || '')).join(' | ').slice(0, 260);
+          const e = new Error(r.status + ': ' + r.error + (det ? ' [' + det + ']' : '')); e.attempts = r.attempts || []; throw e; }
         return { content: r.content, model: r.model, provider: r.provider, engine: r.engine,
           attempts: r.attempts || [], usage: null };
       };
