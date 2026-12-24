@@ -147,39 +147,47 @@ exports.handler = async (event) => {
       const cfg = liveConfig();
       const usage = await readJson(s, 'usage', {});
       const today = new Date().toISOString().slice(0, 10);
-      // Max 3 calls (2 reviewers + second opinion). Router returns no
-      // usage, so pre-charge the conservative reservation BEFORE any
-      // call and never refund it — otherwise the daily cap never binds.
-      const reservation = lib.reservationUsd(3);
+      // All 3 models, 2 rounds (independent + exchange) = max 6 calls.
+      // Pre-charge reservation, then SETTLE: refund legs never attempted
+      // so a short/failed run cannot leak cap (Dec 24 504 leak).
+      const reservation = lib.reservationUsd(6);
       const gate = lib.costGate(cfg, usage[today] || 0, reservation);
       if (!gate.ok) { await audit({ action, refused: gate.error.slice(0, 200) }); return json(403, { error: gate.error, live: cfg }); }
       usage[today] = Math.round(((usage[today] || 0) + reservation) * 1e6) / 1e6;
       await s.setJSON('usage', usage);
-      // Live path (only reachable with Troy's env approval + cap): router
-      // chains decide the actual model; engine pin keeps each reviewer on
-      // its own engine first. No tools are passed — text in, text out.
+      let attempted = 0;
       const completeFn = async (agent, messages) => {
-        const r = await router.complete({ job: agent.job, engine: agent.engine,
-          messages, maxTokens: 600, timeoutMs: 25000 });
-        if (!r.ok) throw new Error(r.status + ': ' + r.error);
-        return { content: r.content, model: r.model, provider: r.provider, usage: null };
+        attempted++;
+        const r = await router.complete({ job: agent.job, engine: agent.engine, onlyEngine: true,
+          messages, maxTokens: 400, timeoutMs: 9000, attemptTimeoutMs: 7000, json: true });
+        if (!r.ok) { const e = new Error(r.status + ': ' + r.error); e.attempts = r.attempts || []; throw e; }
+        return { content: r.content, model: r.model, provider: r.provider, engine: r.engine,
+          attempts: r.attempts || [], usage: null };
       };
       const d = await load();
-      const result = await lib.runCollaboration({
-        task: b.task, evidence: b.evidence || [], completeFn,
-        scorecard: lib.buildScorecard(d.runs, d.feedback),
-      });
-      if (!result.ok) return json(400, { error: result.error });
-      const knowledge = result.knowledge.concat(d.knowledge).slice(0, 1000);
-      const runs = result.runs.concat(d.runs).slice(0, 1000);
-      await s.setJSON('knowledge', knowledge);
-      await s.setJSON('runs', runs);
-      // Reservation already charged; only add actuals ABOVE it.
-      const spent = result.runs.reduce((sum, r) => sum + (r.estCostUsd || 0), 0);
-      if (spent > reservation) {
-        usage[today] = Math.round(((usage[today] || 0) + (spent - reservation)) * 1e6) / 1e6;
-        await s.setJSON('usage', usage);
+      let result;
+      try {
+        result = await lib.runCollaboration({
+          task: b.task, evidence: b.evidence || [], completeFn, allAgents: true, legTimeoutMs: 9000,
+          scorecard: lib.buildScorecard(d.runs, d.feedback),
+        });
+      } catch (e) {
+        result = { ok: false, error: String(e && e.message || e).slice(0, 300), runs: [], knowledge: [] };
       }
+      // Record every leg (incl. failures) BEFORE responding — proof and
+      // scorecard must survive even when models fail.
+      if ((result.runs || []).length || (result.knowledge || []).length) {
+        await s.setJSON('knowledge', (result.knowledge || []).concat(d.knowledge).slice(0, 1000));
+        await s.setJSON('runs', (result.runs || []).concat(d.runs).slice(0, 1000));
+      }
+      const attemptedReservation = lib.reservationUsd(Math.max(1, attempted));
+      const spent = (result.runs || []).reduce((sum, r) => sum + (r.estCostUsd || 0), 0);
+      const settled = Math.max(attempted ? attemptedReservation : 0, spent);
+      usage[today] = Math.max(0, Math.round(((usage[today] || 0) - reservation + settled) * 1e6) / 1e6);
+      await s.setJSON('usage', usage);
+      result.usage = { reservationUsd: reservation, attemptedLegs: attempted,
+        settledUsd: settled, todayUsd: usage[today], dailyCapUsd: cfg.dailyCapUsd };
+      if (!result.ok) return json(400, result);
       await audit({ action, taskId: result.taskId, agents: result.agentsUsed });
       return json(200, result);
     }

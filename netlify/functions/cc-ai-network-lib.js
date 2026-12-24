@@ -29,11 +29,11 @@ const AGENTS = [
     clearance: 'internal' },
   { id: 'gemini', name: 'Gemini (Google direct)', engine: 'gemini', provider: 'google',
     model: 'gemini-3.5-flash / gemini-3.5-flash-lite', job: 'agent-default',
-    capabilities: ['research-review', 'thread-review', 'legal-issue-spot', 'data-quality'],
+    capabilities: ['research-review', 'thread-review', 'legal-issue-spot', 'data-quality', 'ops-review', 'second-opinion'],
     clearance: 'internal' },
   { id: 'deepread', name: 'Deep Read (OpenRouter: Muse Spark / Claude / free readers)', engine: 'deepread', provider: 'openrouter',
     model: 'meta/muse-spark-1.3 chain (paid primaries asleep on $0; free readers answer)', job: 'thread-summarize',
-    capabilities: ['research-review', 'thread-review', 'legal-issue-spot', 'buyer-intel-review', 'second-opinion'],
+    capabilities: ['research-review', 'thread-review', 'legal-issue-spot', 'buyer-intel-review', 'data-quality', 'ops-review', 'second-opinion'],
     clearance: 'internal' },
 ];
 const AGENT_IDS = AGENTS.map((a) => a.id);
@@ -208,6 +208,10 @@ function selectAgents(task, opts) {
   const max = Math.max(1, Math.min(3, Number.isFinite(Number(o.maxAgents)) && o.maxAgents ? Number(o.maxAgents) : 2));
   const unavailable = new Set(o.unavailable || []);
   const scorecard = o.scorecard || {};
+  // allAgents (Troy Dec 24: every model talks): full roster regardless
+  // of task capability table — ops-review previously matched ONLY Grok,
+  // so Gemini/Deep Read never spoke.
+  if (o.allAgents) return AGENTS.filter((a) => !unavailable.has(a.id));
   const capable = AGENTS.filter((a) => a.capabilities.includes(task && task.type) && !unavailable.has(a.id));
   // Measured accuracy breaks ties; no data = neutral, never invented rank.
   const ranked = capable.slice().sort((a, b) => {
@@ -263,7 +267,7 @@ function agentPrompt(task, evidence, priorFindings) {
     'You have NO tools. You cannot send messages, call, email, or price anything.',
     'Comps/underwriting/pricing are out of scope — if asked, say so and stop.',
     'Use ONLY the evidence below. Flag anything unsupported. Never invent facts.',
-    'Reply ONLY with JSON: {"stance":"agree|disagree|uncertain","claim":"...","confidence":0.0,"evidenceRefs":["..."],"unsupported":["..."]}',
+    'Reply ONLY with JSON: {"stance":"agree|disagree|uncertain","claim":"...","confidence":0.0,"evidenceRefs":["..."],"unsupported":["..."],"corroborates":["agent-id"],"disputes":["agent-id"]}',
     '',
     'TASK (' + task.type + '): ' + task.question,
     '',
@@ -271,9 +275,9 @@ function agentPrompt(task, evidence, priorFindings) {
     (evidence || []).map((e, i) => '[' + i + '] (' + (e.kind || 'ai') + ') ' + e.source + (e.ref ? ' — ' + e.ref : '')).join('\n') || '(none supplied)',
   ];
   if (priorFindings && priorFindings.length) {
-    lines.push('', 'OTHER REVIEWERS DISAGREED. Their findings (AI claims, NOT verified facts):');
-    priorFindings.forEach((f) => lines.push('- ' + f.agent + ': ' + f.stance + ' — ' + f.claim));
-    lines.push('Give your independent second opinion. Say what evidence would settle it.');
+    lines.push('', 'OTHER REVIEWERS DISAGREED / EXCHANGE ROUND. Review the other models\' findings (AI claims, NOT verified facts):');
+    priorFindings.forEach((f) => lines.push('- ' + f.agent + ' (' + (f.model || '') + '): ' + f.stance + ' — ' + f.claim));
+    lines.push('State in corroborates[] which agent ids you agree with and in disputes[] which you dispute, with your lesson in claim. Say what evidence would settle any dispute.');
   }
   return [{ role: 'system', content: lines.join('\n') },
           { role: 'user', content: task.question }];
@@ -306,6 +310,8 @@ function parseFinding(agent, raw, evidenceCount) {
     claim: String(obj.claim || '').slice(0, 2000),
     confidence: clamp01(obj.confidence),
     evidenceRefs: refs, unsupported,
+    corroborates: (Array.isArray(obj.corroborates) ? obj.corroborates.map(String) : []).filter((x) => AGENT_IDS.includes(x)).slice(0, 3),
+    disputes: (Array.isArray(obj.disputes) ? obj.disputes.map(String) : []).filter((x) => AGENT_IDS.includes(x)).slice(0, 3),
     evidenceQuality: refs.length ? Math.min(1, refs.length / (refs.length + unsupported.length || 1)) : 0,
   };
 }
@@ -344,81 +350,111 @@ function consolidate(findings, contradictions) {
 async function runCollaboration(input) {
   const { task, evidence, completeFn, scorecard, unavailable } = input || {};
   const v = validateTask(task, evidence);
-  if (!v.ok) return { ok: false, error: v.error, findings: [] };
+  if (!v.ok) return { ok: false, error: v.error, findings: [], runs: [], knowledge: [] };
   if (typeof completeFn !== 'function') {
-    return { ok: false, error: 'No completion function supplied (live calls gated off).', findings: [] };
+    return { ok: false, error: 'No completion function supplied (live calls gated off).', findings: [], runs: [], knowledge: [] };
   }
   const taskId = newId('task');
-  const agents = selectAgents(task, { scorecard, unavailable, maxAgents: (input && input.maxAgents) || 2 });
-  if (!agents.length) return { ok: false, error: 'No capable agent available for ' + task.type + ' — nothing ran.', findings: [] };
+  const allAgents = !!(input && input.allAgents);
+  const agents = selectAgents(task, { scorecard, unavailable, allAgents,
+    maxAgents: allAgents ? 3 : ((input && input.maxAgents) || 2) });
+  if (!agents.length) return { ok: false, error: 'No capable agent available for ' + task.type + ' — nothing ran.', findings: [], runs: [], knowledge: [] };
   const ev = (evidence || []).slice(0, 20).map((e) => ({
     source: String((e && e.source) || '').slice(0, 300),
     kind: ['primary', 'human', 'document', 'ai'].includes(e && e.kind) ? e.kind : 'ai',
     ref: String((e && e.ref) || '').slice(0, 300) }));
-  const findings = [];
-  const runs = [];
-  // Round 1: independent — no agent sees another's finding.
-  for (const agent of agents) {
+  // Per-leg hard timeout: parallel rounds must finish inside Netlify's
+  // 26s envelope. Sequential 25s legs caused the Dec 24 504 after the
+  // reservation was charged and before any run was recorded.
+  const legTimeoutMs = Math.max(1000, Math.min(12000, Number(input && input.legTimeoutMs) || 9000));
+  const callLeg = async (agent, prior, round) => {
     const started = Date.now();
     try {
-      const r = await completeFn(agent, agentPrompt(task, ev, null));
-      const finding = parseFinding(agent, r && r.content, ev.length);
-      finding.model = (r && r.model) || agent.model; finding.provider = (r && r.provider) || agent.provider;
-      findings.push(finding);
-      runs.push({ agent: agent.id, model: finding.model, provider: (r && r.provider) || agent.provider,
-        ok: finding.ok, latencyMs: Date.now() - started, at: new Date().toISOString(),
-        usage: (r && r.usage) || null,
-        estCostUsd: estimateCost(finding.model, r && r.usage),
-        disagreed: false, evaluated: null, evidenceQuality: finding.evidenceQuality });
-    } catch (e) {
-      // Failure isolation: one model down never kills the network.
-      findings.push({ agent: agent.id, ok: false, stance: 'uncertain', claim: '',
-        confidence: null, evidenceRefs: [], unsupported: ['agent failed: ' + String(e.message || e).slice(0, 200)],
-        evidenceQuality: 0 });
-      runs.push({ agent: agent.id, model: agent.model, provider: agent.provider, ok: false,
-        latencyMs: Date.now() - started, at: new Date().toISOString(), usage: null,
-        estCostUsd: null, disagreed: false, evaluated: null, evidenceQuality: 0,
-        error: String(e.message || e).slice(0, 200) });
-    }
-  }
-  let contradictions = detectContradictions(findings);
-  let secondOpinion = null;
-  if (contradictions.length) {
-    runs.forEach((r) => { r.disagreed = true; });
-    // Round 2: an agent that has NOT spoken yet gets the disagreement.
-    const used = new Set(agents.map((a) => a.id));
-    const extra = selectAgents({ type: 'second-opinion' },
-      { scorecard, unavailable: [].concat(unavailable || [], [...used]), maxAgents: 1 })[0]
-      || AGENTS.find((a) => !used.has(a.id) && !(unavailable || []).includes(a.id));
-    if (extra) {
-      const started = Date.now();
-      try {
-        const r = await completeFn(extra, agentPrompt(task, ev, findings.filter((f) => f.ok)));
-        secondOpinion = parseFinding(extra, r && r.content, ev.length);
-        secondOpinion.model = (r && r.model) || extra.model; secondOpinion.provider = (r && r.provider) || extra.provider;
-        findings.push(secondOpinion);
-        runs.push({ agent: extra.id, model: secondOpinion.model, provider: (r && r.provider) || extra.provider,
-          ok: secondOpinion.ok, latencyMs: Date.now() - started, at: new Date().toISOString(),
-          usage: (r && r.usage) || null, estCostUsd: estimateCost(secondOpinion.model, r && r.usage),
-          disagreed: true, evaluated: null, evidenceQuality: secondOpinion.evidenceQuality,
-          secondOpinion: true });
-      } catch (e) {
-        secondOpinion = { agent: extra.id, ok: false, error: String(e.message || e).slice(0, 200) };
+      const r = await Promise.race([
+        completeFn(agent, agentPrompt(task, ev, prior)),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('leg timeout ' + legTimeoutMs + 'ms')), legTimeoutMs)),
+      ]);
+      // Identity lock: another engine answering under this agent's name
+      // is a failed leg, never a finding.
+      if (r && r.engine && r.engine !== agent.engine) {
+        throw new Error('identity mismatch: ' + agent.id + ' leg answered by engine ' + r.engine + ' model ' + (r.model || '?'));
       }
-      contradictions = detectContradictions(findings);
+      const finding = parseFinding(agent, r && r.content, ev.length);
+      finding.model = (r && r.model) || agent.model;
+      finding.provider = (r && r.provider) || agent.provider;
+      finding.round = round;
+      return { finding, run: { agent: agent.id, model: finding.model, provider: finding.provider,
+        ok: finding.ok, latencyMs: Date.now() - started, at: new Date().toISOString(), round,
+        usage: (r && r.usage) || null, attempts: (r && r.attempts) || [],
+        estCostUsd: estimateCost(finding.model, r && r.usage),
+        disagreed: false, evaluated: null, evidenceQuality: finding.evidenceQuality } };
+    } catch (e) {
+      const msg = String((e && e.message) || e).slice(0, 300);
+      return { finding: { agent: agent.id, ok: false, stance: 'uncertain', claim: '',
+          confidence: null, evidenceRefs: [], unsupported: ['agent failed: ' + msg],
+          corroborates: [], disputes: [], evidenceQuality: 0, model: agent.model,
+          provider: agent.provider, round, error: msg },
+        run: { agent: agent.id, model: agent.model, provider: agent.provider, ok: false,
+          latencyMs: Date.now() - started, at: new Date().toISOString(), round, usage: null,
+          attempts: (e && e.attempts) || [], estCostUsd: null, disagreed: false,
+          evaluated: null, evidenceQuality: 0, error: msg } };
+    }
+  };
+  // Round 1: every agent independent, in PARALLEL.
+  const round1 = await Promise.all(agents.map((a) => callLeg(a, null, 1)));
+  const findings = round1.map((x) => x.finding);
+  const runs = round1.map((x) => x.run);
+  let contradictions = detectContradictions(findings);
+  // Round 2 EXCHANGE: every agent that answered reviews the OTHERS'
+  // findings and corroborates/disputes by agent id. This is the
+  // model-to-model talk; round 1 alone is models side by side.
+  const exchange = [];
+  const speakers = agents.filter((a) => findings.some((f) => f.agent === a.id && f.ok));
+  if (speakers.length >= 2) {
+    const round2 = await Promise.all(speakers.map((a) =>
+      callLeg(a, findings.filter((f) => f.ok && f.agent !== a.id), 2)));
+    for (const x of round2) { exchange.push(x.finding); findings.push(x.finding); runs.push(x.run); }
+    contradictions = detectContradictions(findings.filter((f) => f.round === 1));
+  }
+  let secondOpinion = exchange[0] || null;
+  // Legacy path (<3 agents + contradiction): unused agent second opinion.
+  if (agents.length < 3 && contradictions.length && !exchange.length) {
+    const used = new Set(agents.map((a) => a.id));
+    const extra = AGENTS.find((a) => !used.has(a.id) && !(unavailable || []).includes(a.id));
+    if (extra) {
+      const x = await callLeg(extra, findings.filter((f) => f.ok), 2);
+      secondOpinion = x.finding; exchange.push(x.finding); findings.push(x.finding); runs.push(x.run);
     }
   }
-  const summary = consolidate(findings, contradictions);
-  // Shared knowledge: each finding stored as UNVERIFIED AI claim w/ provenance.
-  const knowledge = findings.filter((f) => f.ok && f.claim).map((f) => createKnowledgeItem({
+  if (contradictions.length) runs.forEach((r) => { r.disagreed = true; });
+  const summary = consolidate(findings.filter((f) => f.round === 1), contradictions);
+  // Knowledge from round-1 claims; round-2 corroboration by OTHER agents
+  // promotes unverified -> corroborated (never verified; human+primary
+  // evidence still required for verified).
+  let knowledge = findings.filter((f) => f.round === 1 && f.ok && f.claim).map((f) => createKnowledgeItem({
     claim: f.claim, interpretation: 'stance=' + f.stance,
     evidence: ev.map((e) => ({ source: e.source, kind: e.kind, ref: e.ref })),
     originatingAgent: f.agent, model: f.model, provider: f.provider || '', taskId,
     recordId: task.recordId || '', confidence: f.confidence,
     classification: task.classification || 'internal',
   }));
+  knowledge = knowledge.map((item) => {
+    let next = item;
+    for (const x of exchange) {
+      if (!x.ok || x.agent === item.originatingAgent) continue;
+      const agrees = (x.corroborates || []).includes(item.originatingAgent) ||
+        (!(x.corroborates || []).length && !(x.disputes || []).length && x.stance === 'agree');
+      if (agrees) next = corroborate(next, x.agent, x.claim);
+    }
+    return next;
+  });
   return { ok: true, taskId, taskType: task.type, agentsUsed: agents.map((a) => a.id),
-    findings, secondOpinion, contradictions, summary, knowledge, runs };
+    findings, exchange, secondOpinion, contradictions, summary, knowledge, runs,
+    exchangeProof: { round1Ok: findings.filter((f) => f.round === 1 && f.ok).map((f) => f.agent),
+      round1Failed: findings.filter((f) => f.round === 1 && !f.ok).map((f) => ({ agent: f.agent, error: f.error || (f.unsupported || []).join('; ') })),
+      round2Ok: exchange.filter((f) => f.ok).map((f) => f.agent),
+      corroborated: knowledge.filter((k) => k.verificationStatus === 'corroborated').length,
+      verified: knowledge.filter((k) => k.verificationStatus === 'verified').length } };
 }
 
 // ---- Controlled learning: verified feedback, evals, prompt proposals ----

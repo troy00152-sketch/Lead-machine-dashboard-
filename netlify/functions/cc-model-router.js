@@ -492,10 +492,15 @@ function markUnfunded(provider) {
 // while Gemini was 503). The pinned engine's own paid primary stays
 // (e.g. Deep Read's Claude) — that is the box's own model, not a
 // cross-engine spend.
-function routeFor(job, engine) {
+function routeFor(job, engine, onlyEngine) {
   const chain = (ROUTES[job] || []).slice();
   if (!engine) return chain;
   const pinned = chain.filter((c) => c.engine === engine);
+  // onlyEngine (AI Network identity lock): a leg labeled Grok/Gemini/
+  // Deep Read must be answered by that engine or fail honestly — never
+  // by another engine's free fallback wearing its name (Dec 24 2026:
+  // Nemotron answered under the Grok label).
+  if (onlyEngine) return pinned;
   const rest = chain.filter((c) => c.engine !== engine && !c.paid);
   return pinned.concat(rest);
 }
@@ -735,7 +740,7 @@ async function complete(opts) {
   if (!ROUTES[job]) {
     return { ok: false, status: 'error', error: 'Unknown job: ' + job, tried: [], quotaHit: false };
   }
-  const chain = routeFor(job, engine);
+  const chain = routeFor(job, engine, !!(opts && opts.onlyEngine));
   const deadline = Date.now() + timeoutMs;
   const tried = [];
   // Per-candidate failure detail for the caller (model + HTTP status +
