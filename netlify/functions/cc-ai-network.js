@@ -59,6 +59,7 @@ exports.handler = async (event) => {
       return json(200, {
         at: new Date().toISOString(),
         live: liveConfig(),
+        usage: { today: new Date().toISOString().slice(0,10), todayUsd: Number((d.usage||{})[new Date().toISOString().slice(0,10)])||0 },
         inventory: lib.inventory(router.JOBS),
         scorecard: lib.buildScorecard(d.runs, d.feedback),
         ops: lib.opsHealth({ routerJobs: router.JOBS, storeOk: true }),

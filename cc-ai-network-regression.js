@@ -184,6 +184,11 @@ const finding = (stance, claim) => JSON.stringify({
   check('H15 page numeric-escapes + refresh toggle both ways',
     pageSrc.includes('num(m.succeeded)') && pageSrc.includes("disabled=true") && pageSrc.includes("disabled=false"));
 
+  check('I1 UI runner present', pageSrc.includes('id="btn-run"') && pageSrc.includes('action=collaborate') && pageSrc.includes('run-type'));
+  check('I2 cap/spend cards', pageSrc.includes('Daily cap') && pageSrc.includes('Spent today') && pageSrc.includes('todayUsd'));
+  check('I3 home returns usage', epSrc.includes('todayUsd'));
+  check('I4 runner renders disagreement+knowledge', pageSrc.includes('Disagreement') && pageSrc.includes('Knowledge recorded UNVERIFIED'));
+  check('I5 runner toggle both ways', pageSrc.includes("$('btn-run').disabled=true") && pageSrc.includes("$('btn-run').disabled=false"));
   console.log('\n' + pass + '/' + (pass + fail) + ' PASS' + (fail ? ' — ' + fail + ' FAIL' : ''));
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.error('CRASH', e); process.exit(1); });

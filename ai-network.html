@@ -1,12 +1,23 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AI Intelligence Network — Command Center</title>
-<style>body{margin:0;font-family:Inter,system-ui;background:#040b1a;color:#eef4ff}nav{padding:14px 20px;background:#071126;display:flex;gap:16px;flex-wrap:wrap}nav a{color:#22d3ee;text-decoration:none}main{max-width:1280px;margin:auto;padding:20px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:14px}.card{background:linear-gradient(145deg,#10244d,#071126);border:1px solid #24457e;border-radius:16px;padding:18px;margin:12px 0}.big{font-size:30px;font-weight:800}.muted{color:#a9bde0}button{background:linear-gradient(90deg,#0891b2,#2563eb);color:#fff;border:0;border-radius:10px;padding:10px 14px;cursor:pointer}table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid #24457e;text-align:left;vertical-align:top;overflow-wrap:anywhere}.ok{color:#42e59a}.warn{color:#ffc857}.bad{color:#ff7a7a}.chip{display:inline-block;border:1px solid #3987ff;border-radius:99px;padding:2px 10px;margin:2px;color:#9fd8ff;font-size:12px}.tblwrap{border:1px solid #24457e;border-radius:12px;overflow-x:auto}@media(max-width:640px){main{padding:12px}table{font-size:13px}.big{font-size:24px}h1{font-size:24px}}</style>
+<style>body{margin:0;font-family:Inter,system-ui;background:#040b1a;color:#eef4ff}nav{padding:14px 20px;background:#071126;display:flex;gap:16px;flex-wrap:wrap}nav a{color:#22d3ee;text-decoration:none}main{max-width:1280px;margin:auto;padding:20px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:14px}.card{background:linear-gradient(145deg,#10244d,#071126);border:1px solid #24457e;border-radius:16px;padding:18px;margin:12px 0}.big{font-size:30px;font-weight:800}.muted{color:#a9bde0}input,select,textarea{width:100%;box-sizing:border-box;background:#071126;color:#eef4ff;border:1px solid #24457e;border-radius:10px;padding:10px;margin:6px 0 12px}label{color:#a9bde0}button{background:linear-gradient(90deg,#0891b2,#2563eb);color:#fff;border:0;border-radius:10px;padding:10px 14px;cursor:pointer}table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid #24457e;text-align:left;vertical-align:top;overflow-wrap:anywhere}.ok{color:#42e59a}.warn{color:#ffc857}.bad{color:#ff7a7a}.chip{display:inline-block;border:1px solid #3987ff;border-radius:99px;padding:2px 10px;margin:2px;color:#9fd8ff;font-size:12px}.tblwrap{border:1px solid #24457e;border-radius:12px;overflow-x:auto}@media(max-width:640px){main{padding:12px}table{font-size:13px}.big{font-size:24px}h1{font-size:24px}}</style>
 <link rel="stylesheet" href="/cc-design.css"><script src="/cc-design.js" defer></script></head>
 <body><nav aria-label="Department"><a href="/index.html">← Back to Dashboard</a><a href="/master-brain.html">Master AI Brain</a><a href="/learning.html">Self-Learning</a><b>🤝 AI Intelligence Network</b></nav>
 <main><h1>AI Intelligence Network — models talking &amp; learning</h1>
 <p class="muted">Grok, Gemini, and Deep Read review each other's work, challenge contradictions, and learn only from human-verified corrections. AI agreement is never verified fact. Comps/underwriting are out entirely. No outbound tools. Live calls stay OFF until Troy approves paid use with a hard cap.</p>
 <button type="button" id="btn-refresh" onclick="load()">↻ Refresh</button> <span id="status" class="muted" aria-live="polite"></span>
 <div id="cards" class="grid"></div>
+<div class="card"><h2>▶️ Run a task — models review each other</h2>
+<label for="run-type">Task type</label><select id="run-type">
+<option value="research-review">Research review</option><option value="thread-review">Thread review</option>
+<option value="legal-issue-spot">Legal issue spot</option><option value="buyer-intel-review">Buyer intel review</option>
+<option value="data-quality">Data quality</option><option value="ops-review" selected>Ops review</option>
+<option value="second-opinion">Second opinion</option></select>
+<label for="run-question">Question</label><textarea id="run-question" rows="4" maxlength="4000" placeholder="What should the models review?"></textarea>
+<label for="run-evidence">Evidence (optional, one source per line)</label><textarea id="run-evidence" rows="3" placeholder="e.g. deploy report commit 3ef393c"></textarea>
+<button type="button" id="btn-run" onclick="runTask()">▶️ Run task</button> <span id="run-status" class="muted" aria-live="polite"></span>
+<div id="run-result"></div></div>
+
 <div class="card"><h2>🏆 Model Scorecard (recorded runs only)</h2><div id="score">Loading…</div></div>
 <div class="card"><h2>🤖 Agents &amp; Providers</h2><div id="agents">Loading…</div></div>
 <div class="card"><h2>🧠 Shared Knowledge (latest, labeled)</h2><div id="knowledge">Loading…</div></div>
@@ -18,7 +29,7 @@ async function load(){$('btn-refresh').disabled=true;$('status').textContent='Lo
  const r=await fetch('/.netlify/functions/cc-ai-network?action=home',{credentials:'include'});
  const d=await r.json().catch(()=>({}));
  if(!r.ok){const m='<p class="bad">🔐 '+(r.status===403?'Admin full-tier only.':'Not signed in.')+'</p><p><a href="/index.html" style="color:#22d3ee">Sign in to Command Center</a></p>';$('cards').innerHTML='';['score','agents','knowledge','ops'].forEach(id=>$(id).innerHTML=m);return;}
- $('cards').innerHTML=[['Live calls',d.live.live?'ON':'OFF (local)',d.live.live?'warn':'ok'],['Knowledge items',d.counts.knowledge,''],['Recorded runs',d.counts.runs,''],['Feedback',d.counts.feedback,''],['Eval cases',d.counts.evals,''],['Prompt proposals',d.counts.proposals,'']].map(x=>'<div class="card"><div class="muted">'+x[0]+'</div><div class="big '+x[2]+'">'+esc(x[1])+'</div></div>').join('');
+ $('cards').innerHTML=[['Live calls',d.live.live?'ON':'OFF (local)',d.live.live?'warn':'ok'],['Daily cap','$'+Number(d.live.dailyCapUsd||0).toFixed(2),''],['Spent today','$'+Number((d.usage||{}).todayUsd||0).toFixed(2),''],['Knowledge items',d.counts.knowledge,''],['Recorded runs',d.counts.runs,''],['Feedback',d.counts.feedback,''],['Eval cases',d.counts.evals,''],['Prompt proposals',d.counts.proposals,'']].map(x=>'<div class="card"><div class="muted">'+x[0]+'</div><div class="big '+x[2]+'">'+esc(x[1])+'</div></div>').join('');
  $('score').innerHTML='<div class="tblwrap"><table><tr><th>Model</th><th>Tasks</th><th>Accuracy (evaluated)</th><th>Evidence quality</th><th>Disagreement</th><th>Avg latency</th><th>Est. cost</th><th>Availability</th></tr>'+
   Object.values(d.scorecard).map(m=>'<tr><td><b>'+esc(m.name)+'</b><br><span class="muted">'+esc(m.model)+'</span></td><td>'+num(m.succeeded)+' ok / '+num(m.failed)+' failed</td><td>'+(m.accuracy==null?'— insufficient evidence':Math.round(m.accuracy*100)+'% of '+num(m.accuracySample))+'</td><td>'+(m.evidenceQuality==null?'—':Math.round(m.evidenceQuality*100)+'%')+'</td><td>'+(m.disagreementRate==null?'—':Math.round(m.disagreementRate*100)+'%')+'</td><td>'+(m.avgLatencyMs==null?'—':num(m.avgLatencyMs)+'ms')+'</td><td>'+(m.estCostUsd==null?'— unknown':'$'+num(m.estCostUsd))+'</td><td>'+esc(m.availability)+'</td></tr>').join('')+'</table></div><p class="muted">No invented rankings — empty means no recorded runs yet.</p>';
  $('agents').innerHTML=d.inventory.providers.map(p=>'<p><b>'+esc(p.name)+'</b><br><span class="muted">'+esc(p.evidence)+'</span></p>').join('')+
@@ -26,5 +37,20 @@ async function load(){$('btn-refresh').disabled=true;$('status').textContent='Lo
  $('knowledge').innerHTML=d.knowledge.length?d.knowledge.map(k=>'<p><span class="'+(k.verificationStatus==='verified'?'ok':'warn')+'">'+esc(k.verificationStatus.toUpperCase())+'</span> '+esc(k.claim)+'<br><span class="muted">by '+esc(k.originatingAgent)+' · '+num((k.corroborations||[]).length)+' AI corroboration(s) — corroboration is not verification</span></p>').join(''):'<p class="muted">No shared knowledge recorded yet.</p>';
  $('ops').innerHTML=d.ops.checks.map(c=>'<p class="'+(c.pass?'ok':'bad')+'">'+(c.pass?'✓':'✗')+' '+esc(c.name)+'</p>').join('')+'<p class="muted">'+esc(d.note)+'</p>';
 }catch(e){const m='<p class="bad">Failed: '+esc(e.message)+'</p>';$('cards').innerHTML='';['score','agents','knowledge','ops'].forEach(id=>$(id).innerHTML=m);}finally{$('btn-refresh').disabled=false;$('status').textContent='';}}
+async function runTask(){const q=$('run-question').value.trim();if(!q){$('run-status').textContent='Type a question first.';return;}
+ $('btn-run').disabled=true;$('run-status').textContent='Models reviewing…';$('run-result').innerHTML='';
+ const evidence=$('run-evidence').value.split(/\n+/).map(x=>x.trim()).filter(Boolean).slice(0,20).map(x=>({source:x,kind:'document',ref:x}));
+ try{const r=await fetch('/.netlify/functions/cc-ai-network?action=collaborate',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({task:{type:$('run-type').value,question:q},evidence})});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok||!d.ok){$('run-result').innerHTML='<p class="bad">'+esc(d.error||('Failed '+r.status))+'</p>';return;}
+  const f=(d.findings||[]).map(x=>'<p><b>'+esc(x.agent)+'</b> <span class="muted">'+esc(x.model||'')+'</span> — '+esc(x.stance||'')+(x.confidence!=null?' · confidence '+esc(x.confidence):'')+'<br>'+esc(x.claim||(x.unsupported||[]).join('; '))+'</p>').join('');
+  const c=(d.contradictions||[]).length?'<p class="warn">⚠️ Disagreement: '+esc(JSON.stringify(d.contradictions))+'</p>':'<p class="ok">No contradiction detected.</p>';
+  $('run-result').innerHTML='<h3>Result — '+esc((d.agentsUsed||[]).join(', '))+'</h3>'+f+c+
+   '<p><b>Consolidated:</b> '+esc(d.summary?d.summary.majority:'')+' — '+esc(d.summary?d.summary.note:'')+'</p>'+
+   '<p class="muted">Knowledge recorded UNVERIFIED: '+num((d.knowledge||[]).length)+' item(s). AI agreement is not verified fact.</p>';
+  load();
+ }catch(e){$('run-result').innerHTML='<p class="bad">Failed: '+esc(e.message)+'</p>';}
+ finally{$('btn-run').disabled=false;$('run-status').textContent='';}}
 load();
 </script></body></html>
