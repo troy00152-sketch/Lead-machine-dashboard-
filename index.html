@@ -12512,7 +12512,7 @@ function geminiCacheGet(addr, repairs){
     const raw = localStorage.getItem(geminiCacheKey(addr, repairs));
     if(!raw) return null;
     const c = JSON.parse(raw);
-    if(!c || !c.d || c.d.status !== 'ok' || !(+c.d.arv > 0) || c.d.stampable !== true || (c.d.engineVersion && c.d.engineVersion !== 'p0-12') || Date.now() - c.ts > 24*60*60*1000) return null; /* P0 withheld/thin/pool + pre-canonical poison never serves */
+    if(!c || !c.d || c.d.status !== 'ok' || !(+c.d.arv > 0) || c.d.stampable !== true || (c.d.engineVersion && c.d.engineVersion !== 'p0-13') || Date.now() - c.ts > 24*60*60*1000) return null; /* P0 withheld/thin/pool + pre-canonical poison never serves */
     /* B2: legacy stampable cache with <3 evidence-verified selected
        sales never serves as exact3 (troy-edit/2224-seed excepted). */
     if(typeof compGeminiPayloadEvidenceOk === 'function' && !compGeminiPayloadEvidenceOk(addr, c.d)) return null;

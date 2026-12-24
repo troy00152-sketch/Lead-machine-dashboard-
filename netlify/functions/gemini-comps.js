@@ -83,9 +83,15 @@ async function subjectCountyLegal(address, event) {
     if(!city){ const m=String(address).match(/^(.+?\b(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Ct|Court|Pl|Place|Blvd|Way|Ter|Cir))\s+([A-Za-z ]+?)\s+([A-Z]{2})\b/i);
       if(m){street=m[1];city=m[2].trim();} else { const m2=String(address).match(/^(\d+\s+\S+)\s+([A-Za-z ]+?)\s+(NC|SC|FL|AL|IN)\b/i); if(m2){street=m2[1];city=m2[2].trim();} } }
     const NC_COUNTY={'greenville':'Pitt','kinston':'Lenoir','washington':'Beaufort','pantego':'Beaufort','chocowinity':'Beaufort','aurora':'Beaufort','bath':'Beaufort','belhaven':'Beaufort'};
-    const r = await countyLegal.lookup({ street, city,
+    /* Dec 24 ROOT CAUSE live blank: NC OneMap lookup is multiple
+       WHERE forms x 3 attempts x 8s = 61s measured local. Cache-hit
+       legal refresh awaited it unbounded -> Netlify 26s/client 24s
+       kill -> blank trio on every previously-run house. Bound EVERY
+       legal lookup at 6s here so no caller can hang on GIS. */
+    const r = await Promise.race([countyLegal.lookup({ street, city,
       county: NC_COUNTY[city.toLowerCase()]||'',
-      state: stZip ? stZip[1].toUpperCase() : '', zip: (stZip && stZip[2]) || '' }, null, event); /* round10 pass event so county cache/appraised actually stores */
+      state: stZip ? stZip[1].toUpperCase() : '', zip: (stZip && stZip[2]) || '' }, null, event),
+      new Promise(res => setTimeout(() => res(null), 6000))]); /* round10 pass event so county cache/appraised actually stores */
     if (r && r.found && r.legal && store) {
       for (const k of keys) { try { await store.setJSON(k, r); } catch (e) {} }
     }
@@ -1232,7 +1238,7 @@ function normApn(v) {
   const a = String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   return /\d/.test(a) && a.length >= 5 ? a : '';
 }
-const ENGINE_VERSION = 'p0-12'; /* r13 underwriting hardening: orphan pre-r13 freeze/cache/headline */ /* Dec20 P1 sold-only: orphan p0-10 freeze/cache (active/pending/appraised qualified) */ /* Dec20 enrichment: assessor characteristics joined APN-first; orphan p0-7 freeze/cache */ /* Dec20 root-cause qualification gate: orphan p0-6 freeze/cache (2224 vacant/new-build/5bd selected set) */ /* r7 live-fix: orphan pre-county freeze/cache/headline keys (2224 verified0 live) */ /* Dec18 round2: canonical result every surface; p0-3 same-day poison (Hillside $156,479 / 2224 $204,688 / PI $190k surface-local reads) orphaned */ /* Dec17 Garrie: canonical identity no surface facts, NC TRIM/Brook Haven */ /* Dec17 fresh: exhausted-credit cache invalidated */ /* P0 canonical identity version */
+const ENGINE_VERSION = 'p0-13'; /* Dec24: orphan freeze/cache/headline/pool/legal written by unbounded-legal build */ /* r13 underwriting hardening: orphan pre-r13 freeze/cache/headline */ /* Dec20 P1 sold-only: orphan p0-10 freeze/cache (active/pending/appraised qualified) */ /* Dec20 enrichment: assessor characteristics joined APN-first; orphan p0-7 freeze/cache */ /* Dec20 root-cause qualification gate: orphan p0-6 freeze/cache (2224 vacant/new-build/5bd selected set) */ /* r7 live-fix: orphan pre-county freeze/cache/headline keys (2224 verified0 live) */ /* Dec18 round2: canonical result every surface; p0-3 same-day poison (Hillside $156,479 / 2224 $204,688 / PI $190k surface-local reads) orphaned */ /* Dec17 Garrie: canonical identity no surface facts, NC TRIM/Brook Haven */ /* Dec17 fresh: exhausted-credit cache invalidated */ /* P0 canonical identity version */
 const COUNTY_BY_CITY = { 'birmingham-al':'jefferson','jacksonville-fl':'duval','indianapolis-in':'marion',
   'kinston-nc':'lenoir','pantego-nc':'beaufort','greenville-nc':'pitt','washington-nc':'beaufort','chocowinity-nc':'beaufort','bath-nc':'beaufort','belhaven-nc':'beaufort','waterbury-ct':'new-haven','aurora-nc':'beaufort','plantation-fl':'broward',
   'cleveland-oh':'cuyahoga','kansas-city-mo':'jackson','middletown-ct':'middlesex','fort-lauderdale-fl':'broward','ft-lauderdale-fl':'broward',
@@ -3197,20 +3203,16 @@ async function lockCachedPayload(event, subject, payload, opts, room) {
     }
   } catch (e) {}
   try {
-    /* Round10: cached raw pool read (round8/9 identical $114,900)
-       re-adjusts on serve with county appraised — never raw again. */
-    const poolishCached = out.ownedFallback || out.poolDerived ||
-      /market pool|owned fallback|pool-adjusted|widened close-match/i.test(String(out.basis || ''));
-    if (poolishCached && out.best3 && out.best3.length &&
-        !out.best3.some(a => a.adjustedAmount != null && a.adjustedAmount !== a.amount)) {
-      const cl0 = await subjectCountyLegal(subject.address, event).catch(() => null);
-      const adj = adjustPoolRead(subject, out, (cl0 && cl0.appraisedValue) || subject.appraisedValue, cl0);
-      if (adj && adj.poolAdjusted) { const m0 = offerMath(adj.arv, out.repairs != null ? out.repairs : 30000);
-        out = Object.assign({}, out, adj, { mao: m0.mao, lao: m0.lao, spread: m0.spread }); }
-    }
+    /* Dec24 Troy: NO pool adjustment on cache serve. Fresh run
+       already priced/adjusted before caching; re-adjusting on
+       cache-hit flipped Plainfield Screen $145,400 -> $124,673.
+       Cache-hit returns identical trio/anchors as cached. */
+    let _clShared; const _legalOnce = async () => {
+      if (_clShared === undefined) _clShared = await subjectCountyLegal(subject.address, event).catch(() => null);
+      return _clShared; }; /* Dec24: one bounded legal call, never two sequential */
     const sj = out.subject || {};
     if (!sj.legal || /^not found$/i.test(String(sj.legal))) {
-      const cl = await subjectCountyLegal(subject.address, event).catch(() => null); /* round10 was undefined legalPromise */
+      const cl = await _legalOnce(); /* round10 was undefined legalPromise */
     /* Round10 fetch subject specs/appraised BEFORE pool pricing. */
     if (cl) { if (subject.beds == null && cl.beds > 0) subject.beds = cl.beds;
       if (subject.baths == null && cl.baths > 0) subject.baths = cl.baths;
@@ -3318,12 +3320,21 @@ exports.handler = async (event) => {
   if (body.mode === 'listing') {
     const lhit = await listingCacheGet(event, subject);
     if (lhit) return json(200, corsHeaders, Object.assign({}, lhit, { cached: true }));
-    let r = apiKey ? await tryListing(apiKey, subject.address, Date.now() + budgetMs) : { listing: null, attempts: [] };
-    if (!r.listing) {
-      const g = await tryListingGrok(subject.address, Date.now() + budgetMs);
-      r = { listing: g.listing, model: g.model, sources: g.sources,
-        attempts: (r.attempts || []).concat(g.attempts || []), grok: !!g.listing };
-    }
+    /* Dec 24: Gemini-then-Grok sequential each got a FRESH 24s
+       deadline (48s total > Netlify 26s/client 25s) — Grok leg died
+       with the function, triangle stayed. ONE shared 18s deadline,
+       Grok races Gemini in parallel (Troy: Grok carrying). */
+    const listingDeadline = Date.now() + Math.min(budgetMs, 18000);
+    const [gemR, grokR] = await Promise.all([
+      apiKey ? tryListing(apiKey, subject.address, listingDeadline).catch(() => ({ listing: null, attempts: [] }))
+             : Promise.resolve({ listing: null, attempts: [] }),
+      tryListingGrok(subject.address, listingDeadline).catch(() => ({ listing: null, attempts: [{ model: 'grok', error: 'exception' }] })),
+    ]);
+    let r = gemR && gemR.listing
+      ? { listing: gemR.listing, model: gemR.model, sources: gemR.sources,
+          attempts: (gemR.attempts || []).concat(grokR.attempts || []), grok: false }
+      : { listing: grokR.listing, model: grokR.model, sources: grokR.sources,
+          attempts: (gemR.attempts || []).concat(grokR.attempts || []), grok: !!grokR.listing };
     if (!r.listing) {
       /* Dec 23: Gemini credits depleted must say so — generic
          "not checked" hid the cause on every house. Exact LISTED
@@ -3331,9 +3342,12 @@ exports.handler = async (event) => {
       const cs = geminiCreditState(r.attempts);
       return json(200, corsHeaders, { status: 'error', mode: 'listing', geminiCreditState: cs,
         listing: { status: 'not-checked', listed: false,
-          label: cs === 'exhausted'
+          label: (cs === 'exhausted'
             ? 'Listing not checked — Gemini credits depleted; hand-check before offering'
-            : 'Listing not checked — hand-check before offering' },
+            : 'Listing not checked — hand-check before offering')
+            + (() => { const ga = (r.attempts || []).filter(a => /grok/i.test(a.model || ''));
+                const ge = ga.length && (ga[ga.length - 1].error || (ga[ga.length - 1].httpStatus ? 'HTTP ' + ga[ga.length - 1].httpStatus : ''));
+                return ge ? ' (Grok: ' + ge + ')' : ''; })() },
         listingAttempts: r.attempts, diag: diagLine(r.attempts, []) });
     }
     const gated = gateListing(r.listing, subject.address, 'listing');
@@ -3457,8 +3471,12 @@ exports.handler = async (event) => {
        evidence on it is pre-county poison — never serve it just
        because this run's evidence leg timed out (2224 live
        verified0). Recompute; headline lock still holds seed money. */
+    /* Dec24 Troy identical-twice: thin hit WITH county evidence on
+       it is a real read — serve identical, never re-roll (Plainfield
+       $96,991->$88,000). Only pre-county poison (no countyEvidence
+       at all, <3 verified) recomputes. */
     if (hit && (hit.best3 || []).filter(a => auditSaleEvidence(a).verified).length < 3 &&
-        !(hit.countyEvidence && hit.countyEvidence.verifiedAnchorCount >= 3) &&
+        !hit.countyEvidence &&
         hit.headlineProvenance !== 'troy-edit') hit = null;
     if (hit && ((countyAnchors.length >= 3 &&
           (hit.best3 || []).filter(a => auditSaleEvidence(a).verified).length < 3) ||
@@ -3499,7 +3517,7 @@ exports.handler = async (event) => {
        hunts anchors when deterministic is truly thin (<2 anchors),
        under ONE shared deadline for both waves. */
     const detSufficient = det.arv > 0 && (det.best3 || []).length >= 2;
-    if (det.thin && apiKey && !detSufficient) {
+    if (det.thin && apiKey && !detSufficient && (evidenceStart + 20000 - Date.now()) > 4000) {
       // Troy Dec 15: Gemini must pull comps. Gemini finds anchors ONLY;
       // guardRead(requireVerified) rejects any anchor without date+
       // bed/bath+sqft+sourceUrl, same ZIP, exact bed/bath, sqft ±20%.
@@ -3507,7 +3525,7 @@ exports.handler = async (event) => {
       /* Cap grounding inside the function budget: a long evidence
          leg (Broadway grace-wait) must not push grounding past
          the 26s limit / 24s client kill. */
-      const groundingDeadline = Math.min(Date.now() + budgetMs, evidenceStart + 23000);
+      const groundingDeadline = Math.min(Date.now() + budgetMs, evidenceStart + 20000); /* Dec24: evidence+grounding must land inside client 24s */
       let g = await tryGrounding(apiKey, buildPrompt(subject, verified, Object.assign({ grounding: true }, opts)), groundingDeadline, buildShortGroundingPrompt(subject, opts));
       let widened = false;
       if (!g.read || (g.read.best3 || []).length < 3) {
@@ -3557,7 +3575,10 @@ exports.handler = async (event) => {
     if (cl) { if (subject.beds == null && cl.beds > 0) subject.beds = cl.beds;
       if (subject.baths == null && cl.baths > 0) subject.baths = cl.baths;
       if (!(subject.sqft > 0) && cl.sqft > 0) subject.sqft = cl.sqft; }
-    if ((!(det.arv > 0) && !(opts.systemArv > 0)) ||
+    /* Dec 24: prior systemArv sent by surface must NOT skip owned
+       fallback — untrusted prior is rejected by headline lock and
+       house blanked. Trusted headline still wins after (lock). */
+    if (!(det.arv > 0) ||
         (poolHeadlineInvalidated && det.thin && !anchorSetQuality(subject, det).exact3)) {
       const tryPool = async (scope) => {
         const pool = await marketPoolGet(event, subject, scope).catch(() => []);
@@ -3680,10 +3701,20 @@ exports.handler = async (event) => {
       model: groundingModel, sources: groundingSources, salesFed: verified.length, droppedInvented: groundingDropped,
       subjectVerification: subjectVerificationFor(subject),
       subject: { address: subject.address, beds: subject.beds, baths: subject.baths, bathsAssumed: !!subject.bathsAssumed, sqft: subject.sqft, units: subject.units != null ? subject.units : null, propertyType: subject.propertyType || '', yearBuilt: subject.yearBuilt != null ? subject.yearBuilt : null, subdivision: subject.subdivision || null, neighborhood: subject.neighborhood || null, lotSizeSqft: subject.lotSizeSqft != null ? subject.lotSizeSqft : null, lotAcres: subject.lotAcres != null ? subject.lotAcres : null, style: subject.style || null, condition: subject.conditionText || null, isLot,
-        legal: (cl && cl.found) ? cl.legal : 'NOT FOUND', apn: (cl && cl.apn) || null,
-        county: (cl && cl.county) || null, owner: (cl && cl.owner) || null,
-        legalStatus: (cl && cl.status) || 'NOT FOUND — never invented; pull county assessor/recorder before contract',
-        appraisedValue: (cl && cl.appraisedValue) || null },
+        /* Dec 24: NC legal leg (OneMap) loses 6s race while NCPTS
+           county evidence already carries APN/legal/owner/appraised
+           — payload ignored it, APN/legal blank live. Evidence facts
+           fill when legal leg misses; never invented. */
+        legal: (cl && cl.found && cl.legal) ? cl.legal
+          : ((countyEv && countyEv.subjectFacts && countyEv.subjectFacts.legal) || 'NOT FOUND'),
+        apn: (cl && cl.apn) || (countyEv && countyEv.subjectFacts && countyEv.subjectFacts.apn) || subject.apn || null,
+        county: (cl && cl.county) || (countyEv && countyEv.county) || subject.county || null,
+        owner: (cl && cl.owner) || (countyEv && countyEv.subjectFacts && countyEv.subjectFacts.owner) || null,
+        legalStatus: (cl && cl.found && cl.status) ? cl.status
+          : ((countyEv && countyEv.subjectFacts && countyEv.subjectFacts.legal)
+            ? 'FOUND — ' + (countyEv.source || 'county assessor') + '; verify vs recorded deed/title before contract (GIS is not title proof)'
+            : ((cl && cl.status) || 'NOT FOUND — never invented; pull county assessor/recorder before contract')),
+        appraisedValue: (cl && cl.appraisedValue) || subject.appraisedValue || null },
       isLot, repairs: repairsEff, excluded: [], distressedRead: '', unsafe: '', read: det.headlineHeld ? 'Headline lock: established ARV stands; fresh set shown as screen-only context, nothing stamped.' : det.closeMatchThin ? 'Close-match thin: ' + det.anchorCount + ' selected anchor(s), LOW — numbers to work off, hand-check before offering.' : det.thin ? 'Thin: fewer than 3 exact selected anchors — prior ARV stands.' : 'Selected anchors, weighted p40 ARV of adjusted anchors (sale verification per audit trail).',
       listing: { status: 'checking', listed: false, label: 'Checking listing…' },
       mao: math.mao, lao: math.lao, spread: math.spread, tier: math.tier, tierLabel: math.tierLabel,

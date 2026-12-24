@@ -4646,7 +4646,7 @@ function panelGeminiCacheGet(addr, repairs){
     var raw = localStorage.getItem(panelGeminiCacheKeyV2(addr, repairs));
     if(!raw) return null;
     var c = JSON.parse(raw);
-    if(!c || !c.d || c.d.status !== 'ok' || !(+c.d.arv > 0) || c.d.stampable !== true || (c.d.engineVersion && c.d.engineVersion !== 'p0-12') || Date.now() - c.ts > 24*60*60*1000) return null; /* P0 withheld/thin/pool + pre-canonical poison never serves */
+    if(!c || !c.d || c.d.status !== 'ok' || !(+c.d.arv > 0) || c.d.stampable !== true || (c.d.engineVersion && c.d.engineVersion !== 'p0-13') || Date.now() - c.ts > 24*60*60*1000) return null; /* P0 withheld/thin/pool + pre-canonical poison never serves */
     if (typeof panelGeminiPayloadEvidenceOk === 'function' && !panelGeminiPayloadEvidenceOk(addr, c.d)) return null; /* B2 legacy unverified stampable never serves */
     return c;
   }catch(e){ return null; }
