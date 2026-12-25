@@ -1440,12 +1440,15 @@ async function compsCacheSet(event, subject, payloadIn) {
   /* Dec 18 Hillside: a non-stampable screen-only first read ($22,075
      LOW) froze the house all day; a later exact3 stampable read must
      supersede it. Stampable-vs-stampable still first-wins. */
-  const _payVer = (payload.best3 || []).filter(a => auditSaleEvidence(a).verified).length;
-  const _exVer = existing ? (existing.best3 || []).filter(a => auditSaleEvidence(a).verified).length : 0;
-  if (existing && !(payload.stampable === true && existing.stampable !== true) &&
-      !(_payVer > _exVer) &&
-      !(payload.subject && payload.subject.beds > 0 && !(existing.subject && existing.subject.beds > 0)))
-    return { stored: false, existing }; /* first same-day result wins; caller MUST return it */
+  /* Dec 25 live Birmingham: main Screen $80,652 vs Conversations
+     $171,403 same morning — verified-count/beds supersede clauses
+     let a later Screen read overwrite the first Screen freeze, so
+     surfaces disagreed. Troy identical-twice: ONLY a stampable
+     (Approved-grade) read supersedes a Screen freeze; a Screen
+     re-roll never flips the trio. Facts/anchors still merge via
+     lockCachedPayload/overview, numbers stand. */
+  if (existing && !(payload.stampable === true && existing.stampable !== true))
+    return { stored: false, existing }; /* first result wins; caller MUST return it */
   let ok = false;
   const store = compsCacheStore(event);
   for (const k of canonicalFreezeKeys(subject)) {
@@ -1460,8 +1463,7 @@ async function compsCacheSet(event, subject, payloadIn) {
      computed — its result, not ours, is the same-day read. */
   const winner = await compsCacheGet(event, subject);
   if (winner && winner !== payload && winner.cachedAt && payload.cachedAt && winner.cachedAt < payload.cachedAt &&
-      !(payload.stampable === true && winner.stampable !== true) &&
-      !(_payVer > (winner.best3 || []).filter(a => auditSaleEvidence(a).verified).length)) {
+      !(payload.stampable === true && winner.stampable !== true)) {
     for (const k of compsCacheKeys(subject)) memCompsCache.set(k, winner);
     return { stored: false, existing: winner };
   }
@@ -1975,6 +1977,19 @@ async function listingCacheGet(event, subject) {
   const store = compsCacheStore(event); if (!store) return null;
   for (const k of listingCacheKeys(subject)) {
     try { const v = await store.get(k, { type: 'json' }); if (v && v.listing) return v; } catch (e) {}
+  }
+  /* Dec 25 live 2224: Dec 24 proven LISTED (Active $90,000 MLS
+     2127173) vanished next day into not-checked because listing
+     keys are day-bound and listing legs are credit-depleted.
+     A proven LISTED (exact address+price/MLS/source) carries up
+     to 7 days until a fresh gated read replaces it; not-checked/
+     no-listing NEVER carries (never fake-clear, never stale-clear). */
+  for (let d = 1; d <= 7; d++) {
+    for (const k of compsCacheKeys(subject, Date.now() - d * 86400000).map(x => 'listing:' + x)) {
+      try { const v = await store.get(k, { type: 'json' });
+        if (v && v.listing && (v.listing.listed === true || v.listing.status === 'listed')) return v;
+      } catch (e) {}
+    }
   }
   return null;
 }
@@ -3238,6 +3253,50 @@ function cleanSubjectAddress(a){
   }
   return s;
 }
+/* Dec 25 Troy: hook AI reader into comps surface (LOCAL, held —
+   no deploy without his go). Reader selects fed county sale IDs
+   only; code rehydrates facts; gate unchanged. It NEVER overrides
+   payload ARV/MAO/LAO/valuationApproved — it attaches an audit
+   read (aiReader) beside the deterministic headline. Grok-via-
+   OpenRouter existing credit only with env
+   CC_COMPS_AI_READER_ALLOW_EXISTING_CREDIT=1 (Troy's call);
+   CC_COMPS_AI_READER_OFF=1 kills it. Bounded inside the handler
+   time budget; skipped honestly when no time remains. */
+async function attachAiReader(payload, subject, sales, opts) {
+  opts = opts || {};
+  if (process.env.CC_COMPS_AI_READER_OFF === '1' && !opts.force) {
+    payload.aiReader = { status: 'off', ai: null, attempts: [] };
+    return payload;
+  }
+  const remaining = opts.deadlineMs ? opts.deadlineMs - Date.now() : 6000;
+  if (remaining < 2500 && !opts.completeFn) {
+    payload.aiReader = { status: 'skipped-time-budget', ai: null, attempts: [],
+      reviewReasons: ['AI reader skipped: ' + Math.max(0, remaining) + 'ms left in comps budget'] };
+    return payload;
+  }
+  try {
+    const reader = require('./cc-comps-ai-reader.js');
+    const r = await reader.readCompsWithAI({
+      subject, sales: (sales || []).slice(0, 30),
+      listing: payload.listing, repairs: payload.repairs,
+      allowExistingCredit: process.env.CC_COMPS_AI_READER_ALLOW_EXISTING_CREDIT === '1',
+      timeoutMs: Math.max(1500, Math.min(6000, remaining - 500)),
+      completeFn: opts.completeFn,
+    });
+    payload.aiReader = { status: r.status, ai: r.ai || null, attempts: r.attempts || [],
+      exactBest: r.exactBest != null ? r.exactBest : null,
+      exactCount: r.exactCount != null ? r.exactCount : null,
+      selected: r.selected || [], excluded: r.excluded || [],
+      read: r.read || '', verify: r.verify || [],
+      reviewReasons: r.reviewReasons || [], label: r.label || null,
+      readerValuationApproved: r.valuationApproved === true };
+  } catch (e) {
+    payload.aiReader = { status: 'error', ai: null, attempts: [],
+      reviewReasons: ['AI reader error: ' + String(e && e.message || e).slice(0, 200)] };
+  }
+  return payload;
+}
+
 exports.handler = async (event) => {
   if (event.httpMethod !== 'OPTIONS' && !ccAuth.isAdmin(event)) return { statusCode: 401, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: JSON.stringify({ error: 'Not signed in.' }) }; /* raw-401 Dec 20: protected/PII endpoint — 401 JSON signed-out, defense in depth behind gate.ts; signed-in behavior unchanged */
   const corsHeaders = {
@@ -3387,6 +3446,13 @@ exports.handler = async (event) => {
        "timed out" from a legitimately empty/null result. */
     const evidenceStart = Date.now();
     const EVIDENCE_TIMEOUT = { __evidenceTimeout: true };
+    /* Dec 25 daily check: Greenville run2 24.5s — evidence grace
+       (21s) + legal race (6s) stacked past the main client's 24s
+       kill and the daily <20s bound. Evidence salvage stays
+       (16s deadline/17s race), grace+legal now land inside
+       ~19.5s total on the main surface (budgetMs 14000, client
+       24s); default/large budgets keep Dec 23/24 21s grace. */
+    const evidenceCapMs = budgetMs >= 20000 ? 21000 : 18500;
     const rawEvidencePromise = (countyEvidence && process.env.CC_COUNTY_EVIDENCE_OFF !== '1')
       ? countyEvidence.evidenceFor({ address: subject.address, city: subject.city || '', state: subject.state || '', zip: subject.zip || '', county: subject.county || '' }, null, event, { deadlineMs: 16000 }).catch(() => null)
       : Promise.resolve(null);
@@ -3447,7 +3513,7 @@ exports.handler = async (event) => {
     if (countyEv === EVIDENCE_TIMEOUT) {
       /* Grace-wait the same leg to 21s total (function limit 26s,
          Comps-tab client 24s) — never discard finished evidence. */
-      const graceMs = Math.max(0, 21000 - (Date.now() - evidenceStart));
+      const graceMs = Math.max(0, (budgetMs >= 20000 ? 21000 : 18500) - (Date.now() - evidenceStart));
       countyEv = await Promise.race([rawEvidencePromise,
         new Promise(r => setTimeout(() => r(null), graceMs))]).catch(() => null);
     }
@@ -3514,7 +3580,7 @@ exports.handler = async (event) => {
     const pooledPrior = await anchorPoolGet(event, subject);
     if (pooledPrior.length) verified = mergeAnchorPool([{ best3: verified }, { best3: pooledPrior }])
       .map(a => Object.assign({ exactMatch: true }, a));
-    if (verified.length < 3) verified = verified.concat(await attomSales(subject));
+    if (verified.length < 3 && evidenceStart + (budgetMs >= 20000 ? 22500 : 19500) - Date.now() > 4500) verified = verified.concat(await attomSales(subject)); /* Dec25: 4s feed never stacks past total bound */
     const _seedH=seedHeadline(subject);
     if(_seedH) verified=mergeAnchorPool([{best3:verified},{best3:_seedH.anchors}]).map(a=>Object.assign({exactMatch:true},a));
     let det = deterministicComps(subject, verified, opts.systemArv);
@@ -3535,7 +3601,7 @@ exports.handler = async (event) => {
       /* Cap grounding inside the function budget: a long evidence
          leg (Broadway grace-wait) must not push grounding past
          the 26s limit / 24s client kill. */
-      const groundingDeadline = Math.min(Date.now() + budgetMs, evidenceStart + 20000); /* Dec24: evidence+grounding must land inside client 24s */
+      const groundingDeadline = Math.min(Date.now() + budgetMs, evidenceStart + (budgetMs >= 20000 ? 20000 : 19000)); /* Dec24/25: evidence+grounding inside client 24s + daily bound */
       let g = await tryGrounding(apiKey, buildPrompt(subject, verified, Object.assign({ grounding: true }, opts)), groundingDeadline, buildShortGroundingPrompt(subject, opts));
       let widened = false;
       if (!g.read || (g.read.best3 || []).length < 3) {
@@ -3569,7 +3635,8 @@ exports.handler = async (event) => {
         }
       }
     }
-    const cl = await Promise.race([legalPromise, new Promise(r => setTimeout(() => r(null), 6000))]); /* r5: legal never eats function budget */
+    const cl = await Promise.race([legalPromise, new Promise(r => setTimeout(() => r(null),
+      Math.max(0, Math.min(6000, evidenceStart + (budgetMs >= 20000 ? 22500 : 19500) - Date.now()))))]); /* r5 + Dec25: legal never stacks past total bound */
     if (cl && cl.apn && !subject.apn) subject.apn = normApn(cl.apn) || null; /* APN alias keys written below */
     /* ROUND8 OWNED FALLBACK — Gemini credits exhausted / feed capped
        must NEVER blank a found house (fresh Ya Chen + Pauline
@@ -3762,6 +3829,8 @@ exports.handler = async (event) => {
       enrichmentPartial: !!countyEv.enrichmentPartial,
       subjectFacts: countyEv.subjectFacts } : null;
     payload.auditTrail = canonicalAuditTrail(subject, det, verified, groundingDropped);
+    try { payload.deterministicRefactor = require('./cc-comps-deterministic.js')
+      .deterministicRefactor(subject, verified, { repairs: repairsEff }); } catch (e) { payload.deterministicRefactor = null; }
     attachFactorBreakdowns(payload, subject, verified);
     payload.selectionExplanation = payload.auditTrail.selectionExplanation;
     payload.marketContext = payload.auditTrail.marketContext;
@@ -3771,6 +3840,7 @@ exports.handler = async (event) => {
     try { const lc = await listingCacheGet(event, subject); if (lc && lc.listing) payload.listing = lc.listing; } catch (e) {}
     payload.cachedAt = Date.now();
     payload.valuationApproved = valuationApprovedFor(payload); /* r14 canonical flag, fresh only */
+    await attachAiReader(payload, subject, verified, { deadlineMs: evidenceStart + (budgetMs >= 20000 ? 22500 : 19500) }); /* Dec25 AI reader audit, never overrides headline/gate */
     payload.anchorPool = det.best3 || [];
     const cacheRes = await compsCacheSet(event, subject, payload);
     if (cacheRes && cacheRes.existing) {
@@ -3914,4 +3984,4 @@ exports.handler = async (event) => {
   return json(200, corsHeaders, payload);
 };
 
-exports._test = { cleanSubjectAddress, valuationApprovedFor, listingBlocksApproval, stripValuationApproval, anchorTie, effectiveNowMs, stableRowKey, propertyClassOf, compQualification, saleClassification, trustedSaleSource, payloadAnchorsRevalidate, freezePayloadValid, guardRead, verifiedSelectedDistinct, distinctAnchors, attachFactorBreakdowns, canonicalAuditTrail, auditSaleEvidence, compEvidenceClass, compFactorBreakdown, compMissingFactors, compMarketContext, compSelectionExplanation, COMP_EVIDENCE_LABEL, exact3EvidenceComplete, isTroyEditRecord, provenanceClaimTrusted, historicalHeadline, downgradeServedProvenance, ensureCanonicalAudit, auditAddrKey, subjectVerificationFor, priorVerifiedFacts, ENGINE_VERSION, cachePayloadValid, canonicalIdentity, countyForCityZip, COUNTY_BY_ZIP, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, canonicalFreezeKeys, canonicalFreezeGet, freezePayloadValid, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, tryListing, tryListingGrok, grokListingLabel, tierAnchors, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, parseCityState, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { attachAiReader, cleanSubjectAddress, valuationApprovedFor, listingBlocksApproval, stripValuationApproval, anchorTie, effectiveNowMs, stableRowKey, propertyClassOf, compQualification, saleClassification, trustedSaleSource, payloadAnchorsRevalidate, freezePayloadValid, guardRead, verifiedSelectedDistinct, distinctAnchors, attachFactorBreakdowns, canonicalAuditTrail, auditSaleEvidence, compEvidenceClass, compFactorBreakdown, compMissingFactors, compMarketContext, compSelectionExplanation, COMP_EVIDENCE_LABEL, exact3EvidenceComplete, isTroyEditRecord, provenanceClaimTrusted, historicalHeadline, downgradeServedProvenance, ensureCanonicalAudit, auditAddrKey, subjectVerificationFor, priorVerifiedFacts, ENGINE_VERSION, cachePayloadValid, canonicalIdentity, countyForCityZip, COUNTY_BY_ZIP, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, canonicalFreezeKeys, canonicalFreezeGet, freezePayloadValid, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, tryListing, tryListingGrok, grokListingLabel, tierAnchors, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, parseCityState, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };

@@ -8052,6 +8052,14 @@ function compAuditRowHtml(r, opts){
     + compFactorBreakdownHtml(r, opts)
     + '</div>';
 }
+/* Dec25 Troy refactor UI: surviving + rejected toggle */
+function compDeterministicToggleHtml(d){
+  var r=d&&d.deterministicRefactor; if(!r)return '';
+  var row=function(x,rej){return '<div style="font-size:12px;padding:4px 0;border-bottom:1px solid rgba(127,127,127,.2)">'+esc(x.address||'')+(x.isInvestorFlip?' [INVESTOR FLIP]':'')+(x.amount?' $'+Number(x.amount).toLocaleString():'')+(rej?' — '+esc((x.reasons||[]).join('; ')):' · '+(x.distance!=null?x.distance+'mi':'')+' · '+(x.pricePerSqft?'$'+x.pricePerSqft+'/sqft':''))+'</div>';};
+  return '<details class="comp-deterministic-toggle" style="margin-top:10px"><summary style="font-weight:800;cursor:pointer">Deterministic filter — surviving ('+r.surviving.length+') + rejected ('+r.rejected.length+') · '+esc(r.stageLabel||r.stage)+(r.stage===3?' · LOW CONF — MANUAL REVIEW (365d fallback)':'')+' · confidence '+esc(r.confidence)+(r.maoSpread?' · MAO $'+r.maoSpread.low.toLocaleString()+'–$'+r.maoSpread.high.toLocaleString():'')+'</summary>'
+    +'<div style="font-weight:800;margin-top:8px">Surviving</div>'+(r.surviving.map(function(x){return row(x,false)}).join('')||'<div>None</div>')
+    +'<div style="font-weight:800;margin-top:8px">Rejected</div>'+(r.rejected.map(function(x){return row(x,true)}).join('')||'<div>None</div>')+'</details>';
+}
 function compAuditTrailHtml(trailOpt, opts){
   const a = trailOpt || compAuditTrail;
   if(!a) return '<div style="font-size:13px;opacity:.85">No comp audit trail loaded for this house yet — load comps first. Nothing invented.</div>';
@@ -9081,7 +9089,7 @@ function compAuditDetailSectionHtml(isOpen){
     + ' style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px">'
     + '<summary style="font-weight:800;font-size:14px;cursor:pointer;list-style:none">🧾 Comp Audit Trail — Selected + Rejected (Expand All)</summary>'
     + ((typeof compScreenDisclosureHtml === 'function') ? compScreenDisclosureHtml() : '')
-    + '<div style="margin-top:10px">' + compAuditTrailHtml() + ((typeof compSideBySideHtml === 'function') ? compSideBySideHtml() : '') + ((typeof compSelfAuditSummaryHtml === 'function') ? compSelfAuditSummaryHtml() : '') + '</div></details>';
+    + '<div style="margin-top:10px">' + compAuditTrailHtml() + compDeterministicToggleHtml(compScreenPayload) + ((typeof compSideBySideHtml === 'function') ? compSideBySideHtml() : '') + ((typeof compSelfAuditSummaryHtml === 'function') ? compSelfAuditSummaryHtml() : '') + '</div></details>';
 }
 function renderCompInsights(){
   const box = document.getElementById('compInsights'); if(!box) return;

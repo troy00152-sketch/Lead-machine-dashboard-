@@ -20,7 +20,7 @@ const STATES = ['AL','AK','AZ','AR','CA','CO','CT','DE','FL','GA','HI','ID','IL'
 const ADAPTERS = {};
 for (const s of STATES) ADAPTERS[s] = { kind: 'official-screen', reason: 'wired to best free official source for ' + s + '; Screen where no public sale price — never fake Approved' };
 ADAPTERS.NC = { kind: 'nc-onemap-ncpts' };
-ADAPTERS.FL = { kind: 'fl-duval-gis' };
+ADAPTERS.FL = { kind: 'fl-duval-broward-gis' };
 ADAPTERS.IN = { kind: 'in-marion-gis' };
 ADAPTERS.AL = { kind: 'al-jefferson-gis' };
 
@@ -72,7 +72,7 @@ function evidenceCacheKey(query) {
   const city = norm(q.city), state = String(q.state || '').toLowerCase().trim();
   const zip = String(q.zip || '').replace(/\D/g, '').slice(0, 5);
   const county = norm(String(q.county || '').replace(/\bcounty\b/i, ''));
-  return 'ev6-enrich-priority:' + [street, city, state, zip || 'nozip', county || 'nocounty'].join('-'); /* Dec21: orphan sets enriched under arbitrary cap order */
+  return 'ev8-density2:' + [street, city, state, zip || 'nozip', county || 'nocounty'].join('-'); /* Dec21: orphan sets enriched under arbitrary cap order */
 }
 async function fetchJson(url, opts, fetchFn, timeoutMs) {
   const f = fetchFn || fetch;
@@ -179,16 +179,37 @@ function finalizeAnchors(list, subjectAddr, nowMs, subjectFacts) {
     const anchorVacant = !_dwelling && (/\bvacant\b|land only/i.test(String(a.propertyType || '')) ||
       a.buildings === 0);
     if (subjHouse && anchorVacant) missing.push('vacant/land sale — not a house comp');
+    /* Dec25 field-by-field (deep research): provenance per field,
+       sqft definition labeled, date basis, distance method,
+       joint completeness, qualified-sale flag. No gate change. */
+    const _src = String(a.source || '');
     return Object.assign({}, a, { date: v.date || a.date || null,
-      verified: missing.length === 0, verifyMissing: missing });
+      verified: missing.length === 0, verifyMissing: missing,
+      sqftDefinition: a.sqft > 0 ? (/PAO|PRC|CAPture|NCPTS|assessor|CAMA/i.test(_src)
+        ? 'assessor_living_heated_area' : 'assessor_building_area') : null,
+      dateBasis: 'recorded_sale_date', retrievedDate: new Date(nowMs || Date.now()).toISOString().slice(0, 10),
+      distanceMethod: a.distance != null ? (a.distanceSource || 'parcel_centroid_haversine') : null,
+      qualified: missing.length === 0 && num(a.amount) >= 10000,
+      completeness: { bed: a.beds != null, bath: a.baths != null, sqft: a.sqft > 0,
+        price: num(a.amount) > 0, date: !!v.date, coords: a.distance != null } });
   });
   const fresh = out.filter(a => !a.date || a.date >= new Date((nowMs || Date.now()) - 10 * 365.25 * 864e5).toISOString().slice(0, 10));
   /* Phase10: spec-complete anchors first so the 40-cap cannot crowd
      out qualified comps with nearer spec-less sales (CT condo pool). */
   const specScore = a => (a.beds != null && a.baths != null && a.sqft > 0 ? 2 : (a.sqft > 0 ? 1 : 0));
+  /* Dec24 dense: 40-cap sorted distance-before-date, so nearer old
+     spec-complete sales could crowd out a proven exact T1 sale
+     (exact bed/bath, GLA+-20%, <=12mo, <=1mi, not widened) in a
+     dense pool. Retention only — tier gate decides Approved. */
+  const exactScore = a => (subjectFacts && subjectFacts.beds > 0 && subjectFacts.baths > 0 &&
+    subjectFacts.sqft > 0 && Number(a.beds) === Number(subjectFacts.beds) &&
+    Number(a.baths) === Number(subjectFacts.baths) && a.sqft > 0 &&
+    Math.abs(a.sqft - subjectFacts.sqft) <= 0.20 * subjectFacts.sqft &&
+    a.distance != null && a.distance <= 1 && !a.widenedArea && a.date &&
+    (nowMs || Date.now()) - Date.parse(a.date) <= 365 * 864e5 ? 1 : 0);
   const typeScore = a => (subjectFacts && subjectFacts.propertyType && a.propertyType === subjectFacts.propertyType ? 1 : 0); /* Phase11 CT condo pool */
-  fresh.sort((x, y) => (y.verified - x.verified) || (typeScore(y) - typeScore(x)) || (specScore(y) - specScore(x)) || ((x.distance == null ? 99 : x.distance) - (y.distance == null ? 99 : y.distance)) || String(y.date || '').localeCompare(String(x.date || '')) || anchorTie(x, y));
-  return fresh.slice(0, 40);
+  fresh.sort((x, y) => (y.verified - x.verified) || (exactScore(y) - exactScore(x)) || (typeScore(y) - typeScore(x)) || (specScore(y) - specScore(x)) || ((x.distance == null ? 99 : x.distance) - (y.distance == null ? 99 : y.distance)) || String(y.date || '').localeCompare(String(x.date || '')) || anchorTie(x, y));
+  return fresh.slice(0, 60); /* Dec25 density2: 40-cap crowded exact pool */
 }
 async function arcgisQuery(url, params, fetchFn, timeoutMs, retryMs) {
   const qs = new URLSearchParams(Object.assign({ f: 'json' }, params)).toString();
@@ -223,6 +244,40 @@ function ncDetailFacts(d, source) {
     appraisedValue: num(d.totalPropertyValue), _factSource: source, retrievedAt: new Date().toISOString().slice(0, 10),
   };
 }
+/* Dec25 blocker1: NCPTS has NO lat/lng — anchors shipped
+   distance:null, exact tier (proven <=1mi) unreachable. NC OneMap
+   parcels carry geometry; parno = '<countyFIPS>_<PIN>' (proven
+   live: 37013_5654-54-8024). Batch LIKE by PIN, centroid
+   haversine subject->anchor. Census fallback in fillExactDistances
+   still covers exact-shape misses. Failure = null, honest. */
+async function ncOneMapDistances(subjectPin, anchors, fetchFn) {
+  const basePin = p => String(p || '').trim().replace(/\.\d+$/, '');
+  const pins = [...new Set([basePin(subjectPin), ...(anchors || []).map(a => basePin(a.apn))]
+    .filter(p => /^\d{4}-\d{2}-\d{4}$/.test(p)))];
+  if (!pins.length || !basePin(subjectPin)) return anchors;
+  const cents = new Map();
+  for (let i = 0; i < pins.length; i += 20) {
+    const where = pins.slice(i, i + 20).map(p => `parno LIKE '%_${p}'`).join(' OR ');
+    const feats = await arcgisQuery('https://services.nconemap.gov/secure/rest/services/NC1Map_Parcels/MapServer/1/query',
+      { where, outFields: 'parno,siteadd,cntyname', returnGeometry: 'true', outSR: '4326', resultRecordCount: '100' },
+      fetchFn, 8000, 0).catch(() => []);
+    for (const f of feats || []) {
+      const pin = String((f.attributes || {}).parno || '').split('_').pop();
+      const c = centroidOf(f.geometry);
+      if (pin && c && !cents.has(pin)) cents.set(pin, c);
+    }
+  }
+  const center = cents.get(basePin(subjectPin));
+  if (!center) return anchors;
+  return (anchors || []).map(a => {
+    if (a.distance != null) return a;
+    const c = cents.get(basePin(a.apn));
+    const d = c ? milesBetween(center, c) : null;
+    return (d != null && d > 0.01)
+      ? Object.assign({}, a, { distance: d, distanceSource: 'NC OneMap parcel centroid haversine', lat: c.lat, lng: c.lon })
+      : a;
+  });
+}
 async function ncEvidence(q, fetchFn) {
   const county = clean(q.county) || NC_CITY_COUNTY[String(q.city || '').toLowerCase().trim()] || null;
   const ps = countyLegal ? countyLegal.parseStreet(q.street) : { num: '', name: [], core: '' };
@@ -243,7 +298,7 @@ async function ncEvidence(q, fetchFn) {
     const altName = streetName.toUpperCase().replace(/\b(1ST|2ND|3RD|4TH|5TH|6TH|7TH|8TH|9TH|10TH)\b/g, m => ORD_WORD[m]);
     let [subjSearch, streetSearch] = await Promise.all([
       ncpts(county, 'SimpleParcelSearch?query=' + encodeURIComponent(q.street) + '&pageIndex=0&pageSize=5', fetchFn),
-      ncpts(county, 'SimpleParcelSearch?query=' + encodeURIComponent(streetName) + '&pageIndex=0&pageSize=30', fetchFn)]);
+      ncpts(county, 'SimpleParcelSearch?query=' + encodeURIComponent(streetName) + '&pageIndex=0&pageSize=100', fetchFn)]);
     const findHit = (sr) => ((sr && sr.results) || []).find(r =>
       countyLegal && countyLegal.exactMatch({ address: r.propertyAddress1, city: q.city, zip: q.zip }, ps, Object.assign({}, q, { zip: '' })));
     let hit = findHit(subjSearch);
@@ -254,7 +309,7 @@ async function ncEvidence(q, fetchFn) {
         const alt2 = await ncpts(county, 'SimpleParcelSearch?query=' + encodeURIComponent(ps.num + ' ' + altName) + '&pageIndex=0&pageSize=10', fetchFn);
         hit = findHit(alt2);
       }
-      const altStreetSearch = await ncpts(county, 'SimpleParcelSearch?query=' + encodeURIComponent(altName) + '&pageIndex=0&pageSize=30', fetchFn);
+      const altStreetSearch = await ncpts(county, 'SimpleParcelSearch?query=' + encodeURIComponent(altName) + '&pageIndex=0&pageSize=100', fetchFn);
       if (altStreetSearch && (altStreetSearch.results || []).length) streetSearch = altStreetSearch;
     }
     let subjectFacts = null;
@@ -262,13 +317,57 @@ async function ncEvidence(q, fetchFn) {
       const detail = await ncpts(county, 'getParcelDetails?ParcelId=' + encodeURIComponent(hit.id), fetchFn);
       subjectFacts = ncDetailFacts(detail, source + ' parcel ' + (hit.formattedPin || hit.id));
     }
+    /* Dec24 dense-market: street page-1 arbitrary in dense ZIPs
+       (Greenville E Third 158 parcels) — take 30 CLOSEST house
+       numbers to subject, deterministic tie by address. */
+    /* Dec24 dense: street search page-1 (100) is arbitrary when the
+       street/county pool exceeds one page (Pitt THIRD total 427) —
+       closest house numbers may sit on page 2. Merge page 2,
+       dedupe by parcel id, then closest-30 decides. */
+    if (streetSearch && streetSearch.totalCount > 100) {
+      const _pg = altName !== streetName.toUpperCase() ? altName : streetName;
+      const _pages = await Promise.all([1, 2].map(pi => ncpts(county,
+        'SimpleParcelSearch?query=' + encodeURIComponent(_pg) +
+        '&pageIndex=' + pi + '&pageSize=100', fetchFn).catch(() => null)));
+      const page2 = { results: _pages.flatMap(x => (x && x.results) || []) }; /* Dec25 density2 pages2-3 */
+      if (page2 && (page2.results || []).length) {
+        const seen = new Set((streetSearch.results || []).map(r => String(r.id)));
+        streetSearch = Object.assign({}, streetSearch, { results:
+          (streetSearch.results || []).concat(page2.results.filter(r => !seen.has(String(r.id)))) });
+      }
+    }
+    const subjNum = parseInt(ps.num, 10) || 0;
     const cands = ((streetSearch && streetSearch.results) || [])
       .filter(r => r.propertyAddress1 && (!hit || String(r.id) !== String(hit.id)))
-      .slice(0, 20);
-    const details = await Promise.all(cands.map(async r => {
-      const detail = await ncpts(county, 'getParcelDetails?ParcelId=' + encodeURIComponent(r.id), fetchFn);
-      return detail ? { hit: r, detail } : null;
-    }));
+      .sort((a,b)=>{const na=parseInt(a.propertyAddress1,10),nb=parseInt(b.propertyAddress1,10);
+        return (Math.abs((isFinite(na)?na:99999)-subjNum)-Math.abs((isFinite(nb)?nb:99999)-subjNum)) ||
+          String(a.propertyAddress1).localeCompare(String(b.propertyAddress1));})
+      .slice(0, 40); /* Dec25 density2 closest-40 (50 timed out NCPTS) */
+    /* Dec 24 density: same-street only starved rural NC (Taylor 0
+       anchors, Big Hill 4 none exact). ZIP search is free NCPTS;
+       widen CANDIDATE generation to same-ZIP parcels — distance
+       (Census fill below) + tier gate still decide exact vs
+       widened, nothing is labeled exact by search scope. */
+    let zipCands = [];
+    if (q.zip) {
+      const zipSearch = await ncpts(county, 'SimpleParcelSearch?query=' + encodeURIComponent(q.zip) + '&pageIndex=0&pageSize=100', fetchFn).catch(() => null);
+      const seenIds = new Set(cands.map(r => String(r.id)));
+      if (hit) seenIds.add(String(hit.id));
+      /* Dense ZIP (Greenville 27858: 19,710 parcels) page-1 is
+         arbitrary citywide — expansion only for small/rural ZIPs
+         where the ZIP pool is a real neighborhood pool. */
+      if (zipSearch && zipSearch.totalCount > 0 && zipSearch.totalCount <= 200)
+        zipCands = (zipSearch.results || [])
+          .filter(r => r.propertyAddress1 && !seenIds.has(String(r.id)))
+          .slice(0, 40);
+    }
+    const details = [];
+    const allCands = cands.concat(zipCands);
+    for (let i = 0; i < allCands.length; i += 15) /* bounded fan-out: 70 parallel details flaked NCPTS subject leg */
+      details.push(...await Promise.all(allCands.slice(i, i + 15).map(async r => {
+        const detail = await ncpts(county, 'getParcelDetails?ParcelId=' + encodeURIComponent(r.id), fetchFn);
+        return detail ? { hit: r, detail } : null;
+      })));
     const anchors = [], seenPkg = new Set();
     /* Dec 23 (Greenville 3rd St): NCPTS street search is fuzzy —
        "3RD" returned Sterling Pointe / Kristin Dr sales and they
@@ -281,9 +380,12 @@ async function ncEvidence(q, fetchFn) {
       .filter(t => !['N','S','E','W','NE','NW','SE','SW','ST','AVE','RD','DR','LN','PL','CT','BLVD','WAY','TER','CIR'].includes(t))
       .map(t => ORD[t] || t).join('');
     const subjStreetKey = (ps.name || []).map(t => ORD[t] || t).join('');
+    const zipIds = new Set(zipCands.map(r => String(r.id)));
     for (const x of details.filter(Boolean)) {
       const { hit: h, detail } = x;
-      if (subjStreetKey && streetKey(detail.locationAddress || h.propertyAddress1) !== subjStreetKey) continue;
+      const sameStreet = !subjStreetKey || streetKey(detail.locationAddress || h.propertyAddress1) === subjStreetKey;
+      if (!sameStreet && !zipIds.has(String(h.id))) continue; /* fuzzy street hits still rejected; ZIP candidates kept, distance decides tier */
+      if (!sameStreet && q.zip && !String(h.propertyAddress2 || '').includes(String(q.zip))) continue;
       const facts = ncDetailFacts(detail, source);
       const price = num(detail.packageSalePrice), date = validSaleDate(detail.packageSaleDate);
       if (!(price >= 10000) || !date) continue;
@@ -299,7 +401,9 @@ async function ncEvidence(q, fetchFn) {
         sourceRef: 'PIN ' + (detail.formattedPin || h.formattedPin || h.id) + (deed.book ? ' deed ' + deed.book + '/' + (deed.page || '') : ''),
         apn: clean(detail.formattedPin) });
     }
-    return { adapter: 'nc-onemap-ncpts', county: county + ' County, NC', source, subjectFacts, anchors };
+    const distAnchors = await ncOneMapDistances(
+      (subjectFacts && subjectFacts.apn) || (hit && hit.formattedPin), anchors, fetchFn).catch(() => anchors);
+    return { adapter: 'nc-onemap-ncpts', county: county + ' County, NC', source, subjectFacts, anchors: distAnchors };
   }
   const subseq = (ps.name && ps.name.length ? ps.name[0] : ps.core);
   const where = `UPPER(siteadd) LIKE '${ps.num} %${subseq}%'`;
@@ -390,7 +494,7 @@ function mergePittNcpts(pitt, fb) {
     subjectFacts.units = Math.max(num(pitt.subjectFacts.units) || 1, num(fb.subjectFacts.units) || 1);
   }
   return Object.assign({}, pitt, { adapter: 'pitt-gis+ncpts-merge', subjectFacts, anchors,
-    reason: 'Pitt GIS anchors thin — NCPTS assessor merged (Deveron flip guard)' });
+    reason: (subjectFacts ? 'Pitt GIS anchors thin — NCPTS assessor merged (Deveron flip guard)' : (pitt.reason || fb.reason || 'subject parcel not found in Pitt County/NCPTS records — identity unverified, Screen never Approved')) });
 }
 /* Pitt County NC: full CAMA + priced sales in county ArcGIS. */
 async function pittEvidence(q, fetchFn) {
@@ -428,12 +532,26 @@ async function pittEvidence(q, fetchFn) {
       if (bm) subjectFacts.baths = +bm[1] + 0.5 * (+(bm[2] || 0)); }
   }
   const anchors = [];
-  const center = subjFeat ? centroidOf(subjFeat.geometry) : null;
+  /* Dec24 Greenville identity: 2207 E 3rd St has NO Pitt/NCPTS
+     parcel (158 E Third parcels, no 22xx) — subject facts stay
+     null honest, but Census-geocoded center still yields real
+     distance anchors instead of same-street-only Screen. */
+  let center = subjFeat ? centroidOf(subjFeat.geometry) : null;
+  if (!center && q.street) center = await censusGeocode(
+    q.street + (q.city ? ', ' + q.city : '') + ', NC' + (q.zip ? ' ' + q.zip : ''), fetchFn).catch(() => null);
   if (center) {
-    const near = await arcgisQuery(base, { where: 'SalesPrice>0',
-      geometry: [center.lon - 0.025, center.lat - 0.02, center.lon + 0.025, center.lat + 0.02].join(','),
+    /* Dec24 dense: envelope 500-row cap is arbitrary order — recent
+       exact-window sales can be crowded out by old sales. Query the
+       current+prior sale years in the same envelope in parallel and
+       merge (finalize dedupes); older pool still supplies Screen. */
+    const _yr = new Date().getFullYear();
+    const _env = { geometry: [center.lon - 0.025, center.lat - 0.02, center.lon + 0.025, center.lat + 0.02].join(','),
       geometryType: 'esriGeometryEnvelope', inSR: '4326', spatialRel: 'esriSpatialRelIntersects',
-      outFields: fields, returnGeometry: 'true', outSR: '4326', resultRecordCount: '200' }, fetchFn);
+      outFields: fields, returnGeometry: 'true', outSR: '4326', resultRecordCount: '1000' };
+    const [nearRecent, nearAll] = await Promise.all([
+      arcgisQuery(base, Object.assign({ where: `SalesPrice>0 AND (SalesMonthYear LIKE '%/${_yr}' OR SalesMonthYear LIKE '%/${_yr - 1}')` }, _env), fetchFn),
+      arcgisQuery(base, Object.assign({ where: 'SalesPrice>0' }, _env), fetchFn)]);
+    const near = nearRecent.concat(nearAll);
     for (const f of near) {
       const r = parse(f.attributes || {});
       const dist = milesBetween(center, centroidOf(f.geometry));
@@ -445,7 +563,8 @@ async function pittEvidence(q, fetchFn) {
         sourceRef: 'parcel ' + (r.apn || r.parcelNum || '') + (r.deedRef ? ' ' + r.deedRef : ''), apn: r.apn, parcelNum: r.parcelNum, legal: r.legal, lotAcres: r.lotAcres });
     }
   }
-  return { adapter: 'pitt-gis', county: 'Pitt County, NC', source, subjectFacts, anchors };
+  return { adapter: 'pitt-gis', county: 'Pitt County, NC', source, subjectFacts, anchors,
+    reason: subjectFacts ? null : 'subject parcel not found in Pitt County/NCPTS records for this exact address — identity unverified, Screen never Approved' };
 }
 async function gisEvidence(q, fetchFn) {
   const key = gisMarketFor(q);
@@ -557,7 +676,7 @@ const STATE_GIS = {
   CO: { source: 'Colorado OIT Public Parcel Composite (44/64 counties, last sale)', sales: true,
     url: 'https://gis.colorado.gov/public/rest/services/Address_and_Parcel/Colorado_Public_Parcels/FeatureServer/0/query',
     f: { addr: 'situsAdd', city: 'sitAddCty', zip: 'sitAddZip', apn: 'parcel_id', owner: 'owner', legal: 'legalDesc', appraised: 'apprValTot', lotAcres: 'landAcres', type: 'landUseDsc', price: 'salePrice', date: 'saleDate' }, priceWhere: '1=1' /* salePrice is STRING in CO layer; numeric WHERE 400s, client filters >5000 */ },
-  FL: { source: 'Florida FDOR statewide cadastral (recent-sale window) + Duval PAO/GIS', sales: true, special: 'fl' },
+  FL: { source: 'Florida FDOR statewide cadastral (recent-sale window) + Duval PAO/GIS + Broward BCPA GIS/recinfo', sales: true, special: 'fl' },
   NY: { source: 'NYS ITS Tax Parcel Centroid Points (all 62 counties, assessed/sqft/year, no sale price statewide)', sales: false,
     url: 'https://nysgeohub.ny.gov/arcgis/rest/services/Parcels/NYS_Tax_Parcel_Centroid_Points/FeatureServer/0/query',
     f: { addr: 'PARCEL_ADDR', zip: 'LOC_ZIP', apn: 'PRINT_KEY', beds: 'NBR_BEDROOMS', baths: 'NBR_FULL_BATHS', sqft: 'SQFT_LIVING', year: 'YR_BLT', appraised: 'FULL_MARKET_VAL', lotAcres: 'ACRES', type: 'PROP_CLASS' } },
@@ -729,12 +848,12 @@ async function stateGisEvidence(st, q, fetchFn, cfgOverride) {
     const cityClause = !zipClause && cfg.f.city && q.city ? ` AND UPPER(${cfg.f.city}) LIKE '${escSql(String(q.city).toUpperCase())}%'` : '';
     if (zipClause || cityClause) {
       let feats2 = await arcgisQuery(usedUrl, { where: `${cfg.priceWhere || cfg.f.price + '>5000'} AND UPPER(${addrField}) LIKE '%${ps.core}%'${zipClause}${cityClause}`,
-        outFields: fields, returnGeometry: 'false', resultRecordCount: '100' }, fetchFn);
+        outFields: fields, returnGeometry: 'false', resultRecordCount: '300' }, fetchFn);
       /* Same-street empty (CO Gaylord not in composite): same-ZIP
          priced sales, distance unknown, tiers label widened. */
       if (!feats2.length)
         feats2 = await arcgisQuery(usedUrl, { where: `${cfg.priceWhere || cfg.f.price + '>5000'}${zipClause}${cityClause}`,
-          outFields: fields, returnGeometry: 'false', resultRecordCount: '500' }, fetchFn);
+          outFields: fields, returnGeometry: 'false', resultRecordCount: '1000' }, fetchFn);
       for (const f of feats2) {
         const r = gisRecord(cfg, f.attributes || {}, q);
         if (!r.address || !(r.price > 5000) || !r.date) continue;
@@ -750,7 +869,7 @@ async function stateGisEvidence(st, q, fetchFn, cfgOverride) {
     const near = await arcgisQuery(usedUrl, { where: cfg.priceWhere || `${cfg.f.price}>5000`,
       geometry: [center.lon - 0.025, center.lat - 0.02, center.lon + 0.025, center.lat + 0.02].join(','),
       geometryType: 'esriGeometryEnvelope', inSR: '4326', spatialRel: 'esriSpatialRelIntersects',
-      outFields: fields, returnGeometry: 'true', outSR: '4326', resultRecordCount: '200' }, fetchFn);
+      outFields: fields, returnGeometry: 'true', outSR: '4326', resultRecordCount: '1000' /* Dec25 nationwide density */ }, fetchFn);
     let nearList = near;
     /* Phase11 CT: condo subject, envelope pool was SFR from next
        town — type-matched expansion (same authoritative type field,
@@ -760,13 +879,13 @@ async function stateGisEvidence(st, q, fetchFn, cfgOverride) {
       const typed = await arcgisQuery(usedUrl, { where: `${cfg.priceWhere || cfg.f.price + '>5000'} AND ${cfg.f.type}='${escSql(subjectFacts.propertyType)}'`,
         geometry: [center.lon - 0.06, center.lat - 0.05, center.lon + 0.06, center.lat + 0.05].join(','),
         geometryType: 'esriGeometryEnvelope', inSR: '4326', spatialRel: 'esriSpatialRelIntersects',
-        outFields: fields, returnGeometry: 'true', outSR: '4326', resultRecordCount: '200' }, fetchFn);
+        outFields: fields, returnGeometry: 'true', outSR: '4326', resultRecordCount: '1000' /* Dec25 nationwide density */ }, fetchFn);
       if (typed.length) nearList = typed.concat(nearList);
     }
     if (!nearList.length) nearList = await arcgisQuery(usedUrl, { where: '1=1',
       geometry: [center.lon - 0.025, center.lat - 0.02, center.lon + 0.025, center.lat + 0.02].join(','),
       geometryType: 'esriGeometryEnvelope', inSR: '4326', spatialRel: 'esriSpatialRelIntersects',
-      outFields: fields, returnGeometry: 'true', outSR: '4326', resultRecordCount: '200' }, fetchFn);
+      outFields: fields, returnGeometry: 'true', outSR: '4326', resultRecordCount: '1000' /* Dec25 nationwide density */ }, fetchFn);
     for (const f of nearList) {
       const r = gisRecord(cfg, f.attributes || {}, q);
       const dist = milesBetween(center, centroidOf(f.geometry));
@@ -780,12 +899,271 @@ async function stateGisEvidence(st, q, fetchFn, cfgOverride) {
   return { adapter: cfg.county ? 'county-gis' : st.toLowerCase() + '-statewide-gis', county: cfg.county || null, source: cfg.source, subjectFacts, anchors,
     reason: cfg.sales ? null : (NON_DISCLOSURE[st] || cfg.source + ' — subject facts filled, no official sale price in statewide layer, Screen') };
 }
+/* ===== Broward County BCPA (Plantation etc, Dec 25, 2026) =====
+   Free official Broward County Property Appraiser GIS
+   (gisweb-adapters.bcpa.net BCPA_EXTERNAL_JAN26) + bcpa.net
+   property record (recinfo). Live-probed Dec 25: layer 16
+   Parcels is folio+geometry only; sales layers 17/18/19
+   (2026/2025/2024) carry folio + SALE_DATE/SALE_AMOUNT/
+   SALE_VER + parcel geometry; table 36 BCPA_INFO carries
+   situs address/use/sqft/units/year by folio; table 37
+   BCPA_SALES carries 2023-2026 sales by folio. No beds/baths
+   in GIS — recinfo Units/Beds/Baths fills them by folio.
+   WAF: AND/OR/IN in a query 403s (probed GET+POST) — every
+   query below is single-predicate + client-side filtering.
+   Joined Sales-Group layers (20/21/22) probed 9-40s/flaky —
+   not used. Gate unchanged; nothing labeled exact here. */
+const BROWARD_CITIES = new Set(['plantation','fort lauderdale','hollywood','pembroke pines',
+  'miramar','coral springs','pompano beach','davie','sunrise','weston','tamarac','margate',
+  'coconut creek','deerfield beach','hallandale beach','dania beach','cooper city','parkland',
+  'lauderdale lakes','lauderhill','oakland park','wilton manors','lighthouse point',
+  'sea ranch lakes','hillsboro beach','lazy lake','pembroke park','west park',
+  'lauderdale-by-the-sea','north lauderdale','southwest ranches']);
+function isBroward(q) {
+  if (!q || String(q.state || '').toUpperCase() !== 'FL') return false;
+  if (String(q.county || '').toLowerCase().includes('broward')) return true;
+  return BROWARD_CITIES.has(String(q.city || '').toLowerCase().trim());
+}
+/* SITUS_CITY is a 2-letter code. Only codes proven against a
+   known record Dec 25 are mapped; unmapped = city omitted,
+   ZIP stands — never a guessed city on an anchor address. */
+const BCPA_CITY = { PL: 'Plantation', PI: 'Pembroke Pines', CS: 'Coral Springs', LH: 'Lauderhill' };
+const BCPA_USE = { '00': 'Vacant land', '01': 'Single Family Residence', '02': 'Manufactured home',
+  '03': 'Multifamily (10+ units)', '04': 'Condominium', '05': 'Cooperative',
+  '08': 'Multifamily (under 10 units)' };
+function bcpaOrdinal(name) {
+  const s = clean(name);
+  if (!s || !/^\d+$/.test(s)) return s;
+  const n = +s, suf = (n % 100 >= 11 && n % 100 <= 13) ? 'TH'
+    : n % 10 === 1 ? 'ST' : n % 10 === 2 ? 'ND' : n % 10 === 3 ? 'RD' : 'TH';
+  return s + suf; /* BCPA writes NW 7 DR; leads write NW 7th Dr */
+}
+function bcpaInfoRecord(a) {
+  const zip5 = String(a.SITUS_ZIP_CODE || '').replace(/\D/g, '').slice(0, 5) || null;
+  const underAir = num(String(a.UNDER_AIR_SQFT || '').replace(/,/g, ''));
+  const adj = num(a.BLDG_ADJ_SQ_FOOTAGE);
+  const use = clean(a.USE_CODE);
+  return { address: [clean(a.SITUS_STREET_NUMBER), clean(a.SITUS_STREET_DIRECTION),
+      bcpaOrdinal(a.SITUS_STREET_NAME), clean(a.SITUS_STREET_TYPE)].filter(Boolean).join(' '),
+    city: BCPA_CITY[clean(a.SITUS_CITY)] || null, zip: zip5, apn: clean(a.FOLIO_NUMBER),
+    owner: clean(a.NAME_LINE_1),
+    sqft: underAir >= 100 ? underAir : (adj >= 100 ? adj : null),
+    sqftBasis: underAir >= 100 ? 'BCPA under-air sqft' : (adj >= 100 ? 'BCPA adjusted building sqft' : null),
+    yearBuilt: num(a.ACTUAL_YEAR_BUILT) >= 1600 ? num(a.ACTUAL_YEAR_BUILT) : null,
+    units: num(a.BLDG_UNITS) > 0 ? num(a.BLDG_UNITS) : null,
+    propertyType: use ? ((BCPA_USE[use] || 'Residential') + ' (BCPA use ' + use + ')') : null,
+    manufactured: use === '02' ? true : null };
+}
+const BCPA_BASE = 'https://gisweb-adapters.bcpa.net/arcgis/rest/services/BCPA_EXTERNAL_JAN26/MapServer';
+const BCPA_INFO_FIELDS = 'FOLIO_NUMBER,SITUS_STREET_NUMBER,SITUS_STREET_DIRECTION,SITUS_STREET_NAME,SITUS_STREET_TYPE,SITUS_CITY,SITUS_ZIP_CODE,USE_CODE,BLDG_ADJ_SQ_FOOTAGE,UNDER_AIR_SQFT,BLDG_UNITS,ACTUAL_YEAR_BUILT,NAME_LINE_1';
+async function browardEvidence(q, fetchFn) {
+  const source = 'Broward County Property Appraiser (BCPA) GIS recorded sales + parcel record';
+  const ps = countyLegal.parseStreet(q.street);
+  /* Subject: single-predicate house-number query on BCPA_INFO
+     (4841 countywide = 124 rows probed), exactMatch decides. */
+  /* Census center in parallel: envelope legs are the long pole
+     (1.4-9.9s probed), starting them after subject+geometry
+     starved recinfo enrichment past the evidence deadline. */
+  const [subjFeats, censusCenter] = await Promise.all([
+    ps.num ? arcgisQuery(BCPA_BASE + '/36/query',
+      { where: `SITUS_STREET_NUMBER='${escSql(ps.num)}'`, outFields: BCPA_INFO_FIELDS,
+        returnGeometry: 'false', orderByFields: 'FOLIO_NUMBER', resultRecordCount: '1000' },
+      fetchFn, 8000, 4000) : Promise.resolve([]),
+    q.street ? censusGeocode(q.street + (q.city ? ', ' + q.city : '') + ', FL' +
+      (q.zip ? ' ' + q.zip : ''), fetchFn).catch(() => null) : Promise.resolve(null)]);
+  const subjCands = subjFeats.map(f => bcpaInfoRecord(f.attributes || {}))
+    .filter(r => countyLegal.exactMatch(r, ps, q));
+  const subj = subjCands[0] || null;
+  let subjectFacts = null, center = null;
+  if (subj) {
+    subjectFacts = { beds: null, baths: null, sqft: subj.sqft, sqftBasis: subj.sqftBasis,
+      yearBuilt: subj.yearBuilt, propertyType: subj.propertyType, manufactured: subj.manufactured,
+      units: subj.units, apn: subj.apn, legal: null, owner: subj.owner, zip: subj.zip,
+      _factSource: source + ' folio ' + (subj.apn || '') +
+        (subjCands.length > 1 ? ' — ' + subjCands.length + ' exact-address folios (units), first by folio' : ''),
+      retrievedAt: new Date().toISOString().slice(0, 10) };
+    center = censusCenter;
+    if (!center) {
+      const geomFeats = await arcgisQuery(BCPA_BASE + '/16/query',
+        { where: `FOLIO='${escSql(subj.apn)}'`, outFields: 'FOLIO',
+          returnGeometry: 'true', outSR: '4326', maxAllowableOffset: '0.0002', geometryPrecision: '5' },
+        fetchFn, 8000, 4000);
+      center = geomFeats.length ? centroidOf(geomFeats[0].geometry) : null;
+    }
+  }
+  if (!center) center = censusCenter;
+  const centerSource = censusCenter && center === censusCenter
+    ? 'Broward County BCPA GIS parcel geometry (subject center US Census geocoder)'
+    : 'Broward County BCPA GIS parcel geometry';
+  /* Sales pool: 1mi envelope on the per-year sales layers
+     (real parcel-geometry distance, NOT widened) in parallel
+     with the subject-section folio-prefix sales table (same-
+     street sales beyond the envelope / older years; distance
+     null there unless the envelope also caught the parcel). */
+  const S = 'SQLGIS02.dbo.BCPA_SALES.';
+  const saleFields = [S + 'FOLIO_NUMBER', S + 'SALE_DATE', S + 'SALE_AMOUNT', S + 'SALE_VER', S + 'SALE_YEAR'].join(',');
+  const yearLayer = { 2026: 17, 2025: 18, 2024: 19 };
+  const yr = new Date().getFullYear();
+  /* Current+prior year only: exact tier is <=12mo, older context
+     comes from the section-prefix sales table below. Each joined
+     layer probed 1.4-9.9s live — bounded 8s, no retry, a timed-out
+     year leaves the other year + prefix pool standing. */
+  const envJobs = center ? [yr, yr - 1].filter(y => yearLayer[y]).map(y =>
+    arcgisQuery(BCPA_BASE + '/' + yearLayer[y] + '/query',
+      { where: '1=1', geometry: [center.lon - 0.017, center.lat - 0.0145, center.lon + 0.017, center.lat + 0.0145].join(','),
+        geometryType: 'esriGeometryEnvelope', inSR: '4326', spatialRel: 'esriSpatialRelIntersects',
+        outFields: saleFields, returnGeometry: 'true', outSR: '4326',
+        maxAllowableOffset: '0.0002', geometryPrecision: '5' },
+      fetchFn, 7000, 0).catch(() => [])) : [];
+  const prefix = subj && subj.apn ? String(subj.apn).slice(0, 6) : null;
+  const prefixJob = prefix ? arcgisQuery(BCPA_BASE + '/37/query',
+    { where: `FOLIO_NUMBER LIKE '${escSql(prefix)}%'`,
+      outFields: 'FOLIO_NUMBER,SALE_DATE,SALE_AMOUNT,SALE_VER,SALE_YEAR',
+      returnGeometry: 'false', orderByFields: 'SALE_DATE DESC', resultRecordCount: '500' },
+    fetchFn, 8000, 4000).catch(() => []) : Promise.resolve([]);
+  const [envResults, prefixFeats] = await Promise.all([Promise.all(envJobs), prefixJob]);
+  const pool = new Map(); /* folio|date|amount -> sale, distance copy wins */
+  const addSale = (folio, dateMs, amountRaw, ver, dist) => {
+    const amount = num(String(amountRaw || '').replace(/[^0-9.]/g, ''));
+    const date = validSaleDate(dateMs);
+    if (!folio || (subj && folio === subj.apn) || !(amount > 5000) || amount > 2000000 || !date) return;
+    if (dist != null && (dist <= 0.01 || dist > 1)) return;
+    const k = folio + '|' + date + '|' + amount;
+    const prev = pool.get(k);
+    if (!prev || (prev.distance == null && dist != null))
+      pool.set(k, { folio, amount, date, saleVer: clean(ver), distance: dist });
+  };
+  for (const feats of envResults) for (const f of feats || []) {
+    const a = f.attributes || {};
+    addSale(clean(a[S + 'FOLIO_NUMBER']), a[S + 'SALE_DATE'], a[S + 'SALE_AMOUNT'], a[S + 'SALE_VER'],
+      center ? milesBetween(center, centroidOf(f.geometry)) : null);
+  }
+  for (const f of prefixFeats || []) {
+    const a = f.attributes || {};
+    addSale(clean(a.FOLIO_NUMBER), a.SALE_DATE, a.SALE_AMOUNT, a.SALE_VER, null);
+  }
+  /* INFO join by section prefix pages (single-predicate LIKE;
+     a section is ~1.9K rows probed, 2-3 pages of 1000). */
+  /* Join only sales that can survive: recent/near envelope rows
+     plus every same-section prefix row (same-street check needs
+     INFO). Pages sequential per prefix, stop on a short page. */
+  const cut18 = Date.now() - 548 * 864e5;
+  const joinPool = [...pool.values()]
+    .sort((x, y) => ((Date.parse(x.date) >= cut18 ? 0 : 1) - (Date.parse(y.date) >= cut18 ? 0 : 1)) ||
+      ((x.distance == null ? 99 : x.distance) - (y.distance == null ? 99 : y.distance)) ||
+      String(y.date).localeCompare(String(x.date)))
+    .slice(0, 200);
+  const joinFolios = new Set(joinPool.map(s => s.folio));
+  const prefixes = [...new Set(joinPool.map(s => String(s.folio).slice(0, 6)))].slice(0, 10);
+  const infoByFolio = new Map();
+  await Promise.all(prefixes.map(async p => {
+    for (const off of [0, 1000, 2000]) {
+      const feats = await arcgisQuery(BCPA_BASE + '/36/query',
+        { where: `FOLIO_NUMBER LIKE '${escSql(p)}%'`,
+          outFields: BCPA_INFO_FIELDS.replace(',NAME_LINE_1', ''),
+          returnGeometry: 'false', orderByFields: 'FOLIO_NUMBER',
+          resultRecordCount: '1000', resultOffset: String(off) },
+        fetchFn, 8000, 0).catch(() => []);
+      for (const f of feats || []) {
+        const r = bcpaInfoRecord(f.attributes || {});
+        if (r.apn && joinFolios.has(r.apn) && !infoByFolio.has(r.apn)) infoByFolio.set(r.apn, r);
+      }
+      if (!feats || feats.length < 1000) break;
+    }
+  }));
+  const anchors = [];
+  for (const s of joinPool) {
+    const r = infoByFolio.get(s.folio);
+    if (!r || !/^\d+\s/.test(r.address)) continue; /* no situs identity = no anchor */
+    /* Prefix-pool sales keep only same-street rows when they
+       carry no proven distance (section-wide context would
+       flood the pool); envelope rows already distance-proven. */
+    if (s.distance == null) {
+      const toks = r.address.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+      const sameStreet = ps.name.every(t => toks.includes(t)) &&
+        (!ps.dir || toks.includes(ps.dir)) && (!ps.suffix || toks.includes(ps.suffix));
+      if (!sameStreet) continue;
+    }
+    anchors.push({ address: r.address + (r.city ? ', ' + r.city : '') + ', FL' + (r.zip ? ' ' + r.zip : ''),
+      amount: s.amount, date: s.date, beds: null, baths: null, sqft: r.sqft, sqftBasis: r.sqftBasis,
+      yearBuilt: r.yearBuilt, propertyType: r.propertyType, manufactured: r.manufactured,
+      units: r.units, distance: s.distance,
+      distanceSource: s.distance != null ? centerSource : null,
+      sold: true, soldStatus: 'recorded sale', source,
+      sourceRef: 'folio ' + s.folio + (s.saleVer ? ' sale-ver ' + s.saleVer : ''),
+      apn: s.folio, saleVer: s.saleVer });
+  }
+  const cut12 = Date.now() - 365 * 864e5;
+  anchors.sort((x, y) => ((Date.parse(x.date) >= cut12 ? 0 : 1) - (Date.parse(y.date) >= cut12 ? 0 : 1)) ||
+    ((x.distance == null ? 99 : x.distance) - (y.distance == null ? 99 : y.distance)) ||
+    String(y.date).localeCompare(String(x.date)) || anchorTie(x, y));
+  return { adapter: 'fl-broward-bcpa', county: 'Broward County, FL', source, subjectFacts,
+    anchors: anchors.slice(0, 200),
+    reason: subjectFacts ? null
+      : 'subject parcel not found in Broward County BCPA records for this exact address — identity unverified, Screen never Approved' };
+}
+/* BCPA property record by folio: Units/Beds/Baths, adjusted
+   building sqft, actual year built, abbreviated legal, use.
+   Folio on the page must match the record's folio — a wrong-
+   parcel record never merges. */
+function parseBcpaRecinfo(html, folio) {
+  const t = stripTags(String(html || '').replace(/<script[\s\S]*?<\/script>/gi, ' '));
+  if (!/Broward County Property Appraiser/i.test(t)) return null;
+  const idm = t.match(/ID #\s*([A-Za-z0-9 ]{12,})/);
+  const pageFolio = idm ? idm[1].replace(/[^A-Za-z0-9]/g, '').slice(0, 12).toUpperCase() : null;
+  const want = String(folio || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  if (!pageFolio || pageFolio !== want) return null; /* condo folios carry letters */
+  const ubb = t.match(/Units\/Beds\/Baths\s+([\d.]+)\/([\d.]+)\/([\d.]+)/);
+  const adj = t.match(/Adj\. Bldg\. S\.F\.\s*\(\s*Card\s*,\s*Sketch\s*\)\s*([\d,]+)/);
+  const yr = t.match(/Eff\.\/Act\. Year Built:\s*(\d{4})\/(\d{4})/);
+  const legal = t.match(/Legal Description\s+(.+?)\s+(?:-->|Owner Alert|The just values|Property Assessment Values)/i); /* page splits 'Abbr eviated' */
+  const addr = t.match(/Property Address\s+(\d+\s+.+?)\s+Property Owner/i);
+  const use = t.match(/\bUse\s+(\d{2})\s*-\s*\d{2}\b/);
+  return { apn: folio, address: addr ? clean(addr[1].replace(/,.*$/, '')) : null,
+    units: ubb && num(ubb[1]) > 0 ? num(ubb[1]) : null,
+    beds: ubb && num(ubb[2]) > 0 ? num(ubb[2]) : null,
+    baths: ubb && num(ubb[3]) > 0 ? num(ubb[3]) : null,
+    sqft: adj ? num(adj[1].replace(/,/g, '')) : null, /* adjusted building area */
+    yearBuilt: yr ? num(yr[2]) : null, /* actual, not effective */
+    legal: legal ? clean(legal[1]) : null,
+    propertyType: use ? ((BCPA_USE[use[1]] || 'Residential') + ' (BCPA use ' + use[1] + ')') : null };
+}
+async function bcpaRecinfoEnrich(records, fetchFn, subjectFacts) {
+  const out = records.slice();
+  const idx = prioritizeEnrichCandidates(out.map((r, i) => [r, i])
+    .filter(([r]) => /^[A-Za-z0-9]{12}$/.test(String(r.apn || '')) &&
+      /Broward County Property Appraiser/.test(String(r.source || ''))), 16, null, subjectFacts);
+  let partial = false;
+  const attempt = async (r, j) => {
+    const html = await fetchText('https://bcpa.net/recinfo.asp?URL_Folio=' +
+      encodeURIComponent(String(r.apn)), null, fetchFn, 3500);
+    const parcel = html ? parseBcpaRecinfo(html, r.apn) : null;
+    if (parcel) out[j] = enrich.enrichRecord(r, parcel,
+      'Broward County Property Appraiser property record (bcpa.net recinfo)', 'apn');
+    return !!parcel;
+  };
+  for (let i = 0; i < idx.length; i += 16) {
+    await Promise.all(idx.slice(i, i + 16).map(async ([r, j]) => {
+      let okP = await attempt(r, j);
+      if (!okP) okP = await attempt(r, j); /* one bounded retry, Duval PAO pattern */
+      if (!okP) partial = true;
+    }));
+  }
+  out._paoPartial = partial;
+  return out;
+}
 /* FL: FDOR statewide recent sales by envelope + Duval GIS street
    last-sale (CAMA_VAL is last sale price, SALESL* its date; $100
    quit-claims excluded by price floor). */
 async function flEvidence(q, fetchFn) {
   const anchors = [];
   const ps = countyLegal.parseStreet(q.street);
+  /* Dec 25 Broward: non-Duval Broward cities (Plantation etc)
+     route to the BCPA adapter — FDOR ZIP fallback below only
+     merges when the BCPA pool is thin (<12), widened labeled. */
+  const broward = (gisMarketFor(q) !== 'duval' && isBroward(q))
+    ? await browardEvidence(q, fetchFn).catch(() => null) : null;
+  if (broward) anchors.push(...(broward.anchors || []));
   const [base, duvalFeats] = await Promise.all([
     gisEvidence(q, fetchFn).catch(() => null),
     gisMarketFor(q) === 'duval' ? arcgisQuery('https://maps.coj.net/coj/rest/services/CityBiz/Parcels/MapServer/0/query',
@@ -814,7 +1192,45 @@ async function flEvidence(q, fetchFn) {
         source: 'Duval County PAO / City of Jacksonville GIS Parcels (last sale price/date)',
         sourceRef: 'RE ' + clean(a.RE), apn: (clean(a.RE) || '').replace(/^(\d{6})\s+(\d{4})$/, '$1-$2') || null });
     }
+    /* Dec24 dense (2224: 21 same-street anchors, 0 exact bed/bath —
+       exact 2/1 sales sit on neighboring streets, never searched).
+       Duval GIS carries LAT/LONG on every parcel: free ~1mi envelope
+       of recent recorded sales with REAL distance, NOT widenedArea,
+       so exact T0/T1 can qualify on proven distance+specs. Pool
+       capped deterministically (non-vacant, newest, nearest) before
+       enrichment; tier gate unchanged, nothing labeled exact here. */
+    if (sc && sc.lat != null && sc.lon != null) {
+      const _yr = new Date().getFullYear();
+      const envFeats = await arcgisQuery('https://maps.coj.net/coj/rest/services/CityBiz/Parcels/MapServer/0/query',
+        { where: `LAT BETWEEN ${sc.lat - 0.0145} AND ${sc.lat + 0.0145} AND LONG BETWEEN ${sc.lon - 0.017} AND ${sc.lon + 0.017} AND CAMA_VAL>5000 AND CAMA_VAL<=2000000 AND SALESLYY>=${_yr - 1}`,
+          outFields: 'RE,STREET_NO,ST_DIR,ST_NAME,ST_TYPE,ZIPCODE,CAMA_VAL,SALESLDD,SALESLMM,SALESLYY,LAT,LONG,DESCPU',
+          orderByFields: 'SALESLYY DESC,SALESLMM DESC',
+          returnGeometry: 'false', resultRecordCount: '500' }, fetchFn);
+      const envRows = [];
+      for (const f of envFeats) {
+        const a = f.attributes || {};
+        const price = num(a.CAMA_VAL);
+        const date = (a.SALESLYY > 1990 && a.SALESLMM >= 1) ? validSaleDate(a.SALESLYY + '-' + String(a.SALESLMM).padStart(2, '0') + '-' + String(a.SALESLDD || 15).padStart(2, '0')) : null;
+        if (!(price > 5000) || price > 2000000 || !date || !a.STREET_NO || !a.LAT) continue;
+        if (subj && String(a.RE) === String(subj.attributes.RE)) continue;
+        const dist = milesBetween(sc, { lat: num(a.LAT), lon: num(a.LONG) });
+        if (dist == null || dist <= 0.01 || dist > 1) continue;
+        const addr = [clean(a.STREET_NO), clean(a.ST_DIR), clean(a.ST_NAME), clean(a.ST_TYPE)].filter(Boolean).join(' ');
+        envRows.push({ address: addr + ', Jacksonville, FL ' + (a.ZIPCODE || q.zip || ''), amount: price, date,
+          beds: null, baths: null, sqft: null, yearBuilt: null, propertyType: clean(a.DESCPU), distance: dist,
+          distanceSource: 'Duval County GIS parcel LAT/LONG',
+          sold: true, soldStatus: 'recorded sale',
+          source: 'Duval County PAO / City of Jacksonville GIS Parcels (last sale price/date, 1mi envelope)',
+          sourceRef: 'RE ' + clean(a.RE), apn: (clean(a.RE) || '').replace(/^(\d{6})\s+(\d{4})$/, '$1-$2') || null });
+      }
+      const _cut12 = Date.now() - 365 * 864e5;
+      envRows.sort((x, y) => ((/vacant/i.test(String(x.propertyType || '')) ? 1 : 0) - (/vacant/i.test(String(y.propertyType || '')) ? 1 : 0)) ||
+        ((Date.parse(x.date) >= _cut12 ? 0 : 1) - (Date.parse(y.date) >= _cut12 ? 0 : 1)) ||
+        (x.distance - y.distance) || String(y.date).localeCompare(String(x.date)) || anchorTie(x, y));
+      anchors.push(...envRows.slice(0, 100));
+    }
   }
+  /* Dec25: FDOR envelope probed, layer >40s timeout live — removed, ZIP fallback below stands. */
   if (anchors.length < 12 && q.zip) {
     /* Dec 23 (1110 Busac): same-street Duval sales = 1 anchor, and
        the FDOR ZIP fallback only ran at ZERO anchors, so a real
@@ -839,6 +1255,11 @@ async function flEvidence(q, fetchFn) {
         apn: clean(a.PARCEL_ID) });
     }
   }
+  if (broward) return { adapter: 'fl-broward-bcpa', county: 'Broward County, FL',
+    source: broward.source + (anchors.some(a => a.widenedArea) ? ' + Florida FDOR statewide cadastral (ZIP widened)' : ''),
+    subjectFacts: broward.subjectFacts || (base ? base.subjectFacts : null), anchors,
+    reason: broward.reason || (anchors.length ? null
+      : 'Broward County BCPA returned no priced nearby sales — Screen') };
   return { adapter: 'fl-fdor-duval', county: base ? base.county : null, source: STATE_GIS.FL.source,
     subjectFacts: base ? base.subjectFacts : null, anchors,
     reason: anchors.length ? null : 'Florida FDOR carries only ~2yr sale window and Duval GIS returned no priced nearby sales — Screen' };
@@ -874,6 +1295,61 @@ async function inEvidence(q, fetchFn) {
         sourceRef: 'SDF ' + r.sdF_ID + ' parcel ' + r.parcelNumber, apn: clean(r.parcelNumber) });
     }
   }
+  /* Dec24 dense (Plainfield: 5 same-street SDF sales total, 0 exact
+     — neighboring-street sales never searched). Marion GIS envelope
+     (~0.55mi) names the real neighboring streets; SDF recent years
+     for the 6 densest, same official disclosure feed. Distance is
+     proven later (GIS parcel match / Census fillExactDistances);
+     widenedArea NOT set, tier gate still decides exact. */
+  if (gisMarketFor(q) === 'marion' && q.zip) {
+    const subjFeats = await arcgisQuery(GIS_MARKETS.marion.url,
+      { where: GIS_MARKETS.marion.where(ps), outFields: GIS_MARKETS.marion.outFields,
+        returnGeometry: 'true', outSR: '4326', resultRecordCount: '10' }, fetchFn).catch(() => []);
+    const subjF = (subjFeats || []).find(f => countyLegal.exactMatch(
+      GIS_MARKETS.marion.parse(f.attributes || {}), ps, q));
+    const center = subjF ? centroidOf(subjF.geometry) : null;
+    if (center) {
+      const envFeats = await arcgisQuery(GIS_MARKETS.marion.url,
+        { where: `ZIPCODE='${escSql(String(q.zip))}'`,
+          geometry: [center.lon - 0.0105, center.lat - 0.008, center.lon + 0.0105, center.lat + 0.008].join(','),
+          geometryType: 'esriGeometryEnvelope', inSR: '4326', spatialRel: 'esriSpatialRelIntersects',
+          outFields: 'STREET_NAME,SUFFIX,ZIPCODE', returnGeometry: 'false',
+          resultRecordCount: '1000' }, fetchFn).catch(() => []);
+      const streetCounts = new Map();
+      for (const f of envFeats || []) {
+        const a = f.attributes || {}, name = clean(a.STREET_NAME), suf = clean(a.SUFFIX);
+        if (!name || name.toUpperCase() === String(ps.name.join(' ')).toUpperCase()) continue;
+        const k = name.toUpperCase() + ' ' + (suf || '');
+        streetCounts.set(k, (streetCounts.get(k) || 0) + 1);
+      }
+      const nearStreets = [...streetCounts.entries()]
+        .sort((x, y) => (y[1] - x[1]) || x[0].localeCompare(y[0])).slice(0, 10).map(x => x[0].trim()); /* Dec25 density2 */
+      const sdfJobs = [];
+      for (const stName of nearStreets) for (const year of [2026, 2025, 2024]) {
+        const body = 'searchProperty=' + encodeURIComponent(JSON.stringify({
+          Year: String(year), County: '49', ParcelNumber: '',
+          ParcelAddress: stName, ZipCode: q.zip,
+          ValidforTrending: 'Selected', PropertyClass: 'Selected' })) + '&draw=1&start=0&length=200';
+        sdfJobs.push(fetchJson('https://gatewaysdf.ifionline.org/api/fileApi/SearchList',
+          { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body },
+          fetchFn, 8000).catch(() => null));
+      }
+      for (const d of await Promise.all(sdfJobs)) {
+        for (const r of (d && d.data) || []) {
+          const price = num(String(r.salesPrice || '').replace(/,/g, ''));
+          const date = validSaleDate(r.saleDate);
+          if (!(price > 5000) || price > 2000000 || !date || seenSdf.has(r.sdF_ID)) continue; /* commercial-corridor multi-parcel sales ($9.95M/$14.3M Minnesota) never house comps */
+          if (num(String(r.avImprovement || '').replace(/,/g, '')) === 0 && String(r.propertyClassCode || '') === '500') continue;
+          seenSdf.add(r.sdF_ID);
+          anchors.push({ address: clean(String(r.parcelAddress || '').replace(/,,/g, ',')) || (q.street + ', IN'),
+            amount: price, date, beds: null, baths: null, sqft: null, yearBuilt: null,
+            propertyType: clean(r.propertyClassCode), distance: null, sold: true, soldStatus: 'recorded sale',
+            source: 'Indiana DLGF Gateway Sales Disclosure (official SDF, neighboring street)',
+            sourceRef: 'SDF ' + r.sdF_ID + ' parcel ' + r.parcelNumber, apn: clean(r.parcelNumber) });
+        }
+      }
+    }
+  }
   anchors.sort(anchorTie); /* Dec24: SDF page order must never decide the set */
   const base = await basePromise;
   return { adapter: 'in-dlgf-sdf', county: base ? base.county : null,
@@ -893,14 +1369,61 @@ async function alEvidence(q, fetchFn) {
     const effZip = parseInt((base && base.subjectFacts && base.subjectFacts.zip) || q.zip, 10) || 0;
     let feats = await arcgisQuery(GIS_MARKETS.jefferson.url,
       { where: `Street_Name LIKE '${ps.core}%' AND ZIP=${effZip}`, outFields: GIS_MARKETS.jefferson.outFields,
-        returnGeometry: 'false', resultRecordCount: '60' }, fetchFn);
+        returnGeometry: 'true', outSR: '4326', resultRecordCount: '60' }, fetchFn);
     if (!feats.length && effZip !== (parseInt(q.zip, 10) || 0)) {
       feats = await arcgisQuery(GIS_MARKETS.jefferson.url,
         { where: `Street_Name LIKE '${ps.core}%' AND ZIP=${parseInt(q.zip,10)||0}`, outFields: GIS_MARKETS.jefferson.outFields,
-          returnGeometry: 'false', resultRecordCount: '60' }, fetchFn);
+          returnGeometry: 'true', outSR: '4326', resultRecordCount: '60' }, fetchFn);
     }
-    const cands = feats.map(f => GIS_MARKETS.jefferson.parse(f.attributes || {}))
-      .filter(r => r.apn && r.address && ps.name.every(t => r.address.toUpperCase().includes(t)) && (!ps.suffix || r.address.toUpperCase().split(/[^A-Z0-9]+/).includes(ps.suffix)) && !countyLegal.exactMatch(r, ps, Object.assign({}, q, { zip: '' }))).slice(0, 14);
+    /* Dec 24 density: parcel geometry was discarded, so every AL
+       anchor carried distance=null and could never enter T0/T1. */
+    let subjFeatAl = feats.find(f => countyLegal.exactMatch(GIS_MARKETS.jefferson.parse(f.attributes || {}), ps, Object.assign({}, q, { zip: '' })));
+    if (!subjFeatAl) { /* 60-row street cap can miss the subject parcel itself */
+      const sf2 = await arcgisQuery(GIS_MARKETS.jefferson.url,
+        { where: `Bldg_Number=${+ps.num} AND Street_Name LIKE '${ps.core}%'`, outFields: GIS_MARKETS.jefferson.outFields,
+          returnGeometry: 'true', outSR: '4326', resultRecordCount: '10' }, fetchFn);
+      subjFeatAl = sf2.find(f => countyLegal.exactMatch(GIS_MARKETS.jefferson.parse(f.attributes || {}), ps, Object.assign({}, q, { zip: '' })));
+    }
+    const alCenter = subjFeatAl ? centroidOf(subjFeatAl.geometry) : null;
+    /* Dec24 dense: candidates were deed-checked in arbitrary GIS
+       order, first 14 only, stopping at 6 anchors — nearest exact
+       sales could sit unchecked while far/stale ones filled the set
+       (521 80th St S priced off 80TH ST N sales 0.76mi away: the
+       opposite directional was never rejected). Now: opposite-
+       directional same-street parcels rejected, ~1mi GIS envelope
+       parcels merged (real geometry distance, not widened), all
+       candidates sorted NEAREST first, deed-check up to 28. */
+    const _oppDir = { N: 'S', S: 'N', E: 'W', W: 'E', NE: 'SW', SW: 'NE', NW: 'SE', SE: 'NW' };
+    const streetCands = feats.map(f => Object.assign(GIS_MARKETS.jefferson.parse(f.attributes || {}),
+        { _dist: alCenter ? milesBetween(alCenter, centroidOf(f.geometry)) : null }))
+      .filter(r => r.apn && r.address && ps.name.every(t => r.address.toUpperCase().includes(t)) &&
+        (!ps.suffix || r.address.toUpperCase().split(/[^A-Z0-9]+/).includes(ps.suffix)) &&
+        !(ps.dir && _oppDir[ps.dir] && r.address.toUpperCase().split(/[^A-Z0-9]+/).includes(_oppDir[ps.dir]) &&
+          !r.address.toUpperCase().split(/[^A-Z0-9]+/).includes(ps.dir)) &&
+        !countyLegal.exactMatch(r, ps, Object.assign({}, q, { zip: '' })));
+    let envCands = [];
+    if (alCenter) {
+      const envFeats = await arcgisQuery(GIS_MARKETS.jefferson.url,
+        { where: '1=1', geometry: [alCenter.lon - 0.017, alCenter.lat - 0.0145, alCenter.lon + 0.017, alCenter.lat + 0.0145].join(','),
+          geometryType: 'esriGeometryEnvelope', inSR: '4326', spatialRel: 'esriSpatialRelIntersects',
+          outFields: GIS_MARKETS.jefferson.outFields, returnGeometry: 'true', outSR: '4326',
+          resultRecordCount: '500' }, fetchFn);
+      envCands = envFeats.map(f => Object.assign(GIS_MARKETS.jefferson.parse(f.attributes || {}),
+          { _dist: milesBetween(alCenter, centroidOf(f.geometry)) }))
+        .filter(r => r.apn && r.address && /^\d+\s/.test(r.address) && r._dist != null &&
+          r._dist > 0.01 && r._dist <= 1 &&
+          !countyLegal.exactMatch(r, ps, Object.assign({}, q, { zip: '' })));
+    }
+    const _seenApn = new Set(), cands = [];
+    for (const r of streetCands.concat(envCands)
+      .sort((x, y) => ((/vacant/i.test(String(x.propertyType || '')) || x.buildings === 0 ? 1 : 0) -
+        (/vacant/i.test(String(y.propertyType || '')) || y.buildings === 0 ? 1 : 0)) ||
+        ((x._dist == null ? 99 : x._dist) - (y._dist == null ? 99 : y._dist)) ||
+        String(x.address).localeCompare(String(y.address)))) {
+      if (_seenApn.has(String(r.apn))) continue;
+      _seenApn.add(String(r.apn)); cands.push(r);
+      if (cands.length >= 36) break; /* Dec25 density2 */
+    }
     for (let i = 0; i < cands.length; i += 14) {
       const batch = await Promise.all(cands.slice(i, i + 14).map(async r => {
         const d = await fetchJson('https://jeffersonexpress.capturecama.com/GetDeedDetail',
@@ -916,11 +1439,13 @@ async function alEvidence(q, fetchFn) {
           amount: num(x.best.SalePrice), date: validSaleDate(x.best.SaleDate), beds: null, baths: null, sqft: null,
           yearBuilt: null, propertyType: x.r.propertyType, subdivision: x.r.subdivision, neighborhood: x.r.neighborhood,
           buildings: x.r.buildings, lotAcres: x.r.lotAcres, legal: x.r.legal,
-          distance: null, sold: true, soldStatus: 'recorded sale',
+          distance: x.r._dist != null ? x.r._dist : null,
+          distanceSource: x.r._dist != null ? 'Jefferson County GIS parcel geometry' : null,
+          sold: true, soldStatus: 'recorded sale',
           source: 'Jefferson County AL CAPture assessor deed record',
           sourceRef: 'parcel ' + x.r.apn + (x.best.InstrNum ? ' instrument ' + x.best.InstrNum : ''), apn: x.r.apn });
       }
-      if (anchors.length >= 6) break;
+      if (anchors.length >= 20) break; /* Dec25 density2 */
     }
   }
   return { adapter: 'al-jefferson-capture', county: base ? base.county : null,
@@ -935,8 +1460,12 @@ async function alEvidence(q, fetchFn) {
    beds/baths/sqft/year/type/lot/subdivision with provenance.
    Free official sources only; conflicts preserved, never merged
    on similarity. Feeds the r8 qualification gate unchanged. */
-async function flEnrich(records, fetchFn) {
-  const apns = [...new Set(records.map(r => String(r.apn || '').replace(/[^0-9]/g, '')).filter(a => a.length >= 6))].slice(0, 40);
+async function flEnrich(records, fetchFn, subjectFacts) {
+  /* Dec24 dense: first-40-in-record-order starved recent/near exact
+     candidates once the 1mi envelope joined the pool. */
+  const ordered = prioritizeEnrichCandidates(records.map((r, i) => [r, i]), records.length, null, subjectFacts)
+    .map(([r]) => r);
+  const apns = [...new Set(ordered.map(r => String(r.apn || '').replace(/[^0-9]/g, '')).filter(a => a.length >= 6))].slice(0, 80);
   if (!apns.length) return records;
   const where = 'CO_NO=26 AND (' + apns.map(a => `PARCEL_ID LIKE '${a}%'`).join(' OR ') + ')';
   const feats = await arcgisQuery('https://services9.arcgis.com/Gh9awoU677aKree0/arcgis/rest/services/Florida_Statewide_Cadastral/FeatureServer/0/query',
@@ -976,7 +1505,7 @@ async function inEnrich(records, q, fetchFn) {
   });
 }
 async function pittEnrich(records, fetchFn) {
-  const nums = [...new Set(records.map(r => String(r.parcelNum || '').trim()).filter(Boolean))].slice(0, 60);
+  const nums = [...new Set(records.map(r => String(r.parcelNum || '').trim()).filter(Boolean))].slice(0, 100);
   if (!nums.length) return records;
   const inList = nums.flatMap(n => [`'${escSql(n)}'`, `'${escSql(String(parseInt(n, 10)))}'`, `'${escSql(String(parseInt(n, 10)).padStart(7, '0'))}'`]).join(','); /* PARCEL_NUM zero-padded 7 */
   const feats = await arcgisQuery('https://gis.pittcountync.gov/gis/rest/services/PittOpenData/Tables/MapServer/13/query',
@@ -1025,17 +1554,28 @@ function stripTags(h) { return String(h || '').replace(/<[^>]+>/g, ' ').replace(
    while old sales got beds/baths. Spend the same cap on the sales
    most likely to qualify first. Ordering only — no gate, formula,
    threshold, or fact changes; unenriched sales remain Screen. */
-function enrichPriority(a, nowMs) {
+function enrichPriority(a, nowMs, subjectFacts) {
   const now = nowMs || Date.now();
   const t = a && a.date ? Date.parse(a.date) : NaN;
   const ageMo = isFinite(t) ? (now - t) / (30.44 * 864e5) : 999;
   const d = a && a.distance != null && isFinite(Number(a.distance)) ? Number(a.distance) : 99;
-  return [ageMo <= 12 ? 0 : ageMo <= 24 ? 1 : 2, d <= 1 ? 0 : d <= 2 ? 1 : 2,
-    isFinite(t) ? -t : 0, d];
+  /* Dec24 dense: recent VACANT sales (2224: 1940/1829/1751 W 44th)
+     ate the PAO cap first and can never verify as house comps;
+     known subject-fit (sqft+-20% / exact bed-bath already on the
+     record) is the exact candidate — spend the cap there first.
+     Ordering only; unenriched/vacant sales stay honest Screen. */
+  const vacant = a && (/vacant|land only/i.test(String(a.propertyType || '')) ||
+    (a.buildings === 0 && !(a.beds > 0) && !(a.sqft > 0))) ? 1 : 0;
+  const sf = subjectFacts || {};
+  const fit = (sf.sqft > 0 && a && a.sqft > 0 && Math.abs(a.sqft - sf.sqft) <= 0.20 * sf.sqft) ||
+    (sf.beds > 0 && a && Number(a.beds) === Number(sf.beds) &&
+     sf.baths > 0 && Number(a.baths) === Number(sf.baths)) ? 0 : 1;
+  return [vacant, ageMo <= 12 ? 0 : ageMo <= 24 ? 1 : 2, fit, d,
+    isFinite(t) ? -t : 0]; /* nearest exact candidate before farther-newer */
 }
-function prioritizeEnrichCandidates(pairs, cap, nowMs) {
+function prioritizeEnrichCandidates(pairs, cap, nowMs, subjectFacts) {
   return pairs.slice().sort((x, y) => {
-    const px = enrichPriority(x[0], nowMs), py = enrichPriority(y[0], nowMs);
+    const px = enrichPriority(x[0], nowMs, subjectFacts), py = enrichPriority(y[0], nowMs, subjectFacts);
     for (let i = 0; i < px.length; i++) if (px[i] !== py[i]) return px[i] - py[i];
     return anchorTie(x[0], y[0]);
   }).slice(0, cap);
@@ -1056,10 +1596,10 @@ function parseDuvalPao(html, apn) {
     buildings: num(grab(/# of Buildings\s+(\d+)/)),
     subdivision: clean(grab(/Subdivision\s+\d+\s+(.+?)\s+Total Area/i)) };
 }
-async function duvalPaoEnrich(records, fetchFn) {
+async function duvalPaoEnrich(records, fetchFn, subjectFacts) {
   const out = records.slice();
   const idx = prioritizeEnrichCandidates(out.map((r, i) => [r, i])
-    .filter(([r]) => String(r.apn || '').replace(/[^0-9]/g, '').length >= 6), 16);
+    .filter(([r]) => String(r.apn || '').replace(/[^0-9]/g, '').length >= 6), 20, null, subjectFacts); /* Dec25 density2 PAO cap (32 partial) */
   /* Dec 23 (2175 Broadway Ave blank race): PAO detail normally
      answers in ~2s, but stragglers hang to the old 8s abort and
      Promise.all held the WHOLE evidence leg hostage — anchors +
@@ -1080,7 +1620,10 @@ async function duvalPaoEnrich(records, fetchFn) {
   for (let i = 0; i < idx.length; i += 16) {
     await Promise.all(idx.slice(i, i + 16).map(async ([r, j]) => {
       let okP = await attempt(r, j);
-      if (!okP && records.length === 1) okP = await attempt(r, j);
+      /* Dec24 dense: one PAO flake dropped the only exact anchor
+         run-to-run (2224 Bullock). One bounded retry for failed
+         records; deadline salvage still bounds the whole leg. */
+      if (!okP) okP = await attempt(r, j);
       if (!okP) partial = true;
     }));
   }
@@ -1090,9 +1633,9 @@ async function duvalPaoEnrich(records, fetchFn) {
 /* Jefferson CAPture building detail by spaced parcel number:
    NumBedrooms/NumBaths/LivingArea/YrBuilt/BldgTypeDesc. Record-year
    CAMA (2026 current); GIS layer itself has no bed/bath. */
-async function jeffersonCaptureEnrich(records, fetchFn) {
+async function jeffersonCaptureEnrich(records, fetchFn, subjectFacts) {
   const out = records.slice();
-  const idx = prioritizeEnrichCandidates(out.map((r, i) => [r, i]).filter(([r]) => r.apn), 16);
+  const idx = prioritizeEnrichCandidates(out.map((r, i) => [r, i]).filter(([r]) => r.apn), 32, null, subjectFacts); /* Dec25 density2 */
   await Promise.all(idx.map(async ([r, j]) => {
     const d = await fetchJson('https://jeffersonexpress.capturecama.com/GetBldgDetail',
       { method: 'POST', headers: { 'Content-Type': 'application/json', 'Referring-Page': 'https://eringcapture.jccal.org/propsearch' },
@@ -1139,13 +1682,18 @@ function parseMarionPrc(buf, apn, parcel7) {
   if (plumb && baths == null && acc) out._bathConflict = 'Marion PRC baths coded 0 full / 0 half on a dwelling — treated missing, never inferred';
   return out;
 }
-async function marionPrcEnrich(records, q, fetchFn) {
+async function marionPrcEnrich(records, q, fetchFn, subjectFacts) {
   /* Resolve 7-digit parcel for each record from Marion GIS (batch,
-     street+ZIP), matched APN-first/address-second via enrich. */
+     street+ZIP), matched APN-first/address-second via enrich.
+     Dec24 dense: neighboring-street anchors never matched a parcel
+     when only the subject street was queried — query every record
+     street core (bounded 12) in the same ZIP. */
   const ps = countyLegal.parseStreet(q.street);
+  const cores = [...new Set([ps.core].concat((records || []).map(r =>
+    countyLegal.parseStreet(String(r.address || '').split(',')[0]).core)).filter(Boolean))].slice(0, 12);
   const feats = await arcgisQuery(GIS_MARKETS.marion.url,
-    { where: `UPPER(STREET_NAME) LIKE '${ps.core}%' AND ZIPCODE='${escSql(String(q.zip || ''))}'`,
-      outFields: GIS_MARKETS.marion.outFields, returnGeometry: 'false', resultRecordCount: '200' }, fetchFn, 6000, 4000); /* Dec24: one retry — 4s no-retry flipped specs/verified run to run */
+    { where: `(${cores.map(c => `UPPER(STREET_NAME) LIKE '${escSql(c)}%'`).join(' OR ')}) AND ZIPCODE='${escSql(String(q.zip || ''))}'`,
+      outFields: GIS_MARKETS.marion.outFields, returnGeometry: 'false', resultRecordCount: '1000' }, fetchFn, 6000, 4000); /* Dec24: one retry — 4s no-retry flipped specs/verified run to run */
   const parcels = feats.map(f => Object.assign({}, GIS_MARKETS.marion.parse(f.attributes || {}), { state: 'IN', county: 'Marion' }));
   const out = records.slice();
   const jobs = [];
@@ -1153,9 +1701,9 @@ async function marionPrcEnrich(records, q, fetchFn) {
     const m = enrich.matchParcel(r, parcels, { state: 'IN', county: 'Marion', city: q.city, zip: q.zip });
     if (m.parcel && m.parcel.parcel7 && !/vacant/i.test(String(m.parcel.propertyType || r.propertyType || ''))) jobs.push([r, j, m]);
   });
-  const prioritizedJobs = prioritizeEnrichCandidates(jobs, 10);
-  for (let i = 0; i < prioritizedJobs.length; i += 10) {
-    await Promise.all(prioritizedJobs.slice(i, i + 10).map(async ([r, j, m]) => {
+  const prioritizedJobs = prioritizeEnrichCandidates(jobs, 16, null, subjectFacts); /* Dec25 density2 */
+  for (let i = 0; i < prioritizedJobs.length; i += 12) {
+    await Promise.all(prioritizedJobs.slice(i, i + 12).map(async ([r, j, m]) => {
       const buf = await fetchBuffer('https://maps.indy.gov/AssessorPropertyCards.Reports.Service/Service.svc/PropertyCard/' + m.parcel.parcel7, fetchFn, 9000);
       const prc = buf ? parseMarionPrc(buf, r.apn, m.parcel.parcel7) : null;
       const parcel = Object.assign({}, m.parcel, prc || {});
@@ -1189,12 +1737,18 @@ async function franklinOhEvidence(q, fetchFn) {
       propertyType: r.propertyType, manufactured: null, units: null, apn: r.apn,
       _factSource: source + ' parcel ' + (r.apn || ''), retrievedAt: new Date().toISOString().slice(0, 10) }; }
   const anchors = [];
-  const center = subjFeat ? centroidOf(subjFeat.geometry) : null;
+  /* Dec24 Greenville identity: 2207 E 3rd St has NO Pitt/NCPTS
+     parcel (158 E Third parcels, no 22xx) — subject facts stay
+     null honest, but Census-geocoded center still yields real
+     distance anchors instead of same-street-only Screen. */
+  let center = subjFeat ? centroidOf(subjFeat.geometry) : null;
+  if (!center && q.street) center = await censusGeocode(
+    q.street + (q.city ? ', ' + q.city : '') + ', NC' + (q.zip ? ' ' + q.zip : ''), fetchFn).catch(() => null);
   if (center) {
     const near = await arcgisQuery(url, { where: 'SALEPRICE>5000',
       geometry: [center.lon - 0.025, center.lat - 0.02, center.lon + 0.025, center.lat + 0.02].join(','),
       geometryType: 'esriGeometryEnvelope', inSR: '4326', spatialRel: 'esriSpatialRelIntersects',
-      outFields: fields, returnGeometry: 'true', outSR: '4326', resultRecordCount: '200' }, fetchFn);
+      outFields: fields, returnGeometry: 'true', outSR: '4326', resultRecordCount: '1000' }, fetchFn);
     for (const f of near) { const r = parse(f.attributes || {});
       const dist = milesBetween(center, centroidOf(f.geometry));
       if (!r.address || dist == null || dist <= 0.01 || dist > 2 || !(r.price > 5000) || !r.date) continue;
@@ -1208,6 +1762,53 @@ async function franklinOhEvidence(q, fetchFn) {
     reason: anchors.length ? null : 'Franklin County CAMA returned no priced nearby sales — Screen' };
 }
 
+/* Dec 24 density: NC/IN (and merged Pitt) anchors carried
+   distance=null, and tierAnchors requires proven distance for
+   T0/T1 — exact bed/bath/sqft sales could NEVER reach Approved
+   no matter how close. Fill distance from the free Census
+   geocoder ONLY for anchors otherwise T1-eligible (exact
+   bed/bath, sqft ±20%, sold ≤12mo, not widened-flagged).
+   Matched address must carry the same house number; failure =
+   distance stays null, Screen honest. Gate unchanged. */
+async function censusGeocode(address, fetchFn) {
+  const url = 'https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?' +
+    new URLSearchParams({ address, benchmark: 'Public_AR_Current', format: 'json' }).toString();
+  const d = await fetchJson(url, null, fetchFn, 3500);
+  const m = d && d.result && (d.result.addressMatches || [])[0];
+  if (!m || !m.coordinates) return null;
+  const wantNum = (String(address).match(/^\s*(\d+)/) || [])[1];
+  const gotNum = (String(m.matchedAddress || '').match(/^\s*(\d+)/) || [])[1];
+  if (!wantNum || wantNum !== gotNum) return null;
+  const lat = num(m.coordinates.y), lon = num(m.coordinates.x);
+  return (lat != null && lon != null) ? { lat, lon } : null;
+}
+async function fillExactDistances(anchors, subjectFacts, q, fetchFn) {
+  const sf0 = subjectFacts || {};
+  /* Dec24 Plainfield: Marion PRC baths coded 0/0 = missing.
+     Mirror engine assumed-1-bath (shown assumed, gate still
+     decides) so exact 3/1 anchors can get proven distance. */
+  const sf = (sf0.beds > 0 && (sf0.baths == null || sf0.baths <= 0))
+    ? Object.assign({}, sf0, { baths: 1, bathsAssumed: true }) : sf0;
+  if (sf.beds == null || sf.baths == null || !(sf.sqft > 0) || !q.street) return anchors;
+  const now = Date.now();
+  const eligible = (anchors || []).filter(a => a && a.distance == null && !a.widenedArea &&
+    Number(a.beds) === Number(sf.beds) && Number(a.baths) === Number(sf.baths) &&
+    a.sqft > 0 && Math.abs(a.sqft - sf.sqft) <= 0.20 * sf.sqft &&
+    a.date && (now - Date.parse(a.date)) <= 365 * 864e5 && (now - Date.parse(a.date)) >= -31 * 864e5)
+    .sort((x, y) => String(y.date).localeCompare(String(x.date)) || anchorTie(x, y)).slice(0, 24);
+  if (!eligible.length) return anchors;
+  const subjAddr = q.street + (q.city ? ', ' + q.city : '') + (q.state ? ', ' + q.state : '') + (q.zip ? ' ' + q.zip : '');
+  const [center, points] = await Promise.all([
+    censusGeocode(subjAddr, fetchFn).catch(() => null),
+    Promise.all(eligible.map(a => censusGeocode(a.address, fetchFn).catch(() => null)))]);
+  if (!center) return anchors;
+  const byAddr = new Map();
+  eligible.forEach((a, i) => { const d = points[i] ? milesBetween(center, points[i]) : null;
+    if (d != null && d > 0.01) byAddr.set(a, d); });
+  if (!byAddr.size) return anchors;
+  return anchors.map(a => byAddr.has(a)
+    ? Object.assign({}, a, { distance: byAddr.get(a), distanceSource: 'US Census geocoder (free)' }) : a);
+}
 async function enrichEvidence(r, q, fetchFn, deadlineAt) {
   if (!enrich || !r) return r;
   /* Dec 23 (2175 Broadway Ave blank race): anchor enrichment and
@@ -1231,9 +1832,17 @@ async function enrichEvidence(r, q, fetchFn, deadlineAt) {
   };
   const anchorBranch = (async () => {
     let anchors = r.anchors || [];
-    if (r.adapter === 'fl-fdor-duval') anchors = await duvalPaoEnrich(await flEnrich(anchors, fetchFn), fetchFn);
-    else if (r.adapter === 'in-dlgf-sdf') anchors = await marionPrcEnrich(anchors, q, fetchFn);
-    else if (r.adapter === 'al-jefferson-capture') anchors = await jeffersonCaptureEnrich(stampSameRecord(anchors, r.source), fetchFn);
+    if (r.adapter === 'fl-fdor-duval') anchors = await duvalPaoEnrich(await flEnrich(anchors, fetchFn, r.subjectFacts), fetchFn, r.subjectFacts);
+    else if (r.adapter === 'fl-broward-bcpa') {
+      /* BCPA anchors get recinfo beds/baths by folio; any FDOR
+         ZIP-widened rows merged in keep same-record provenance
+         (flEnrich is Duval CO_NO=26 — never run it on Broward). */
+      anchors = await bcpaRecinfoEnrich(anchors, fetchFn, r.subjectFacts);
+      anchors = anchors.map(a => (a.enrichment || /Broward County Property Appraiser/.test(String(a.source || '')))
+        ? a : stampSameRecord([a], a.source)[0]);
+    }
+    else if (r.adapter === 'in-dlgf-sdf') anchors = await marionPrcEnrich(anchors, q, fetchFn, r.subjectFacts);
+    else if (r.adapter === 'al-jefferson-capture') anchors = await jeffersonCaptureEnrich(stampSameRecord(anchors, r.source), fetchFn, r.subjectFacts);
     else if (r.adapter === 'pitt-gis' || r.adapter === 'pitt-gis+ncpts-merge') anchors = await pittEnrich(anchors, fetchFn);
     else if (anchors.length) anchors = stampSameRecord(anchors, r.source);
     if (anchors && anchors._paoPartial) partial = true;
@@ -1246,9 +1855,19 @@ async function enrichEvidence(r, q, fetchFn, deadlineAt) {
       const arr = await duvalPaoEnrich(await flEnrich([subj], fetchFn), fetchFn);
       if (arr && arr._paoPartial) partial = true;
       subjectFacts = arr[0];
+    } else if (subjectFacts && r.adapter === 'fl-broward-bcpa') {
+      const subj = Object.assign({ address: q.street + (q.city ? ', ' + q.city : '') + ', FL ' + (q.zip || ''),
+        source: r.source }, subjectFacts);
+      const arr = await bcpaRecinfoEnrich([subj], fetchFn);
+      if (arr && arr._paoPartial) partial = true;
+      subjectFacts = arr[0];
     } else if (subjectFacts && r.adapter === 'in-dlgf-sdf') {
       const subj = Object.assign({ address: q.street + (q.city ? ', ' + q.city : '') + ', IN ' + (q.zip || '') }, subjectFacts);
       subjectFacts = (await marionPrcEnrich([subj], q, fetchFn))[0];
+      /* Dec24 Plainfield flip: PRC leg flaked beds/sqft null one
+         run, 3/816 next — one subject retry, specs never invented. */
+      if (!(subjectFacts && subjectFacts.beds > 0 && subjectFacts.sqft > 0))
+        subjectFacts = (await marionPrcEnrich([subj], q, fetchFn))[0];
     } else if (subjectFacts && r.adapter === 'al-jefferson-capture') {
       const subj = Object.assign({ address: q.street + (q.city ? ', ' + q.city : '') + ', AL ' + (q.zip || '') }, subjectFacts);
       subjectFacts = (await jeffersonCaptureEnrich([subj], fetchFn))[0];
@@ -1262,10 +1881,11 @@ async function enrichEvidence(r, q, fetchFn, deadlineAt) {
     }
     return subjectFacts;
   })();
-  const [anchors, subjectFacts] = await Promise.all([
-    bounded(anchorBranch, r.anchors || []),
-    bounded(subjectBranch, r.subjectFacts || null),
-  ]);
+  /* Dec25: subject facts first (own 9s slice) — anchor fan-out was
+     starving subject PAO/PRC into partial/null beds. */
+  const subjectFacts = await bounded(subjectBranch, r.subjectFacts || null);
+  const anchors0 = await bounded(anchorBranch, r.anchors || []);
+  const anchors = await bounded(fillExactDistances(anchors0, subjectFacts, q, fetchFn), anchors0);
   return Object.assign({}, r, { anchors, subjectFacts, enrichmentPartial: partial || undefined });
 }
 
@@ -1338,7 +1958,7 @@ async function evidenceForUncached(query, fetchFn, opts) {
     approvedPath: verified.length >= 3,
     enrichmentPartial: !!r.enrichmentPartial,
     status: (verified.length >= 3
-      ? verified.length + ' county verified recorded-sale anchors — Approved path evidence present (SOLID/readiness gates still decide)'
+      ? verified.length + ' county verified recorded-sale anchors — Approved path evidence present (SOLID/readiness gates still decide)' + (!r.subjectFacts && r.reason ? '; ' + r.reason : '')
       : 'Screen — ' + verified.length + '/3 county verified recorded-sale anchors' + (r.reason ? '; ' + r.reason : '')) +
       (r.enrichmentPartial ? '; enrichment partial (slow county record leg) — specs may fill on a later run' : ''),
     retrievedAt: new Date().toISOString() };
@@ -1354,4 +1974,4 @@ exports.handler = async (event) => {
   catch (e) { return json(200, { found: false, adapter: 'screen', anchors: [], verifiedAnchorCount: 0,
     status: 'Screen — county evidence lookup failed (' + e.message + '), nothing invented' }); }
 };
-module.exports = { mergePittNcpts, unitsFromUseCode, evidenceFor, evidenceCacheKey, anchorTie, verifyAnchor, finalizeAnchors, parseAddress, ADAPTERS, STATES, STATE_GIS, STATE_SCREEN, NON_DISCLOSURE, parseSaleDate, enrichEvidence, flEnrich, inEnrich, pittEnrich, stampSameRecord, parseDuvalPao, duvalPaoEnrich, jeffersonCaptureEnrich, parseMarionPrc, marionPrcEnrich, franklinOhEvidence, COUNTY_GIS, stateGisEvidence, prioritizeEnrichCandidates, handler: exports.handler };
+module.exports = { mergePittNcpts, unitsFromUseCode, evidenceFor, evidenceCacheKey, anchorTie, verifyAnchor, finalizeAnchors, parseAddress, ADAPTERS, STATES, STATE_GIS, STATE_SCREEN, NON_DISCLOSURE, parseSaleDate, enrichEvidence, flEnrich, inEnrich, pittEnrich, stampSameRecord, parseDuvalPao, duvalPaoEnrich, jeffersonCaptureEnrich, parseMarionPrc, marionPrcEnrich, franklinOhEvidence, COUNTY_GIS, stateGisEvidence, prioritizeEnrichCandidates, fillExactDistances, censusGeocode, ncOneMapDistances, milesBetween, centroidOf, isBroward, BROWARD_CITIES, browardEvidence, parseBcpaRecinfo, bcpaRecinfoEnrich, bcpaInfoRecord, handler: exports.handler };
