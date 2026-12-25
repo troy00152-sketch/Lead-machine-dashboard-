@@ -53,6 +53,24 @@ function deterministicRefactor(subject,sales,opts){
     }
     stage=st; if(surviving.length>=3)break;
   }
+  // Dec25 bimodal distress floor (Troy): median outlier filter fails
+  // when pool splits retail vs distress (Ripley $27/$52 vs $166/$175:
+  // median $109, 0.7-1.3x rejects ALL, kept=0, pool kept whole).
+  // If max/min PPSF >2.0, drop below max(0.60*max, $75/sqft SFR floor)
+  // as implied_distress_low_ppsf BEFORE median PPSF.
+  const _ppsfAll=surviving.filter(r=>r.sqft>0&&r.amount>0).map(r=>r.amount/r.sqft);
+  if(_ppsfAll.length>=2){
+    const _mx=Math.max(..._ppsfAll),_mn=Math.min(..._ppsfAll);
+    if(_mn>0&&_mx/_mn>2.0){
+      const _floor=Math.max(0.60*_mx,75),_kept=[];
+      for(const r of surviving){
+        const p=r.sqft>0?r.amount/r.sqft:0;
+        if(p>0&&p<_floor)rejected.push(Object.assign({},r,{rejectReasons:['implied_distress_low_ppsf']}));
+        else _kept.push(r);
+      }
+      if(_kept.length)surviving=_kept;
+    }
+  }
   // Outlier exclusion on PPSF vs median (distress tail + high tail)
   const med0=median(surviving.filter(r=>r.sqft>0).map(r=>r.amount/r.sqft));
   if(med0>0&&surviving.length>=3){

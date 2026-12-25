@@ -3830,7 +3830,20 @@ exports.handler = async (event) => {
       subjectFacts: countyEv.subjectFacts } : null;
     payload.auditTrail = canonicalAuditTrail(subject, det, verified, groundingDropped);
     try { payload.deterministicRefactor = require('./cc-comps-deterministic.js')
-      .deterministicRefactor(subject, verified, { repairs: repairsEff }); } catch (e) { payload.deterministicRefactor = null; }
+      .deterministicRefactor(subject, verified, { repairs: repairsEff });
+      /* Dec25 single-source audit: headline is GROUNDING SCREEN
+         (weightedP40), deterministic is COUNTY DETERMINISTIC
+         (median PPSF) — label both, flag >15% divergence, never
+         silently present two engines as one. Audit only. */
+      if (payload.deterministicRefactor) {
+        const _scr = payload.arv > 0 ? payload.arv : null;
+        const _det = payload.deterministicRefactor.arv > 0 ? payload.deterministicRefactor.arv : null;
+        payload.deterministicRefactor.engineLabels = { headline: 'GROUNDING SCREEN (weightedP40)', deterministic: 'COUNTY DETERMINISTIC (median PPSF)' };
+        payload.deterministicRefactor.headlineArv = _scr;
+        payload.deterministicRefactor.divergencePct = (_scr && _det) ? Math.round(Math.abs(_scr - _det) / _scr * 1000) / 10 : null;
+        payload.deterministicRefactor.divergenceWarning = !!(_scr && _det && Math.abs(_scr - _det) / _scr > 0.15);
+      }
+    } catch (e) { payload.deterministicRefactor = null; }
     attachFactorBreakdowns(payload, subject, verified);
     payload.selectionExplanation = payload.auditTrail.selectionExplanation;
     payload.marketContext = payload.auditTrail.marketContext;
