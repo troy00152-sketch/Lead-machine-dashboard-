@@ -3452,7 +3452,7 @@ exports.handler = async (event) => {
        (16s deadline/17s race), grace+legal now land inside
        ~19.5s total on the main surface (budgetMs 14000, client
        24s); default/large budgets keep Dec 23/24 21s grace. */
-    const evidenceCapMs = budgetMs >= 20000 ? 21000 : 18500;
+    const evidenceCapMs = 21000; /* Dec26 daily: main-surface 18.5s cap blanked Birmingham/Taylor main cards while Conversations (21s) showed Screen trio — one cap every surface, inside 24s client kill */
     const rawEvidencePromise = (countyEvidence && process.env.CC_COUNTY_EVIDENCE_OFF !== '1')
       ? countyEvidence.evidenceFor({ address: subject.address, city: subject.city || '', state: subject.state || '', zip: subject.zip || '', county: subject.county || '' }, null, event, { deadlineMs: 16000 }).catch(() => null)
       : Promise.resolve(null);
@@ -3513,7 +3513,7 @@ exports.handler = async (event) => {
     if (countyEv === EVIDENCE_TIMEOUT) {
       /* Grace-wait the same leg to 21s total (function limit 26s,
          Comps-tab client 24s) — never discard finished evidence. */
-      const graceMs = Math.max(0, (budgetMs >= 20000 ? 21000 : 18500) - (Date.now() - evidenceStart));
+      const graceMs = Math.max(0, 21000 - (Date.now() - evidenceStart)); /* Dec26: same grace main + Conversations */
       countyEv = await Promise.race([rawEvidencePromise,
         new Promise(r => setTimeout(() => r(null), graceMs))]).catch(() => null);
     }
@@ -3580,7 +3580,7 @@ exports.handler = async (event) => {
     const pooledPrior = await anchorPoolGet(event, subject);
     if (pooledPrior.length) verified = mergeAnchorPool([{ best3: verified }, { best3: pooledPrior }])
       .map(a => Object.assign({ exactMatch: true }, a));
-    if (verified.length < 3 && evidenceStart + (budgetMs >= 20000 ? 22500 : 19500) - Date.now() > 4500) verified = verified.concat(await attomSales(subject)); /* Dec25: 4s feed never stacks past total bound */
+    if (verified.length < 3 && evidenceStart + 22500 - Date.now() > 4500) verified = verified.concat(await attomSales(subject)); /* Dec25: 4s feed never stacks past total bound */
     const _seedH=seedHeadline(subject);
     if(_seedH) verified=mergeAnchorPool([{best3:verified},{best3:_seedH.anchors}]).map(a=>Object.assign({exactMatch:true},a));
     let det = deterministicComps(subject, verified, opts.systemArv);
@@ -3601,7 +3601,7 @@ exports.handler = async (event) => {
       /* Cap grounding inside the function budget: a long evidence
          leg (Broadway grace-wait) must not push grounding past
          the 26s limit / 24s client kill. */
-      const groundingDeadline = Math.min(Date.now() + budgetMs, evidenceStart + (budgetMs >= 20000 ? 20000 : 19000)); /* Dec24/25: evidence+grounding inside client 24s + daily bound */
+      const groundingDeadline = Math.min(Date.now() + Math.max(budgetMs, 20000), evidenceStart + 20000); /* Dec26: main budgetMs 14000 must not starve grounding vs Conversations */ /* Dec24/25: evidence+grounding inside client 24s + daily bound */
       let g = await tryGrounding(apiKey, buildPrompt(subject, verified, Object.assign({ grounding: true }, opts)), groundingDeadline, buildShortGroundingPrompt(subject, opts));
       let widened = false;
       if (!g.read || (g.read.best3 || []).length < 3) {
@@ -3636,7 +3636,7 @@ exports.handler = async (event) => {
       }
     }
     const cl = await Promise.race([legalPromise, new Promise(r => setTimeout(() => r(null),
-      Math.max(0, Math.min(6000, evidenceStart + (budgetMs >= 20000 ? 22500 : 19500) - Date.now()))))]); /* r5 + Dec25: legal never stacks past total bound */
+      Math.max(0, Math.min(6000, evidenceStart + 22500 - Date.now()))))]); /* r5 + Dec25: legal never stacks past total bound */
     if (cl && cl.apn && !subject.apn) subject.apn = normApn(cl.apn) || null; /* APN alias keys written below */
     /* ROUND8 OWNED FALLBACK — Gemini credits exhausted / feed capped
        must NEVER blank a found house (fresh Ya Chen + Pauline
@@ -3853,7 +3853,7 @@ exports.handler = async (event) => {
     try { const lc = await listingCacheGet(event, subject); if (lc && lc.listing) payload.listing = lc.listing; } catch (e) {}
     payload.cachedAt = Date.now();
     payload.valuationApproved = valuationApprovedFor(payload); /* r14 canonical flag, fresh only */
-    await attachAiReader(payload, subject, verified, { deadlineMs: evidenceStart + (budgetMs >= 20000 ? 22500 : 19500) }); /* Dec25 AI reader audit, never overrides headline/gate */
+    await attachAiReader(payload, subject, verified, { deadlineMs: evidenceStart + 22500 }); /* Dec25 AI reader audit, never overrides headline/gate */
     payload.anchorPool = det.best3 || [];
     const cacheRes = await compsCacheSet(event, subject, payload);
     if (cacheRes && cacheRes.existing) {

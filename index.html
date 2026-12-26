@@ -12555,6 +12555,16 @@ function geminiListingLineHtml(li){
     + (li.dom != null ? ' · ' + esc(li.dom) + ' DOM' : '') + (li.source ? ' · ' + esc(li.source) : '') + '</div>';
   return '<div id="geminiListingLine" style="color:#e6a200;font-size:13px;margin-top:6px">⚠️ ' + esc(li.label || 'Listing not checked — hand-check before offering') + '</div>';
 }
+function compSyncListingSelect(li){
+  /* Dec26 daily: LISTING STATUS dropdown read "Not checked yet" on
+     all 5 houses while Listing Insights showed LISTED/no-listing —
+     sync the select to the exact leg (never over Troy hand-set). */
+  if(globalThis._compListStatusSource === 'hand') return false;
+  const st = document.getElementById('compListStatus'); if(!st || !li) return false;
+  const v = li.listed === true ? 'active' : (li.status === 'not-found' ? 'not-listed' : '');
+  st.value = v; globalThis._compListStatusSource = v ? 'feed' : '';
+  return true;
+}
 function fireGeminiListingCheck(addr){
   const listingSeq = (typeof geminiPanelSeq !== 'undefined') ? geminiPanelSeq : null;
   const listingState = { addr: addr, li: null };
@@ -12577,6 +12587,7 @@ function fireGeminiListingCheck(addr){
       ['compListStatus','compListAgent','compListPrice','compListDom','compListDate','compListMls'].forEach(id=>{const e=document.getElementById(id); if(e)e.value='';});
       globalThis._compListStatusSource='';
     }
+    if(typeof compSyncListingSelect === 'function') compSyncListingSelect(li); /* Dec26: dropdown = exact leg */
     compApplyListingGate(addr, li); /* r15: promote pending only on not-found */
     if(typeof compMapPanelSig!=='undefined') compMapPanelSig='';
     if(typeof renderCompMap==='function') try{renderCompMap({preserveView:true});}catch(e){}
