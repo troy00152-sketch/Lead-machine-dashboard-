@@ -7501,13 +7501,13 @@ function compScreenTrioHtml(d, dispArv, dispMao, dispLao, repairs){
   if(!d || d.quarantineHold) return compUnapprovedHoldHtml();
   if((typeof compListingBlocked === 'function' && compListingBlocked(d.listing))
       || (typeof compManualListingBlocked === 'function' && compManualListingBlocked())) return compUnapprovedHoldHtml();
-  if(!(+dispArv > 0) || !((d.best3 && d.best3.length) || d.ownedFallback || (typeof compSeedScreen==='function' && compSeedScreen(d, compScreenPayloadAddr || compLoadedAddr, dispArv)))) {
+  if(!(+dispArv > 0) || !((d.best3 && d.best3.length) || d.ownedFallback || (d.headlineReference&&+d.headlineReference.arv>0) || (d.historicalHeadline&&+d.historicalHeadline.arv>0) || (typeof compSeedScreen==='function' && compSeedScreen(d, compScreenPayloadAddr || compLoadedAddr, dispArv)))) {
     /* Dec 23: exact INSUFFICIENT reason (same as Conversations). */
     const why = d.insufficientReason || 'INSUFFICIENT — 0 qualified anchors and no county appraised fallback for this address; no ARV/MAO/LAO until evidence exists.';
     return '<div data-insufficient-reason="1" style="color:#ffcc66;font-weight:800;font-size:13px;margin:8px 0">⚠️ ' + esc(why) + '</div>' + compUnapprovedHoldHtml();
   }
   const money = n => (n != null && Number(n) > 0) ? '$' + Number(n).toLocaleString() : '—';
-  return '<div data-screen-trio="1" style="font-size:15px;margin-top:6px;color:#ffcc66;font-weight:800">Screen ARV (NOT APPROVED) <b>' + money(dispArv) + '</b>'
+  return ((typeof compDeterministicToggleHtml==='function')?compDeterministicToggleHtml(d):'') + '<div data-screen-trio="1" style="font-size:15px;margin-top:6px;color:#ffcc66;font-weight:800">Screen ARV (NOT APPROVED) <b>' + money(dispArv) + '</b>'
     + ' <span style="font-weight:400;font-size:12px">· low confidence · ' + ((d.best3 && d.best3.length) ? d.best3.length + ' anchor(s)' : ((typeof compSeedScreen==='function' && compSeedScreen(d, compScreenPayloadAddr || compLoadedAddr, dispArv)) ? 'seed Screen, evidence unverified' : 'county appraised fallback, 0 anchors')) + ' · not stamped</span></div>'
     + '<div data-screen-trio="1" style="font-size:13px;margin-top:2px">Screen MAO ceiling <b>' + money(dispMao) + '</b> · Screen LAO opening <b>' + money(dispLao) + '</b>'
     + ' <span style="color:var(--muted);font-size:12px">· ' + money(repairs) + ' repairs · do not quote/copy until approved + listing checked</span></div>';
@@ -7523,8 +7523,8 @@ function compScreenMain(){
   if(compScreenPayloadAddr && cur && !(typeof compAddrSameHouse === 'function'
       ? compAddrSameHouse(compScreenPayloadAddr, cur) : compScreenPayloadAddr === cur)) return null;
   if(compListingBlocked(d.listing) || compManualListingBlocked(cur)) return null;
-  const arv = (compCanonicalArv > 0) ? compCanonicalArv : Math.round(+d.arv || 0);
-  if(!(arv > 0) || !((d.best3 && d.best3.length) || d.ownedFallback || (typeof compSeedScreen==='function' && compSeedScreen(d, cur, arv)))) return null;
+  const arv = (compCanonicalArv > 0) ? compCanonicalArv : Math.round(+d.arv || (d.headlineReference&&+d.headlineReference.arv) || (d.historicalHeadline&&+d.historicalHeadline.arv) || 0);
+  if(!(arv > 0) || !((d.best3 && d.best3.length) || d.ownedFallback || (d.headlineReference&&+d.headlineReference.arv>0) || (d.historicalHeadline&&+d.historicalHeadline.arv>0) || (typeof compSeedScreen==='function' && compSeedScreen(d, cur, arv)))) return null;
   const rep = compRepairsValue();
   const mao = Math.round((arv - rep) * compTier(arv));
   return { arv: arv, mao: mao, lao: Math.round(mao * 0.70), repairs: rep, payload: d };
@@ -8054,7 +8054,7 @@ function compAuditRowHtml(r, opts){
 }
 /* Dec25 Troy refactor UI: surviving + rejected toggle */
 function compDeterministicToggleHtml(d){
-  var r=d&&d.deterministicRefactor; if(!r)return '';
+  var r=d&&d.deterministicRefactor; if(!r)return (d&&+d.arv>0)?'<div style="font-size:12px;margin-top:10px">Headline: <b>GROUNDING SCREEN (weightedP40)</b> $'+Number(d.arv).toLocaleString()+' · Audit: <b>COUNTY DETERMINISTIC (median PPSF)</b> — not in cached payload, recompute on next fresh run</div>':'';
   var row=function(x,rej){return '<div style="font-size:12px;padding:4px 0;border-bottom:1px solid rgba(127,127,127,.2)">'+esc(x.address||'')+(x.isInvestorFlip?' [INVESTOR FLIP]':'')+(x.amount?' $'+Number(x.amount).toLocaleString():'')+(rej?' — '+esc((x.reasons||[]).join('; ')):' · '+(x.distance!=null?x.distance+'mi':'')+' · '+(x.pricePerSqft?'$'+x.pricePerSqft+'/sqft':''))+'</div>';};
   var _warn=r.divergenceWarning?'<div style="background:#c0392b;color:#fff;font-weight:800;padding:6px 8px;border-radius:6px;margin-top:10px">⚠ ENGINE DIVERGENCE '+esc(r.divergencePct)+'% — GROUNDING SCREEN (weightedP40) $'+Number(r.headlineArv||0).toLocaleString()+' vs COUNTY DETERMINISTIC (median PPSF) $'+Number(r.arv||0).toLocaleString()+' — manual review, do not quote either as Approved</div>':'<div style="font-size:12px;margin-top:10px">Headline: <b>GROUNDING SCREEN (weightedP40)</b> · Audit: <b>COUNTY DETERMINISTIC (median PPSF)</b></div>';
   return _warn+'<details class="comp-deterministic-toggle" style="margin-top:10px"><summary style="font-weight:800;cursor:pointer">COUNTY DETERMINISTIC (median PPSF) — surviving ('+r.surviving.length+') + rejected ('+r.rejected.length+') · '+esc(r.stageLabel||r.stage)+(r.stage===3?' · LOW CONF — MANUAL REVIEW (365d fallback)':'')+' · confidence '+esc(r.confidence)+(r.maoSpread?' · MAO $'+r.maoSpread.low.toLocaleString()+'–$'+r.maoSpread.high.toLocaleString():'')+'</summary>'

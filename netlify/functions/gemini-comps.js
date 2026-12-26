@@ -3564,6 +3564,7 @@ exports.handler = async (event) => {
       let lockedHit = await lockCachedPayload(event, subject, hit, opts, room);
       try { const lc = await listingCacheGet(event, subject);
         if (lc && lc.listing) lockedHit = Object.assign({}, lockedHit, { listing: lc.listing }); } catch (e) {}
+      if (!lockedHit.deterministicRefactor) { try { const _a=(lockedHit.best3||[]).concat(lockedHit.anchorPool||[]); lockedHit=Object.assign({},lockedHit,{deterministicRefactor:require('./cc-comps-deterministic.js').deterministicRefactor(subject,_a,{repairs})}); if(lockedHit.deterministicRefactor){lockedHit.deterministicRefactor.engineLabels={headline:'GROUNDING SCREEN (weightedP40)',deterministic:'COUNTY DETERMINISTIC (median PPSF)'};lockedHit.deterministicRefactor.headlineArv=lockedHit.arv||null;} } catch(e){} }
       const repC = lockedHit.isLot ? 0 : repairs;
       const mathC = offerMath(lockedHit.arv, repC);
       return json(200, corsHeaders, Object.assign({}, stripValuationApproval(lockedHit), { cached: true, valuationApproved: false, sharedCache: true, repairs: repC, mao: mathC.mao, lao: mathC.lao, spread: mathC.spread, tier: mathC.tier, tierLabel: mathC.tierLabel }));
