@@ -7494,6 +7494,19 @@ function compUnapprovedHoldHtml(){
    low-confidence Screen ARV/MAO/LAO from real anchors SHOWS,
    labeled NOT APPROVED / not stamped / do-not-quote. Stamp,
    copy, offer gates stay approved-only. Listed/zero-anchor: none. */
+/* Dec26 Birmingham/Taylor dash: server Screen payload can carry
+   arv>0 with best3 stripped/empty (freeze/cache/audit shape) —
+   client blanked a computed Screen trio to —/—/—. A server
+   status-ok arv>0 with no insufficientReason IS a Screen read;
+   show it NOT APPROVED. Listed/quarantine/insufficient still hold. */
+function compScreenEvidenceShape(d, arv){
+  if(!d || !(+arv > 0) || d.insufficientReason) return false;
+  return !!((d.best3 && d.best3.length) || (d.anchorPool && d.anchorPool.length)
+    || (d.deterministicRefactor && d.deterministicRefactor.surviving && d.deterministicRefactor.surviving.length)
+    || d.ownedFallback || (d.headlineReference && +d.headlineReference.arv > 0)
+    || (d.historicalHeadline && +d.historicalHeadline.arv > 0) || +d.screenArv > 0
+    || d.status === 'ok');
+}
 function compScreenTrioHtml(d, dispArv, dispMao, dispLao, repairs){
   /* Dec 23: appraised-fallback screen trio (see conversations.html).
      Listed PASS and QUARANTINE houses show NO trio, Screen or
@@ -7501,7 +7514,7 @@ function compScreenTrioHtml(d, dispArv, dispMao, dispLao, repairs){
   if(!d || d.quarantineHold) return compUnapprovedHoldHtml();
   if((typeof compListingBlocked === 'function' && compListingBlocked(d.listing))
       || (typeof compManualListingBlocked === 'function' && compManualListingBlocked())) return compUnapprovedHoldHtml();
-  if(!(+dispArv > 0) || !((d.best3 && d.best3.length) || d.ownedFallback || (d.headlineReference&&+d.headlineReference.arv>0) || (d.historicalHeadline&&+d.historicalHeadline.arv>0) || (typeof compSeedScreen==='function' && compSeedScreen(d, compScreenPayloadAddr || compLoadedAddr, dispArv)))) {
+  if(!(+dispArv > 0) || !(compScreenEvidenceShape(d, dispArv) || (typeof compSeedScreen==='function' && compSeedScreen(d, compScreenPayloadAddr || compLoadedAddr, dispArv)))) {
     /* Dec 23: exact INSUFFICIENT reason (same as Conversations). */
     const why = d.insufficientReason || 'INSUFFICIENT — 0 qualified anchors and no county appraised fallback for this address; no ARV/MAO/LAO until evidence exists.';
     return '<div data-insufficient-reason="1" style="color:#ffcc66;font-weight:800;font-size:13px;margin:8px 0">⚠️ ' + esc(why) + '</div>' + compUnapprovedHoldHtml();
@@ -7523,8 +7536,8 @@ function compScreenMain(){
   if(compScreenPayloadAddr && cur && !(typeof compAddrSameHouse === 'function'
       ? compAddrSameHouse(compScreenPayloadAddr, cur) : compScreenPayloadAddr === cur)) return null;
   if(compListingBlocked(d.listing) || compManualListingBlocked(cur)) return null;
-  const arv = (compCanonicalArv > 0) ? compCanonicalArv : Math.round(+d.arv || (d.headlineReference&&+d.headlineReference.arv) || (d.historicalHeadline&&+d.historicalHeadline.arv) || 0);
-  if(!(arv > 0) || !((d.best3 && d.best3.length) || d.ownedFallback || (d.headlineReference&&+d.headlineReference.arv>0) || (d.historicalHeadline&&+d.historicalHeadline.arv>0) || (typeof compSeedScreen==='function' && compSeedScreen(d, cur, arv)))) return null;
+  const arv = (compCanonicalArv > 0) ? compCanonicalArv : Math.round(+d.arv || +d.screenArv || (d.headlineReference&&+d.headlineReference.arv) || (d.historicalHeadline&&+d.historicalHeadline.arv) || 0);
+  if(!(arv > 0) || !(compScreenEvidenceShape(d, arv) || (typeof compSeedScreen==='function' && compSeedScreen(d, cur, arv)))) return null;
   const rep = compRepairsValue();
   const mao = Math.round((arv - rep) * compTier(arv));
   return { arv: arv, mao: mao, lao: Math.round(mao * 0.70), repairs: rep, payload: d };
@@ -12731,9 +12744,16 @@ async function runGeminiComps(){
            leg doubled the hang (26s function limit x2 + Realie =
            the Dec 18 60s+ blank). A timeout errors plainly + Retry. */
         const askT0 = Date.now();
+        /* Dec26 Taylor/Birmingham dash: first leg can land
+           INSUFFICIENT (evidence timeout) or client-timeout while
+           the county-evidence/comps cache it warmed prices on the
+           second leg (local Taylor run1 insufficient -> run2
+           $218,400). Retry ONCE on insufficient/timeout too —
+           numbers over a fast dash. Still one retry only. */
+        const _needsRetry = d => !(d && +d.arv > 0);
         window._geminiFlight[flightKey] = geminiAsk()
-          .then(d => (d && d.status === 'ok') ? d : (Date.now() - askT0 < 8000 ? geminiAsk() : d))
-          .catch(e => (ccIsTimeoutErr(e) || Date.now() - askT0 >= 8000) ? { status: 'error', error: 'The canonical comp read timed out — comparable sales above still stand. Tap Retry to run it again.' } : geminiAsk())
+          .then(d => _needsRetry(d) ? geminiAsk().then(d2 => (+(d2 && d2.arv) > 0 ? d2 : (d && d.status === 'ok' ? d : d2))).catch(() => d) : d)
+          .catch(e => geminiAsk().catch(() => ({ status: 'error', error: 'The canonical comp read timed out — comparable sales above still stand. Tap Retry to run it again.' })))
           .finally(() => { delete window._geminiFlight[flightKey]; });
       }
       d = await window._geminiFlight[flightKey];

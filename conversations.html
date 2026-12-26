@@ -4117,6 +4117,18 @@ function panelUnapprovedHoldHtml() {
 /* Dec24: Deal & contract fields stay BLANK unapproved (save/contract
    gates read pArv/pMao/pLao) — Screen numbers show as a labeled note
    beside them, never as field values, never saved. */
+/* Dec26 Birmingham/Taylor dash: same rule as index — server
+   status-ok Screen arv>0 (best3 stripped/empty in freeze/cache
+   shape, historical/headline/anchorPool/screenArv) SHOWS labeled
+   NOT APPROVED; listed/quarantine/insufficient still hold. */
+function panelScreenEvidenceShape(d, arv) {
+  if (!d || !(+arv > 0) || d.insufficientReason) return false;
+  return !!((d.best3 && d.best3.length) || (d.anchorPool && d.anchorPool.length)
+    || (d.deterministicRefactor && d.deterministicRefactor.surviving && d.deterministicRefactor.surviving.length)
+    || d.ownedFallback || (d.headlineReference && +d.headlineReference.arv > 0)
+    || (d.historicalHeadline && +d.historicalHeadline.arv > 0) || +d.screenArv > 0
+    || d.status === 'ok');
+}
 function panelScreenDealNoteHtml() {
   try {
     var g = state.panelComps, d = g && g.gemini;
@@ -4124,7 +4136,7 @@ function panelScreenDealNoteHtml() {
     var arv = +d.arv > 0 ? +d.arv : +d.screenArv;
     var mao = d.mao != null ? d.mao : d.screenMao;
     var lao = d.lao != null ? d.lao : d.screenLao;
-    if (!(arv > 0) || d.quarantineHold || !((d.best3 && d.best3.length) || d.ownedFallback || (typeof panelSeedScreen==='function' && panelSeedScreen(g, d, arv)))) return '';
+    if (!(arv > 0) || d.quarantineHold || !(panelScreenEvidenceShape(d, arv) || (typeof panelSeedScreen==='function' && panelSeedScreen(g, d, arv)))) return '';
     var li = g.geminiListing || d.listing;
     if (li && (li.listed === true || li.pass === true)) return '';
     var m = function (n) { return '$' + Number(n).toLocaleString(); };
@@ -4142,10 +4154,15 @@ function panelScreenTrioHtml(g, d) {
      labeled Screen trio for owned-fallback reads too — basis line
      says appraised, never comp-approved. Zero-evidence still holds. */
   if (!d) return panelUnapprovedHoldHtml();
-  var _arv = +d.arv > 0 ? +d.arv : +d.screenArv;
+  var _arv = +d.arv > 0 ? +d.arv : (+d.screenArv > 0 ? +d.screenArv
+    : ((d.historicalHeadline && +d.historicalHeadline.arv) || (d.headlineReference && +d.headlineReference.arv) || 0));
   var _mao = d.mao != null ? d.mao : d.screenMao;
   var _lao = d.lao != null ? d.lao : d.screenLao;
-  if (!d || d.quarantineHold || !(_arv > 0) || !((d.best3 && d.best3.length) || d.ownedFallback || (typeof panelSeedScreen==='function' && panelSeedScreen(g, d, _arv)))) {
+  if ((_mao == null || _lao == null) && _arv > 0 && typeof panelCompsMath === 'function') {
+    var _m = panelCompsMath(_arv, d.repairs != null ? d.repairs : 30000);
+    if (_mao == null) _mao = _m.mao; if (_lao == null) _lao = _m.lao;
+  }
+  if (!d || d.quarantineHold || !(_arv > 0) || !(panelScreenEvidenceShape(d, _arv) || (typeof panelSeedScreen==='function' && panelSeedScreen(g, d, _arv)))) {
     /* Dec 23: exact INSUFFICIENT reason, never generic hold alone. */
     var _why = (d && d.insufficientReason) ||
       'INSUFFICIENT — 0 qualified anchors and no county appraised fallback for this address; no ARV/MAO/LAO until evidence exists.';
@@ -4926,10 +4943,13 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
   /* Dec 12 Carolyn blank: one failed Gemini call rendered blank/manual.
      Retry ONCE automatically (fresh server budget) before any error. */
   return geminiAsk().then(function (d) {
-    if (d && d.status === 'ok') return d;
-    return geminiAsk();
+    /* Dec26: insufficient (arv null) first leg warms county cache;
+       second leg prices (Taylor run1 -> run2). One retry only. */
+    if (d && +d.arv > 0) return d;
+    return geminiAsk().then(function (d2) {
+      return (+(d2 && d2.arv) > 0) ? d2 : (d && d.status === 'ok' ? d : d2);
+    }).catch(function () { return d; });
   }).catch(function (e) {
-    if (e && e.panelTimeout) throw e; /* timeout: exact reason, never a second 30s hang */
     return geminiAsk();
   }).then(function (d) {
     if (d && d.status === 'ok') {
