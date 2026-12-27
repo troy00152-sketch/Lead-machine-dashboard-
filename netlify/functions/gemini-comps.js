@@ -1469,6 +1469,122 @@ async function compsCacheSet(event, subject, payloadIn) {
   }
   return { stored: ok, existing: null };
 }
+
+/* Dec 27 SERVER SCREEN FALLBACK (Troy): ccScreenCacheV1 is browser
+   localStorage — a fresh browser/device has no prior Screen, so
+   Birmingham/Plainfield/Taylor blanked live Dec 27 10:08 AM even
+   though valid Screens existed earlier that day. Last valid Screen
+   now also persists server-side in the SAME cc-comps-cache Blobs
+   store, keyed by canonical normalized address (propertyKeys).
+   Save: arv>0, no LISTED PASS, no quarantine, APN on record
+   (missing-APN identity failures like Greenville 2207 never save,
+   so they can never restore). Restore: only when the live read is
+   empty/insufficient (arv<=0), never over LISTED PASS/quarantine,
+   always sanitized REVIEW — NOT APPROVED + staleFallback + cached
+   date. A fallback record without APN is rejected on read too. */
+function screenFallbackKeys(subject) { return propertyKeys(subject, 'screen-fallback:'); }
+function screenFallbackBlocked(p) {
+  if (!p || typeof p !== 'object') return true;
+  if (p.quarantineHold || p.headlineHeld && p.quarantineHold) return true;
+  if (p.subjectVerification && p.subjectVerification.verdict === 'QUARANTINE') return true;
+  if (typeof listingBlocksApproval === 'function' && listingBlocksApproval(p.listing)) return true;
+  if (p.listing && (p.listing.listed === true || p.listing.pass === true)) return true;
+  return false;
+}
+function screenFallbackRecord(payload) {
+  if (!payload || !(+payload.arv > 0) || payload.insufficientReason) return null;
+  if (screenFallbackBlocked(payload)) return null;
+  const subj = payload.subject || {};
+  const apn = normApn(subj.apn || payload.apn);
+  if (!apn) return null; /* missing-APN identity failure: never save (Greenville) */
+  const math = offerMath(+payload.arv, payload.isLot ? 0 : (num(payload.repairs) != null ? num(payload.repairs) : 30000));
+  if (!(math.mao > 0)) return null;
+  const det = payload.deterministicRefactor || null;
+  const now = Date.now();
+  return { v: 1, engineVersion: ENGINE_VERSION, status: 'ok', deterministic: true,
+    arv: Math.round(+payload.arv), arvLow: payload.arvLow || null, arvHigh: payload.arvHigh || null,
+    mao: math.mao, lao: math.lao, spread: math.spread, tier: math.tier, tierLabel: math.tierLabel,
+    repairs: payload.isLot ? 0 : (num(payload.repairs) != null ? num(payload.repairs) : 30000),
+    isLot: !!payload.isLot, confidence: payload.confidence || 'low',
+    best3: (payload.best3 || []).slice(0, 6), anchorPool: (payload.anchorPool || payload.best3 || []).slice(0, 6),
+    anchorCount: payload.anchorCount != null ? payload.anchorCount : (payload.best3 || []).length,
+    deterministicRefactor: det ? Object.assign({}, det, {
+      surviving: (det.surviving || []).slice(0, 10), rejected: (det.rejected || []).slice(0, 20) }) : null,
+    auditTrail: payload.auditTrail || null,
+    subject: { address: subj.address || null, beds: subj.beds != null ? subj.beds : null,
+      baths: subj.baths != null ? subj.baths : null, sqft: subj.sqft || null,
+      propertyType: subj.propertyType || '', apn: subj.apn || apn,
+      legal: (subj.legal && subj.legal !== 'NOT FOUND') ? subj.legal : null,
+      county: subj.county || null, owner: subj.owner || null },
+    basis: payload.basis || null, cachedAt: now, cachedDate: new Date(now).toISOString(),
+    approved: false, valuationApproved: false, panelStatus: 'REVIEW — NOT APPROVED' };
+}
+async function screenFallbackSet(event, subject, payload) {
+  const rec = screenFallbackRecord(payload);
+  if (!rec) return { stored: false };
+  let ok = false;
+  const store = compsCacheStore(event); /* cc-comps-cache Blobs */
+  for (const k of screenFallbackKeys(subject)) {
+    memCompsCache.set(k, rec);
+    if (store) { try { await store.setJSON(k, rec); ok = true; } catch (e) {} }
+  }
+  return { stored: ok, record: rec };
+}
+async function screenFallbackGet(event, subject) {
+  for (const k of screenFallbackKeys(subject)) {
+    const m = memCompsCache.get(k);
+    if (m && +m.arv > 0 && normApn(m.subject && m.subject.apn) && !screenFallbackBlocked(m)) return m;
+  }
+  const store = compsCacheStore(event); if (!store) return null;
+  for (const k of screenFallbackKeys(subject)) {
+    try { const v = await store.get(k, { type: 'json' });
+      if (v && +v.arv > 0 && normApn(v.subject && v.subject.apn) && !screenFallbackBlocked(v)) {
+        memCompsCache.set(k, v); return v; } } catch (e) {}
+  }
+  return null;
+}
+/* Merge last valid Screen into an empty/insufficient live payload.
+   Current LISTED/quarantine always wins; Greenville (no APN, never
+   saved) has no record and stays withheld. Taylor-style APN leg
+   timeout restores APN/legal from the fallback record itself. */
+async function applyScreenFallback(event, subject, payload, repairsEff) {
+  if (!payload || +payload.arv > 0) return payload;
+  if (screenFallbackBlocked(payload)) return payload;
+  let fb = await screenFallbackGet(event, subject).catch(() => null);
+  if (!fb) { /* seed from a prior valid Screen already in Blobs
+       freeze/same-day cache (pre-fallback builds) — same gates. */
+    const prior = await compsCacheGet(event, subject).catch(() => null);
+    if (prior && +prior.arv > 0) { await screenFallbackSet(event, subject, prior).catch(() => null);
+      fb = await screenFallbackGet(event, subject).catch(() => null); } }
+  if (!fb) return payload;
+  const rep = payload.isLot ? 0 : (repairsEff != null ? repairsEff : fb.repairs);
+  const math = offerMath(fb.arv, rep);
+  if (!(math.mao > 0)) return payload;
+  const out = Object.assign({}, payload, {
+    status: 'ok', arv: fb.arv, arvLow: fb.arvLow, arvHigh: fb.arvHigh,
+    mao: math.mao, lao: math.lao, spread: math.spread, tier: math.tier, tierLabel: math.tierLabel,
+    repairs: rep, best3: (payload.best3 && payload.best3.length) ? payload.best3 : fb.best3,
+    anchorPool: (payload.anchorPool && payload.anchorPool.length) ? payload.anchorPool : fb.anchorPool,
+    anchorCount: fb.anchorCount, deterministicRefactor: payload.deterministicRefactor || fb.deterministicRefactor,
+    auditTrail: payload.auditTrail || fb.auditTrail, confidence: 'low',
+    thin: true, doNotStamp: true, stampable: false, headlineProvenance: null,
+    cached: true, sharedCache: true, staleFallback: true, screenFallback: true,
+    fallbackCachedAt: fb.cachedAt || null, fallbackCachedDate: fb.cachedDate || null,
+    cachedAt: fb.cachedAt || null,
+    approved: false, valuationApproved: false, panelStatus: 'REVIEW — NOT APPROVED' });
+  delete out.insufficientReason; delete out.serverApproved; delete out.underwritingApproved;
+  const subj = Object.assign({}, fb.subject || {}, out.subject || {});
+  if (!normApn(subj.apn)) subj.apn = fb.subject.apn;
+  if (!subj.legal || subj.legal === 'NOT FOUND') subj.legal = fb.subject.legal || subj.legal;
+  if (!(subj.beds > 0) && fb.subject.beds > 0) subj.beds = fb.subject.beds;
+  if (!(subj.baths > 0) && fb.subject.baths > 0) subj.baths = fb.subject.baths;
+  if (!(subj.sqft > 0) && fb.subject.sqft > 0) subj.sqft = fb.subject.sqft;
+  out.subject = subj;
+  out.verify = (out.verify || []).concat(['Server Screen fallback: live read empty/insufficient — last valid Screen from ' +
+    (fb.cachedDate || 'prior run') + ' restored, REVIEW — NOT APPROVED, hand-check before offering.']);
+  return out;
+}
+
 /* Persisted anchor pool (Dec 17 round 3): verified anchors pool
    PER PROPERTY across days, not same-day only — day-to-day anchor
    churn (Brenda $110,900 -> $80K set, Loviette $74,900 -> $153K
@@ -3568,6 +3684,7 @@ exports.handler = async (event) => {
       try { const lc = await listingCacheGet(event, subject);
         if (lc && lc.listing) lockedHit = Object.assign({}, lockedHit, { listing: lc.listing }); } catch (e) {}
       if (!lockedHit.deterministicRefactor) { try { const _a=(lockedHit.best3||[]).concat(lockedHit.anchorPool||[]); lockedHit=Object.assign({},lockedHit,{deterministicRefactor:require('./cc-comps-deterministic.js').deterministicRefactor(subject,_a,{repairs})}); if(lockedHit.deterministicRefactor){lockedHit.deterministicRefactor.engineLabels={headline:'GROUNDING SCREEN (weightedP40)',deterministic:'COUNTY DETERMINISTIC (median PPSF)'};lockedHit.deterministicRefactor.headlineArv=lockedHit.arv||null;} } catch(e){} }
+      await screenFallbackSet(event, subject, lockedHit).catch(() => null); /* Dec27 seed server fallback from valid cached Screen */
       const repC = lockedHit.isLot ? 0 : repairs;
       const mathC = offerMath(lockedHit.arv, repC);
       return json(200, corsHeaders, Object.assign({}, stripValuationApproval(lockedHit), { cached: true, valuationApproved: false, panelStatus: 'REVIEW — NOT APPROVED', sharedCache: true, repairs: repC, mao: mathC.mao, lao: mathC.lao, spread: mathC.spread, tier: mathC.tier, tierLabel: mathC.tierLabel }));
@@ -3774,7 +3891,7 @@ exports.handler = async (event) => {
     const isLot = subject.isLot === true;
     const repairsEff = isLot ? 0 : repairs;
     const math = offerMath(det.arv, repairsEff);
-    const payload = Object.assign({ status: 'ok', mode: det.thin ? 'deterministic-thin' : 'deterministic-anchors',
+    let payload = Object.assign({ status: 'ok', mode: det.thin ? 'deterministic-thin' : 'deterministic-anchors',
       modeLabel: det.headlineHeld ? 'Headline lock — established ARV stands, fresh set screen-only, nothing stamped'
          : det.closeMatchThin ? 'Close-match thin — LOW confidence, selected anchor(s) only (sale verification per audit trail), nothing stamped'
          : det.doNotStamp && det.anchorCount >= 3 ? 'Widened/spec-unproven selected anchors — LOW confidence, screen-only, nothing stamped'
@@ -3859,11 +3976,17 @@ exports.handler = async (event) => {
     payload.panelStatus = (payload.subjectVerification && payload.subjectVerification.verdict !== 'PASS') ? 'REVIEW — NOT APPROVED' : (valuationApprovedFor(payload) ? 'APPROVED' : 'REVIEW — NOT APPROVED'); payload.valuationApproved = valuationApprovedFor(payload); /* r14 canonical flag, fresh only */
     await attachAiReader(payload, subject, verified, { deadlineMs: evidenceStart + 22500 }); /* Dec25 AI reader audit, never overrides headline/gate */
     payload.anchorPool = det.best3 || [];
+    /* Dec27 server fallback: empty/insufficient live read restores
+       last valid Screen from cc-comps-cache Blobs (fresh browser
+       included); valid live Screen saves/refreshes that record. */
+    if (!(payload.arv > 0)) payload = await applyScreenFallback(event, subject, payload, repairsEff);
+    else await screenFallbackSet(event, subject, payload).catch(() => null);
     const cacheRes = await compsCacheSet(event, subject, payload);
     if (cacheRes && cacheRes.existing) {
       /* First same-day result wins — return IT, never the repeat's
          freshly rolled different numbers (Welverly flip root). */
       const hit2 = await lockCachedPayload(event, subject, cacheRes.existing, opts, room);
+      await screenFallbackSet(event, subject, hit2).catch(() => null);
       const rep2 = hit2.isLot ? 0 : repairs;
       const math2 = offerMath(hit2.arv, rep2);
       return json(200, corsHeaders, Object.assign({}, stripValuationApproval(hit2), { cached: true, valuationApproved: false, panelStatus: 'REVIEW — NOT APPROVED', sharedCache: true, repairs: rep2, mao: math2.mao, lao: math2.lao, spread: math2.spread, tier: math2.tier, tierLabel: math2.tierLabel }));
@@ -4001,4 +4124,4 @@ exports.handler = async (event) => {
   return json(200, corsHeaders, payload);
 };
 
-exports._test = { attachAiReader, cleanSubjectAddress, valuationApprovedFor, listingBlocksApproval, stripValuationApproval, anchorTie, effectiveNowMs, stableRowKey, propertyClassOf, compQualification, saleClassification, trustedSaleSource, payloadAnchorsRevalidate, freezePayloadValid, guardRead, verifiedSelectedDistinct, distinctAnchors, attachFactorBreakdowns, canonicalAuditTrail, auditSaleEvidence, compEvidenceClass, compFactorBreakdown, compMissingFactors, compMarketContext, compSelectionExplanation, COMP_EVIDENCE_LABEL, exact3EvidenceComplete, isTroyEditRecord, provenanceClaimTrusted, historicalHeadline, downgradeServedProvenance, ensureCanonicalAudit, auditAddrKey, subjectVerificationFor, priorVerifiedFacts, ENGINE_VERSION, cachePayloadValid, canonicalIdentity, countyForCityZip, COUNTY_BY_ZIP, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, canonicalFreezeKeys, canonicalFreezeGet, freezePayloadValid, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, tryListing, tryListingGrok, grokListingLabel, tierAnchors, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, parseCityState, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { attachAiReader, cleanSubjectAddress, valuationApprovedFor, listingBlocksApproval, stripValuationApproval, anchorTie, effectiveNowMs, stableRowKey, propertyClassOf, compQualification, saleClassification, trustedSaleSource, payloadAnchorsRevalidate, freezePayloadValid, guardRead, verifiedSelectedDistinct, distinctAnchors, attachFactorBreakdowns, canonicalAuditTrail, auditSaleEvidence, compEvidenceClass, compFactorBreakdown, compMissingFactors, compMarketContext, compSelectionExplanation, COMP_EVIDENCE_LABEL, exact3EvidenceComplete, isTroyEditRecord, provenanceClaimTrusted, historicalHeadline, downgradeServedProvenance, ensureCanonicalAudit, auditAddrKey, subjectVerificationFor, priorVerifiedFacts, ENGINE_VERSION, cachePayloadValid, canonicalIdentity, countyForCityZip, COUNTY_BY_ZIP, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, screenFallbackKeys, screenFallbackRecord, screenFallbackSet, screenFallbackGet, applyScreenFallback, screenFallbackBlocked, canonicalFreezeKeys, canonicalFreezeGet, freezePayloadValid, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, tryListing, tryListingGrok, grokListingLabel, tierAnchors, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, parseCityState, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
