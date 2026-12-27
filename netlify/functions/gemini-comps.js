@@ -2733,6 +2733,9 @@ function valuationApprovedFor(p) {
   if (!subjAddr || !/^\d+\b/.test(String(subjAddr).trim())) return false;
   if (!exact3EvidenceComplete(p.best3, subjAddr)) return false;
   if (listingBlocksApproval(p.listing)) return false; /* r15 server-side: known active/pending/contingent/listed never approves */
+  /* Dec27 single source truth: panel REVIEW/withheld can never headline APPROVED (Plantation $515k vs REVIEW). */
+  if (p.subjectVerification && p.subjectVerification.verdict !== 'PASS') return false;
+  if (p.panelStatus && /review|withheld|insufficient|quarantine/i.test(String(p.panelStatus))) return false;
   if (p.isLot) {
     const subj = p.subject || {};
     if (Number(subj.beds) > 0 || Number(subj.baths) > 0) return false;
@@ -2746,7 +2749,7 @@ function valuationApprovedFor(p) {
 function stripValuationApproval(p) {
   if (!p || typeof p !== 'object') return p;
   const out = Object.assign({}, p);
-  delete out.valuationApproved; delete out.serverApproved; delete out.underwritingApproved;
+  delete out.valuationApproved; delete out.serverApproved; delete out.underwritingApproved; if(out.panelStatus==='APPROVED') out.panelStatus='REVIEW — NOT APPROVED';
   return out;
 }
 function deterministicCompsInner(subject, sales, priorArv) {
@@ -3567,7 +3570,7 @@ exports.handler = async (event) => {
       if (!lockedHit.deterministicRefactor) { try { const _a=(lockedHit.best3||[]).concat(lockedHit.anchorPool||[]); lockedHit=Object.assign({},lockedHit,{deterministicRefactor:require('./cc-comps-deterministic.js').deterministicRefactor(subject,_a,{repairs})}); if(lockedHit.deterministicRefactor){lockedHit.deterministicRefactor.engineLabels={headline:'GROUNDING SCREEN (weightedP40)',deterministic:'COUNTY DETERMINISTIC (median PPSF)'};lockedHit.deterministicRefactor.headlineArv=lockedHit.arv||null;} } catch(e){} }
       const repC = lockedHit.isLot ? 0 : repairs;
       const mathC = offerMath(lockedHit.arv, repC);
-      return json(200, corsHeaders, Object.assign({}, stripValuationApproval(lockedHit), { cached: true, valuationApproved: false, sharedCache: true, repairs: repC, mao: mathC.mao, lao: mathC.lao, spread: mathC.spread, tier: mathC.tier, tierLabel: mathC.tierLabel }));
+      return json(200, corsHeaders, Object.assign({}, stripValuationApproval(lockedHit), { cached: true, valuationApproved: false, panelStatus: 'REVIEW — NOT APPROVED', sharedCache: true, repairs: repC, mao: mathC.mao, lao: mathC.lao, spread: mathC.spread, tier: mathC.tier, tierLabel: mathC.tierLabel }));
     }
     /* Troy's only assumed fact: 1 bath when baths ALONE is missing,
        shown assumed — exact screen must not blank on it. */
@@ -3853,7 +3856,7 @@ exports.handler = async (event) => {
     if (histHeadline && !established) payload.historicalHeadline = histHeadline;
     try { const lc = await listingCacheGet(event, subject); if (lc && lc.listing) payload.listing = lc.listing; } catch (e) {}
     payload.cachedAt = Date.now();
-    payload.valuationApproved = valuationApprovedFor(payload); /* r14 canonical flag, fresh only */
+    payload.panelStatus = (payload.subjectVerification && payload.subjectVerification.verdict !== 'PASS') ? 'REVIEW — NOT APPROVED' : (valuationApprovedFor(payload) ? 'APPROVED' : 'REVIEW — NOT APPROVED'); payload.valuationApproved = valuationApprovedFor(payload); /* r14 canonical flag, fresh only */
     await attachAiReader(payload, subject, verified, { deadlineMs: evidenceStart + 22500 }); /* Dec25 AI reader audit, never overrides headline/gate */
     payload.anchorPool = det.best3 || [];
     const cacheRes = await compsCacheSet(event, subject, payload);
@@ -3863,7 +3866,7 @@ exports.handler = async (event) => {
       const hit2 = await lockCachedPayload(event, subject, cacheRes.existing, opts, room);
       const rep2 = hit2.isLot ? 0 : repairs;
       const math2 = offerMath(hit2.arv, rep2);
-      return json(200, corsHeaders, Object.assign({}, stripValuationApproval(hit2), { cached: true, valuationApproved: false, sharedCache: true, repairs: rep2, mao: math2.mao, lao: math2.lao, spread: math2.spread, tier: math2.tier, tierLabel: math2.tierLabel }));
+      return json(200, corsHeaders, Object.assign({}, stripValuationApproval(hit2), { cached: true, valuationApproved: false, panelStatus: 'REVIEW — NOT APPROVED', sharedCache: true, repairs: rep2, mao: math2.mao, lao: math2.lao, spread: math2.spread, tier: math2.tier, tierLabel: math2.tierLabel }));
     }
     return json(200, corsHeaders, payload);
   }
@@ -3989,7 +3992,7 @@ exports.handler = async (event) => {
     note: 'Gemini second read — shown alongside Troy\'s stamped tier MAO/LAO, which stays the system of record. Nothing here overwrites stamped numbers.',
     doNotStamp: noAnchor, noAnchor, sharedCache: true, cached: false,
   };
-  payload.valuationApproved = valuationApprovedFor(payload); /* r14: fed/grounding read is Screen unless evidence bar met */
+  payload.panelStatus = (payload.subjectVerification && payload.subjectVerification.verdict !== 'PASS') ? 'REVIEW — NOT APPROVED' : (valuationApprovedFor(payload) ? 'APPROVED' : 'REVIEW — NOT APPROVED'); payload.valuationApproved = valuationApprovedFor(payload); /* r14: fed/grounding read is Screen unless evidence bar met */
   payload.auditTrail = canonicalAuditTrail(subject, read, sales, dropped);
   attachFactorBreakdowns(payload, subject, sales);
   payload.selectionExplanation = payload.auditTrail.selectionExplanation;
