@@ -11705,7 +11705,7 @@ function renderCompMapPanel(allRows, useSeed){
      selected, NOT legacy manual picks (header 0 vs audit 2/3/1). */
   const _detSurv = (typeof compScreenPayload!=='undefined'&&compScreenPayload&&compScreenPayload.deterministicRefactor&&Array.isArray(compScreenPayload.deterministicRefactor.surviving)) ? compScreenPayload.deterministicRefactor.surviving.length : null;
   const _auditSel = (typeof compAuditTrail!=='undefined'&&compAuditTrail&&compAuditTrail.counts&&compAuditTrail.counts.selected!=null) ? compAuditTrail.counts.selected : null;
-  const _selectedCount = (_detSurv!=null) ? _detSurv : ((_auditSel!=null) ? _auditSel : picked.length);
+  const _selectedCount = (_detSurv!=null && !(_detSurv===0 && _auditSel>0)) ? _detSurv : ((_auditSel!=null) ? _auditSel : picked.length); /* Plainfield: surviving [] is empty, audit selected wins */
   const adj = picked.map(r => (r.adjustedAmount != null && r.adjustedAmount >= 0.5 * r.amount && r.adjustedAmount <= 1.5 * r.amount) ? r.adjustedAmount : r.amount);
   const range = adj.length ? money(Math.min.apply(null, adj)) + ' – ' + money(Math.max.apply(null, adj)) : '—';
   const repairs = (typeof compRepairsValue === 'function') ? compRepairsValue() : 30000;
