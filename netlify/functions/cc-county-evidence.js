@@ -256,16 +256,34 @@ async function ncOneMapDistances(subjectPin, anchors, fetchFn) {
     .filter(p => /^\d{4}-\d{2}-\d{4}$/.test(p)))];
   if (!pins.length || !basePin(subjectPin)) return anchors;
   const cents = new Map();
-  for (let i = 0; i < pins.length; i += 20) {
-    const where = pins.slice(i, i + 20).map(p => `parno LIKE '%_${p}'`).join(' OR ');
-    const feats = await arcgisQuery('https://services.nconemap.gov/secure/rest/services/NC1Map_Parcels/MapServer/1/query',
-      { where, outFields: 'parno,siteadd,cntyname', returnGeometry: 'true', outSR: '4326', resultRecordCount: '100' },
-      fetchFn, 8000, 0).catch(() => []);
-    for (const f of feats || []) {
-      const pin = String((f.attributes || {}).parno || '').split('_').pop();
-      const c = centroidOf(f.geometry);
-      if (pin && c && !cents.has(pin)) cents.set(pin, c);
-    }
+  /* Dec 27 daily: OneMap degraded — each pin batch burned its full
+     8s abort SEQUENTIALLY (2 batches = 16s), pushing Taylor Rd
+     evidence to 25.7s past the handler 21s grace -> whole read
+     discarded, insufficient + APN/legal NOT FOUND, while NCPTS
+     facts/anchors were in hand at 9.7s. Batches are independent:
+     run them parallel so a dead OneMap costs one 8s abort total,
+     never 8s x batches. Same queries/data — healthy path identical. */
+  const batches = [];
+  for (let i = 0; i < pins.length; i += 20) batches.push(pins.slice(i, i + 20));
+  /* Troy Dec 27: "Make sure this never happens again." Hard guard:
+     distance is enrichment ONLY — it can never hold NCPTS facts/
+     anchors/APN/legal hostage. Whole leg capped at 6s; on timeout
+     anchors return unchanged (distance honestly null) and evidence
+     survives inside handler grace regardless of OneMap health. */
+  const batchFeats = await Promise.race([
+    Promise.all(batches.map(batch => {
+      const where = batch.map(p => `parno LIKE '%_${p}'`).join(' OR ');
+      return arcgisQuery('https://services.nconemap.gov/secure/rest/services/NC1Map_Parcels/MapServer/1/query',
+        { where, outFields: 'parno,siteadd,cntyname', returnGeometry: 'true', outSR: '4326', resultRecordCount: '100' },
+        fetchFn, 8000, 0).catch(() => []);
+    })),
+    new Promise(r => setTimeout(() => r(null), 6000)),
+  ]);
+  if (!batchFeats) return anchors;
+  for (const feats of batchFeats) for (const f of feats || []) {
+    const pin = String((f.attributes || {}).parno || '').split('_').pop();
+    const c = centroidOf(f.geometry);
+    if (pin && c && !cents.has(pin)) cents.set(pin, c);
   }
   const center = cents.get(basePin(subjectPin));
   if (!center) return anchors;
