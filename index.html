@@ -7595,15 +7595,41 @@ function compScreenTrioHtml(d, dispArv, dispMao, dispLao, repairs){
    calcComp. Same numbers as lower trio (canonical ARV, tier math),
    NOT APPROVED. Listed/quarantine/zero-anchor/other-house = null.
    Stamp/copy/offer gates never read this. */
+function compScreenAdoptPrior(cur){
+  /* Dec27 surface-match: Comps page can render (audit restored)
+     before the Gemini leg lands compScreenPayload, while Quick
+     Offer Run waits for it — same compScreenMain(), different
+     timing, trio withheld vs numbers. Adopt the prior/server
+     Screen fallback for THIS house at render time so both
+     surfaces read the exact same non-null Screen. Sanitized
+     NOT APPROVED by compScreenPriorGet; never over LISTED PASS,
+     quarantine, or a missing-APN identity record (Greenville:
+     no APN on the prior record = no restore). */
+  if(!cur || compManualListingBlocked(cur)) return null;
+  if(compScreenPayload && compScreenPayload.quarantineHold) return null;
+  if(compScreenPayload && compListingBlocked(compScreenPayload.listing)) return null;
+  const prior = (typeof compScreenPriorGet === 'function') ? compScreenPriorGet(cur) : null;
+  if(!prior || !(+prior.arv > 0)) return null;
+  const apn = prior.subject && prior.subject.apn;
+  if(!apn || String(apn).trim().toUpperCase() === 'NOT FOUND') return null;
+  compScreenPayload = prior; compScreenPayloadAddr = cur;
+  if(typeof compMapPanelSig !== 'undefined') compMapPanelSig = '';
+  return prior;
+}
 function compScreenMain(){
-  const d = compScreenPayload;
-  if(!d || d.quarantineHold) return null;
   const cur = compLoadedAddr || compCurrentHouseAddr();
+  let d = compScreenPayload;
+  if(d && d.quarantineHold) return null;
   if(compScreenPayloadAddr && cur && !(typeof compAddrSameHouse === 'function'
-      ? compAddrSameHouse(compScreenPayloadAddr, cur) : compScreenPayloadAddr === cur)) return null;
-  if(compListingBlocked(d.listing) || compManualListingBlocked(cur)) return null;
-  const arv = (compCanonicalArv > 0) ? compCanonicalArv : Math.round(+d.arv || +d.screenArv || (d.headlineReference&&+d.headlineReference.arv) || (d.historicalHeadline&&+d.historicalHeadline.arv) || 0);
-  if(!(arv > 0) || !(compScreenEvidenceShape(d, arv) || (typeof compSeedScreen==='function' && compSeedScreen(d, cur, arv)))) return null;
+      ? compAddrSameHouse(compScreenPayloadAddr, cur) : compScreenPayloadAddr === cur)) d = null;
+  if(d && (compListingBlocked(d.listing) || compManualListingBlocked(cur))) return null;
+  let arv = d ? ((compCanonicalArv > 0 && compScreenPayloadAddr && cur && ((typeof compAddrSameHouse === 'function') ? compAddrSameHouse(compScreenPayloadAddr, cur) : compScreenPayloadAddr === cur)) ? compCanonicalArv : Math.round(+d.arv || +d.screenArv || (d.headlineReference&&+d.headlineReference.arv) || (d.historicalHeadline&&+d.historicalHeadline.arv) || 0)) : 0;
+  if(!d || !(arv > 0) || !(compScreenEvidenceShape(d, arv) || (typeof compSeedScreen==='function' && compSeedScreen(d, cur, arv)))){
+    const prior = (typeof compScreenAdoptPrior === 'function') ? compScreenAdoptPrior(cur) : null;
+    if(!prior) return null;
+    d = prior; arv = Math.round(+d.arv || +d.screenArv || 0);
+    if(!(arv > 0) || !(compScreenEvidenceShape(d, arv) || (typeof compSeedScreen==='function' && compSeedScreen(d, cur, arv)))) return null;
+  }
   const rep = compRepairsValue();
   const mao = Math.round((arv - rep) * compTier(arv));
   return { arv: arv, mao: mao, lao: Math.round(mao * 0.70), repairs: rep, payload: d };
