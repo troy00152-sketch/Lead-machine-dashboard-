@@ -4017,7 +4017,10 @@ var assistRunSeq = 0;
 var panelApprovedState = null; /* {addr, arv} | null */
 var PANEL_UNAPPROVED_HOLD = 'Valuation not approved \u2014 ARV/MAO/LAO withheld until server approval and listing check.';
 function panelPayloadApproved(d) {
-  return !!(d && (d.valuationApproved === true || d.serverApproved === true || d.underwritingApproved === true));
+  if (!d || !(d.valuationApproved === true || d.serverApproved === true || d.underwritingApproved === true)) return false;
+  if (d.subjectVerification && d.subjectVerification.verdict !== 'PASS') return false;
+  if (d.panelStatus && /review|withheld|insufficient|quarantine/i.test(String(d.panelStatus))) return false;
+  return true;
 }
 function panelListingResolved(g) {
   var li = g && g.geminiListing;
@@ -4708,7 +4711,7 @@ function panelGeminiCacheGet(addr, repairs){
 }
 function panelGeminiCacheSet(addr, repairs, d, fallback){
   if(!d || d.status !== 'ok' || !(+d.arv > 0) || d.stampable !== true) return; /* P0 withheld/thin/pool never caches (Ya Chen) */
-  if(!panelPayloadApproved(d)) { panelGeminiCacheEvict(addr); return; } /* r15: unapproved trio never caches; stale cache evicted */
+  if(!panelPayloadApproved(d)) { try{localStorage.setItem('ccScreenCacheV1:'+String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,'-'),JSON.stringify({ts:Date.now(),d:Object.assign({},d,{valuationApproved:false,panelStatus:'REVIEW — NOT APPROVED',screenCached:true})}));}catch(e){} return; } /* Dec27 Screen caches NOT APPROVED, no evict */
   if (typeof panelGeminiPayloadEvidenceOk === 'function' && !panelGeminiPayloadEvidenceOk(addr, d)) return; /* B2 unverified stampable never caches */
   try{
     var k = panelGeminiCacheKeyV2(addr, repairs);

@@ -7326,7 +7326,25 @@ let compScreenPayloadAddr = ''; /* Dec24 main-cards: payload is house-bound, nev
 globalThis._compListStatusSource = ''; /* Dec24 630cbb4: hand|lead|restore|feed — stale lead/restore PASS never blanks Screen vs Conversations */
 const COMP_UNAPPROVED_HOLD = 'Valuation not approved — ARV/MAO/LAO withheld until server approval and listing check.';
 function compPayloadServerApproved(d){
-  return !!(d && (d.valuationApproved === true || d.serverApproved === true || d.underwritingApproved === true));
+  if(!d || !(d.valuationApproved === true || d.serverApproved === true || d.underwritingApproved === true)) return false;
+  /* Dec27: headline NEVER APPROVED when panel REVIEW/withheld */
+  if(d.subjectVerification && d.subjectVerification.verdict !== 'PASS') return false;
+  if(d.panelStatus && /review|withheld|insufficient|quarantine/i.test(String(d.panelStatus))) return false;
+  if(typeof compSubjectVerification !== 'undefined' && compSubjectVerification && compSubjectVerification.verdict !== 'PASS') return false;
+  return true;
+}
+/* Dec27 Screen cache: valid Screen (NOT APPROVED) survives repeat load;
+   empty/insufficient/timeout never replaces it. Listed/quarantine excluded. */
+function compScreenCacheKey(addr){ return 'ccScreenCacheV1:' + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,'-'); }
+function compScreenCacheSet(addr,d){
+  try{ if(!addr||!d||!(+d.arv>0)||d.insufficientReason||d.quarantineHold||compListingBlocked(d.listing)) return;
+    localStorage.setItem(compScreenCacheKey(addr), JSON.stringify({ts:Date.now(),d:Object.assign({},d,{valuationApproved:false,serverApproved:false,panelStatus:'REVIEW — NOT APPROVED',screenCached:true})}));
+  }catch(e){}
+}
+function compScreenCacheGet(addr){
+  try{ const c=JSON.parse(localStorage.getItem(compScreenCacheKey(addr))||'null');
+    if(!c||!c.d||!(+c.d.arv>0)||Date.now()-c.ts>24*60*60*1000) return null; return c.d;
+  }catch(e){ return null; }
 }
 /* r15 LISTING GATE (index): approved trio displays ONLY after the
    listing check resolves not-found for THIS address. Active/pending/
@@ -11667,7 +11685,7 @@ function renderCompMapPanel(allRows, useSeed){
     + '<div style="font-size:13px;color:#c7dcf5">' + esc(_approvedPanel ? (((typeof compScreenDisclosure === 'function') && compScreenDisclosure()) ? compScreenDisclosure() : 'Value / ARV') : (_scrP ? 'Screen ARV (NOT APPROVED)' : COMP_UNAPPROVED_HOLD)) + (_approvedPanel ? ': <b style="color:#fff">' + money(arv) + '</b>' : (_scrP ? ': <b style="color:#ffcc66">' + money(_scrP.arv) + '</b>' : ''))
     + ' · ' + (sBeds != null ? sBeds : '—') + 'bd / ' + (sBaths != null ? sBaths : '—') + 'ba'
     + (sSqft ? ' · ' + Number(sSqft).toLocaleString() + ' sqft' : '')
-    + '<br>Underwriting: ' + (compPassStatus() ? '⛔ PASS — listed, reference only' : (!_approvedPanel ? (_scrP ? 'Screen MAO ' + money(_scrP.mao) + ' · Screen LAO ' + money(_scrP.lao) + ' (NOT APPROVED, do not quote/copy)' : COMP_UNAPPROVED_HOLD) : (canonical > 0 ? (panelSolid ? (((typeof compScreenDisclosure === 'function') && compScreenDisclosure()) ? compScreenDisclosure() + ' · SOLID (comp quality only) — Not Approved, gate PASS' : 'canonical ARV stands — SOLID, gate PASS') : ((typeof compSubjectVerification!=='undefined'&&compSubjectVerification&&compSubjectVerification.verdict&&compSubjectVerification.verdict!=='PASS') ? 'subject verification '+compSubjectVerification.verdict+' — screen only, not approved' : 'canonical screen ARV — REVIEW, not approved')) : (picked.length >= 3 ? 'your picks drive the math' : 'need 3 selected comps or canonical ARV'))))
+    + '<br>Underwriting: ' + (compPassStatus() ? '⛔ PASS — listed, reference only' : (!_approvedPanel ? (_scrP ? 'Screen MAO ' + money(_scrP.mao) + ' · Screen LAO ' + money(_scrP.lao) + ' (NOT APPROVED, do not quote/copy)' : COMP_UNAPPROVED_HOLD) : (canonical > 0 ? (panelSolid ? (((typeof compScreenDisclosure === 'function') && compScreenDisclosure()) ? compScreenDisclosure() + ' · SOLID (comp quality only) — Not Approved, gate PASS' : 'canonical ARV stands — SOLID, gate PASS') : ((typeof compSubjectVerification!=='undefined'&&compSubjectVerification&&compSubjectVerification.verdict&&compSubjectVerification.verdict!=='PASS') ? 'subject verification '+compSubjectVerification.verdict+' — screen only, not approved' : 'APPROVED — canonical ARV stands')) : (picked.length >= 3 ? 'your picks drive the math' : 'need 3 selected comps or canonical ARV'))))
     + '<br>Comparable sales available: <b style="color:#fff">' + allRows.length + '</b></div>'
     + '<div class="cmp-kpis">'
     + '<div class="cmp-kpi"><small>' + esc(arvLabel) + '</small><b>' + (_approvedPanel ? money(arv) : (_scrP ? money(_scrP.arv) : '—')) + '</b></div>'
@@ -12649,7 +12667,7 @@ function geminiCacheGet(addr, repairs){
 }
 function geminiCacheSet(addr, repairs, d, fallback){
   if(!d || d.status !== 'ok' || !(+d.arv > 0) || d.stampable !== true) return; /* P0 withheld/thin/pool never caches */
-  if(!compPayloadServerApproved(d)){ geminiCacheEvict(addr); return; } /* r15: unapproved trio never caches; stale cache evicted */
+  if(!compPayloadServerApproved(d)){ compScreenCacheSet(addr,d); return; } /* Dec27: Screen caches as NOT APPROVED, never evicts valid prior */
   if(typeof compGeminiPayloadEvidenceOk === 'function' && !compGeminiPayloadEvidenceOk(addr, d)) return; /* B2 unverified stampable never caches */
   try{ const k=geminiCacheKey(addr, repairs); if(localStorage.getItem(k)) return; /* first same-day wins */
     const clean = Object.assign({}, d); delete clean.valuationApproved; delete clean.serverApproved; delete clean.underwritingApproved; /* approval never caches */
@@ -12764,6 +12782,8 @@ async function runGeminiComps(){
     } else if(geminiFallback || cached.fallback){
       d = Object.assign({}, d, { confidence: 'low' });
     }
+    if((!d || !(+d.arv>0)) && !compListingBlocked(d && d.listing)){ const _sc = compScreenCacheGet(addr); if(_sc) d = _sc; } /* Dec27 empty/timeout never replaces valid Screen */
+    if(d && +d.arv>0) compScreenCacheSet(addr,d);
     if(geminiStale()) return; /* stale answer — another house owns the panel */
     if(d && (d.status === 'ok' || (+d.arv > 0 && ((d.best3 && d.best3.length) || d.ownedFallback)))){ compScreenPayload = d; compScreenPayloadAddr = addr; if(typeof compMergePayloadSubject==='function') compMergePayloadSubject(addr, d); } /* Dec24 Greenville: norecord/no_sales Screen payload must not blank main vs prior trio */
     compSetServerApproved(addr, d, _fromCache); /* ONLY fresh server flag approves; cached/client never */
