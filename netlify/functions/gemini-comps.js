@@ -47,6 +47,12 @@
 // free to 5,000/mo inside Troy's approved $5 prepaid / $20 cap.
 'use strict';
 const ccAuth = require('./cc-auth');
+const {
+  sanitizeAssumedFields,
+  evaluateSqftConflict,
+  ppsfSanityBand,
+  isQuarantined,
+} = require('./comps-validation-gates.js');
 
 const router = require('./cc-model-router');
 let countyLegal = null;
@@ -171,9 +177,10 @@ function tierLabel() { return ''; }
    request subject; Hillside QUARANTINE, Hall manufactured unknown. */
 function priorVerifiedFacts(address) {
   const a = String(address || '');
-  if (/3638\s+hillside/i.test(a)) return { beds: 4, baths: 2, bathsAssumed: true, sqft: 754, units: 2,
-    propertyType: 'Multi-unit (2 units)', holdArv: 138187, holdReason: 'county parcel is vacant lot $3,500, house record unconfirmed — hold $138,187 Screen until assessor card (Dec 20 research)',
-    _factSource: 'prior verified record Dec 19-20, 2026 (754 largest building + 518 = 1,272 total; baths assumed, county card owed)' };
+  if (/3638\s+hillside/i.test(a)) return { beds: 4, baths: null, bathsAssumed: false, bathsUnknown: true, sqft: 754, units: 2,
+    sqftAlternates: [{ source: 'largest building', sqft: 754 }, { source: 'total buildings (754 + 518)', sqft: 1272 }],
+    propertyType: 'Multi-unit (2 units)', holdArv: 138187, holdReason: 'county parcel is vacant lot $3,500, house record unconfirmed — quarantined until assessor card resolves sqft/baths',
+    _factSource: 'prior verified record Dec 19-20, 2026 (754 largest building vs 1,272 total; baths unknown, county card owed)' };
   if (/317\s+hall/i.test(a)) return { beds: null, baths: null, sqft: null, units: null, propertyType: '',
     _factSource: 'prior county evidence Dec 20, 2026 (singlewide manufactured, assessed $30,713 — parcel-match confirm owed)' };
   return null;
@@ -193,15 +200,22 @@ function subjectVerificationFor(subject) {
     : /single|detached|residential|sfr|house/i.test(type) ? 'single-family' : 'unknown';
   const fields = {}, conflicts = [], missing = [], assumed = [];
   const F = (k, v, st, note) => { fields[k] = { value: v != null && v !== '' ? v : null, status: st, source: src, retrievedAt: today, note: note || null };
-    if (st === 'conflicting') conflicts.push(k); if (st === 'missing') missing.push(k); if (st === 'assumed') assumed.push(k); };
+    if (st === 'conflicting') conflicts.push(k); if (st === 'missing' || st === 'unknown') missing.push(k); if (st === 'assumed') assumed.push(k); };
   const bathsAssumed = rec.bathsAssumed === true;
+  const countyBathsVal = (rec.countyBaths != null && Number(rec.countyBaths) > 0) ? Number(rec.countyBaths) : null;
+  const sqftConflict = evaluateSqftConflict(rec);
   F('beds', rec.beds != null ? Number(rec.beds) : null, rec.beds > 0 ? 'verified' : 'missing', rec.beds > 0 ? null : 'beds not on record');
-  if (bathsAssumed) F('baths', rec.baths != null ? Number(rec.baths) : 1, 'assumed', 'baths not on record — resolve via county assessor record card');
-  else F('baths', rec.baths != null ? Number(rec.baths) : null, rec.baths > 0 ? 'verified' : 'missing', rec.baths > 0 ? null : 'baths not on record');
-  if (!rec.sqft) F('sqft', null, 'missing', 'living sqft not on record');
-  else if (rec.units > 1 && (bathsAssumed || !(rec.baths > 0)))
-    F('sqft', Number(rec.sqft), 'conflicting', rec.sqft + ' sqft on a ' + rec.units + '-unit record with assumed baths — total living area unverified (largest-building vs total ambiguous)' +
-      (/3638\s+hillside/i.test(String(rec.address || '')) ? '; prior verified record Dec 19-20, 2026: buildings 754 + 518 = 1,272 sqft' : '') + ' — county assessor card required, shown not corrected');
+  /* Rule 4: baths come from county records or are marked unknown (null), never inferred. */
+  if (countyBathsVal != null) F('baths', countyBathsVal, 'verified', 'county record');
+  else if (bathsAssumed || !(Number(rec.baths) > 0)) F('baths', null, 'unknown', 'baths unknown — must come from county records, never inferred');
+  else F('baths', Number(rec.baths), 'verified', null);
+  /* Rule 2: square footage conflicts — largest discrepancy forces manual review / quarantine, no averaging. */
+  if (!rec.sqft && !sqftConflict.hasConflict) F('sqft', null, 'missing', 'living sqft not on record');
+  else if (sqftConflict.hasConflict)
+    F('sqft', rec.sqft != null ? Number(rec.sqft) : null, 'conflicting', sqftConflict.reason + ' — county assessor card required, never averaged');
+  else if (rec.units > 1 && (bathsAssumed || !(Number(rec.baths) > 0)))
+    F('sqft', Number(rec.sqft), 'conflicting', rec.sqft + ' sqft on a ' + rec.units + '-unit record with unknown baths — total living area unverified (largest-building vs total ambiguous)' +
+      (/3638\s+hillside/i.test(String(rec.address || '')) ? '; prior verified record Dec 19-20, 2026: buildings 754 + 518 = 1,272 sqft' : '') + ' — county assessor card required, never averaged');
   else F('sqft', Number(rec.sqft), 'verified', null);
   F('propertyType', type || null, cls === 'unknown' ? 'missing' : 'verified', cls === 'unknown' ? 'property type not on record — type compatibility unverified' : 'class: ' + cls);
   F('manufactured', cls === 'unknown' ? null : cls === 'manufactured', cls === 'unknown' ? 'missing' : 'verified',
@@ -298,6 +312,9 @@ function compQualification(subject, r) {
     reject.push('new-build (' + cYr + ' vs subject ' + sYr + ') — not an equivalent direct comp, ceiling/context only');
   if (subject.beds != null && r.beds != null && Math.abs(Number(r.beds) - Number(subject.beds)) >= 2)
     reject.push('oversized bed count — comp ' + r.beds + 'bd vs subject ' + subject.beds + 'bd (flagged, not a direct comp)');
+  const compSqftConflict = evaluateSqftConflict(r);
+  if (compSqftConflict.hasConflict)
+    reject.push(compSqftConflict.reason + ' — comp killed, never averaged');
   if (subject.sqft > 0 && r.sqft > 0 && Math.abs(r.sqft - subject.sqft) > 0.40 * subject.sqft)
     reject.push('living area mismatch — comp ' + Number(r.sqft).toLocaleString() + 'sqft vs subject ' +
       Number(subject.sqft).toLocaleString() + 'sqft (>40% diff, not a direct comp)');
@@ -2905,14 +2922,26 @@ function deterministicCompsInner(subject, sales, priorArv) {
         note: [out.note, 'REJECTED comp: ' + _qual.reasons.join('; ')].filter(Boolean).join(' — ') });
     return out;
   });
-  /* Assumed 1 bath (beds known, baths alone missing) — shown assumed
-     by callers; exact screen uses it instead of blanking. */
-  if (subject.beds != null && subject.beds > 0 && (subject.baths == null || subject.baths <= 0)) subject = Object.assign({}, subject, { baths: 1, bathsAssumed: true });
-  /* Round3: area $/sqft median over CLEAN rows only — a distressed-
-     heavy fed pool depressed the median until a $22,075 sale passed
-     the fixer screen as retail. */
+  /* Rule 4: baths come from county records or are marked unknown (null), never inferred. */
+  subject = sanitizeAssumedFields(subject);
+  /* Rule 3: PPSF sanity band rejects outlier comps BEFORE ARV math. */
+  const _ppsfBand = ppsfSanityBand(fed.filter(r => !r.excluded && !r.distressed), { isVacant: subject.isLot === true });
+  if (_ppsfBand.rejected.length) {
+    const _rejMap = new Map(_ppsfBand.rejected.map(x => [x.comp, x.reason]));
+    for (let i = 0; i < fed.length; i++) {
+      const whyPpsf = _rejMap.get(fed[i]);
+      if (whyPpsf) {
+        fed[i] = Object.assign({}, fed[i], {
+          excluded: true,
+          compQuality: 'rejected',
+          qualificationReasons: (fed[i].qualificationReasons || []).concat([whyPpsf]),
+          note: [fed[i].note, 'REJECTED comp: ' + whyPpsf].filter(Boolean).join(' — '),
+        });
+      }
+    }
+  }
   const cleanFed = fed.filter(r => !r.excluded && !r.distressed);
-  const ppsf = medianNum((cleanFed.length ? cleanFed : fed)
+  const ppsf = _ppsfBand.medianPpsf || medianNum((cleanFed.length ? cleanFed : fed)
     .filter(r => r.sqft > 0).map(r => r.amount / r.sqft));
   const now = effectiveNowMs();
   /* P0 TIER-STOP widening: first tier with >=3 anchors locks;
@@ -3202,16 +3231,47 @@ function deterministicCompsInner(subject, sales, priorArv) {
    handed in; subject copy mirrors the inner assumed-1-bath rule so
    missing-factor labels match the screen that ran. */
 function deterministicComps(subject, sales, priorArv) {
-  const det = deterministicCompsInner(subject, sales, priorArv);
-  let subjE = subject || {};
-  if (subjE.beds != null && subjE.beds > 0 && (subjE.baths == null || subjE.baths <= 0))
-    subjE = Object.assign({}, subjE, { baths: 1, bathsAssumed: true });
+  let subjE = sanitizeAssumedFields(subject || {});
+  const _svQ = subjectVerificationFor(subjE);
   const poolE = (sales || []).filter(r => r && r.address && num(r.amount) > 0);
+  /* Rule 1: Quarantined properties produce NO ARV — flag and stop, never guess. */
+  if (isQuarantined(_svQ, subjE)) {
+    const qDet = {
+      deterministic: true,
+      quarantined: true,
+      quarantineHold: true,
+      manualReviewRequired: true,
+      thin: true,
+      noAnchor: true,
+      doNotStamp: true,
+      stampable: false,
+      arv: null,
+      arvLow: null,
+      arvHigh: null,
+      headlineArv: null,
+      best3: [],
+      anchorCount: 0,
+      qualifiedSelectedCount: 0,
+      screenOnlySelectedCount: 0,
+      confidence: 'low',
+      subjectVerification: _svQ,
+      expansionDisclosure: {
+        searchOrder: 'stopped — subject quarantined before ARV math',
+        tierLabel: null,
+        farthestSelectedMi: null,
+        widenedArea: false,
+        widenedTime: false,
+        neighborhoodEvidence: [],
+      },
+      basis: 'QUARANTINED — no ARV produced (' + _svQ.reasons.join('; ') + '). Flagged for manual review; never guessed.',
+      insufficientReason: 'QUARANTINED — ' + _svQ.reasons.join('; ') + '. No ARV/MAO/LAO produced.',
+      verify: ['QUARANTINED — no ARV produced; flag and stop, never guess. ' + _svQ.reasons.join('; ')],
+    };
+    qDet.selectionExplanation = compSelectionExplanation(subjE, qDet, poolE);
+    return qDet;
+  }
+  const det = deterministicCompsInner(subjE, sales, priorArv);
   det.selectionExplanation = compSelectionExplanation(subjE, det, poolE.length ? poolE : (det.best3 || []));
-  /* Dec 20 root-cause: sale-verified count and comp-qualified
-     count are different numbers and both ship. Neighborhood-first
-     expansion is disclosed (tier + farthest selected + widened
-     flags); subject identity conflict quarantines the read. */
   const _sel = det.best3 || [];
   det.qualifiedSelectedCount = _sel.filter(a =>
     (a.compQuality || compQualification(subjE, a).status) === 'qualified').length;
@@ -3225,9 +3285,8 @@ function deterministicComps(subject, sales, priorArv) {
     widenedArea: _sel.some(a => a.widenedArea), widenedTime: _sel.some(a => a.widenedTime),
     neighborhoodEvidence: _sel.map(a => a.subdivision || a.neighborhood || 'unknown — not on comp record'),
   };
-  const _svQ = subjectVerificationFor(subjE);
   det.subjectVerification = _svQ;
-  if (_svQ.verdict === 'QUARANTINE' || _svQ.verdict === 'INSUFFICIENT') {
+  if (_svQ.verdict === 'INSUFFICIENT') {
     det.doNotStamp = true; det.thin = true; det.confidence = 'low';
     det.verify = (det.verify || []).concat(['Subject identity ' + _svQ.verdict +
       ' — no Approved ARV on an unresolved subject; SCREEN/REVIEW only. ' + _svQ.reasons.join('; ')]);
@@ -3601,12 +3660,8 @@ exports.handler = async (event) => {
     const _seedFacts = seedHeadline(subject);
     if (_seedFacts) { if (subject.beds == null) subject.beds = 2; if (subject.baths == null) subject.baths = 1;
       if (!(subject.sqft > 0)) subject.sqft = 888; }
-    /* Assumed 1 bath BEFORE cache/headline lock too: the cache-hit
-       lock judged exact3 against baths=null and withheld a stampable
-       Indy set (only assumed fact, shown assumed). */
-    if (subject.beds != null && subject.beds > 0 && (subject.baths == null || subject.baths <= 0)) {
-      subject.baths = 1; subject.bathsAssumed = true;
-    }
+    /* Rule 4: baths come from county records or are marked unknown (null), never inferred. */
+    Object.assign(subject, sanitizeAssumedFields(subject));
     /* CANONICAL IDENTITY JOIN (Dec 18 round2): a ZIP-less / city-less
        surface form (Conversations contact, Check-a-House typed, PI
        blank ZIP) keyed 'nozip'/street-only and never joined the
@@ -3639,8 +3694,9 @@ exports.handler = async (event) => {
     if (countyEv && countyEv.subjectFacts) {
       const f = countyEv.subjectFacts;
       if (subject.beds == null && f.beds > 0) subject.beds = f.beds;
-      if ((subject.baths == null || subject.bathsAssumed) && f.baths > 0) { subject.baths = f.baths; subject.bathsAssumed = false; }
+      if ((subject.baths == null || subject.bathsAssumed || subject.bathsUnknown) && f.baths > 0) { subject.baths = f.baths; subject.bathsAssumed = false; subject.bathsUnknown = false; subject.countyBaths = f.baths; }
       if (!(subject.sqft > 0) && f.sqft > 0) subject.sqft = f.sqft;
+      else if (subject.sqft > 0 && f.sqft > 0 && Math.round(Number(subject.sqft)) !== Math.round(Number(f.sqft))) subject.countySqft = f.sqft;
       if (!subject.propertyType && f.propertyType) subject.propertyType = f.propertyType;
       if (subject.units == null && f.units > 0) subject.units = f.units;
       if (!subject.yearBuilt && f.yearBuilt) subject.yearBuilt = f.yearBuilt;
@@ -3689,11 +3745,8 @@ exports.handler = async (event) => {
       const mathC = offerMath(lockedHit.arv, repC);
       return json(200, corsHeaders, Object.assign({}, stripValuationApproval(lockedHit), { cached: true, valuationApproved: false, panelStatus: 'REVIEW — NOT APPROVED', sharedCache: true, repairs: repC, mao: mathC.mao, lao: mathC.lao, spread: mathC.spread, tier: mathC.tier, tierLabel: mathC.tierLabel }));
     }
-    /* Troy's only assumed fact: 1 bath when baths ALONE is missing,
-       shown assumed — exact screen must not blank on it. */
-    if (subject.beds != null && subject.beds > 0 && (subject.baths == null || subject.baths <= 0)) {
-      subject.baths = 1; subject.bathsAssumed = true;
-    }
+    /* Rule 4: baths come from county records or are marked unknown (null), never inferred. */
+    Object.assign(subject, sanitizeAssumedFields(subject));
     let verified = sales.concat(countyAnchors);
     /* Persisted per-property anchor pool merges into every run:
        yesterday's verified anchors still price today, so a fresh
@@ -3828,28 +3881,20 @@ exports.handler = async (event) => {
     const headlineRec = await headlineGet(event, subject);
     let established = troyEdit ? null : establishedFor(headlineRec, opts.systemArv, room, subject, opts.systemArvProvenance, opts.systemArvAnchors);
     det = applyHeadlineLock(subject, det, established);
-    /* r7 QUARANTINE HOLD: conflicting/vacant subject identity must
-       never silently reprice (Hillside live $165,000 quarantine vs
-       $138,187 hold). Prior/documented hold money stands Screen,
-       fresh read disclosed, nothing stamped. */
-    try {
-      const _sv = subjectVerificationFor(subject);
-      const _prior = priorVerifiedFacts(subject.address);
-      const _hold = (_prior && _prior.holdArv > 0) ? _prior.holdArv
-        : (opts.rejectedPriorArv > 0 ? opts.rejectedPriorArv : (opts.systemArv > 0 ? opts.systemArv : null));
-      if (_sv.verdict === 'QUARANTINE' && _hold > 0 && det.arv > 0 && Math.round(det.arv) !== Math.round(_hold) && !troyEdit) {
-        det.freshArv = Math.round(det.arv); det.arv = Math.round(_hold);
-        det.arvLow = det.arv; det.arvHigh = det.arv; det.headlineArv = det.arv;
-        det.headlineHeld = true; det.quarantineHold = true; det.thin = true;
-        det.doNotStamp = true; det.confidence = 'low';
-        det.basis = 'QUARANTINE HOLD — Screen ARV $' + det.arv.toLocaleString() + ' held; fresh $' +
-          det.freshArv.toLocaleString() + ' county-sale read NOT underwritten until subject identity resolves (' +
-          ((_prior && _prior.holdReason) || _sv.reasons.join('; ')) + ')';
-        det.verify = (det.verify || []).concat(['QUARANTINE HOLD: $' + det.arv.toLocaleString() +
-          ' stands Screen; fresh $' + det.freshArv.toLocaleString() + ' disclosed, not stamped.']);
-      }
-    } catch (e) {}
-    if (!(det.arv > 0) && established && established.arv > 0) {
+    /* Rule 1: Quarantined properties produce NO ARV — flag and stop, never guess. */
+    const _svFinal = subjectVerificationFor(subject);
+    const _isQuarantinedFinal = isQuarantined(_svFinal, subject);
+    if (_isQuarantinedFinal) {
+      det.arv = null; det.arvLow = null; det.arvHigh = null; det.headlineArv = null;
+      det.quarantined = true; det.quarantineHold = true; det.manualReviewRequired = true;
+      det.headlineHeld = false; det.thin = true; det.doNotStamp = true; det.stampable = false;
+      det.confidence = 'low'; det.best3 = []; det.anchorCount = 0;
+      det.subjectVerification = _svFinal;
+      det.basis = 'QUARANTINED — no ARV produced (' + _svFinal.reasons.join('; ') + '). Flagged for manual review; never guessed.';
+      det.insufficientReason = 'QUARANTINED — ' + _svFinal.reasons.join('; ') + '. No ARV/MAO/LAO produced.';
+      det.verify = (det.verify || []).concat(['QUARANTINED — no ARV produced; flag and stop, never guess.']);
+    }
+    if (!_isQuarantinedFinal && !(det.arv > 0) && established && established.arv > 0) {
       const pool0 = await anchorPoolGet(event, subject).catch(() => []);
       det = Object.assign({}, det, { arv: Math.round(established.arv),
         arvLow: Math.round(established.arv), arvHigh: Math.round(established.arv),

@@ -210,8 +210,11 @@
      no assumption, honest withheld. */
   function normalizeSubject(p) {
     p = Object.assign({}, p || {});
-    if ((p.baths == null || +p.baths <= 0) && p.beds != null && +p.beds > 0) {
-      p.baths = 1; p.bathsAssumed = true;
+    /* Rule 4: baths come from county records or are marked unknown (null), never inferred. */
+    if (p.countyBaths != null && +p.countyBaths > 0) {
+      p.baths = +p.countyBaths; p.bathsAssumed = false; p.bathsUnknown = false;
+    } else if (p.bathsAssumed === true || p.baths == null || +p.baths <= 0) {
+      p.baths = null; p.bathsAssumed = false; p.bathsUnknown = true;
     }
     return p;
   }
@@ -231,6 +234,13 @@
       var k = normAddr(x.address);
       if (seen[k]) return; seen[k] = 1; pool.push(x);
     });
+    var _verPre = c.subjectVerification || (c.accuracy && c.accuracy.subjectVerification);
+    if ((_verPre && _verPre.verdict === 'QUARANTINE') || c.quarantined || c.quarantineHold || (d && d.quarantineHold)) {
+      return { anchors: [], dropped: [], expansion: { tier: 0, radiusMi: 0, sqftPct: 0, label: 'quarantined', thin: true },
+               subject: p, range: null, quarantined: true, quarantineHold: true, manualReviewRequired: true,
+               confidence: 'LOW',
+               confidenceText: 'QUARANTINED — no ARV produced' + ((_verPre && _verPre.reasons && _verPre.reasons.length) ? ' (' + _verPre.reasons.join('; ') + ')' : '') + '; manual review required, never guessed.' };
+    }
     var sel = selectAnchors(pool, p);
     var anchors = sel.anchors, ex = sel.expansion;
     if (anchors.length >= 1) {

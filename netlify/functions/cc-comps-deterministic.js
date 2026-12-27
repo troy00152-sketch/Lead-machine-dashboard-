@@ -4,6 +4,12 @@
 // top 3-5, confidence, MAO spread $10-15K. Pure, no AI, no spend.
 // Realie/county rows enter as `sales`; gate/headline unchanged.
 'use strict';
+const {
+  sanitizeAssumedFields,
+  evaluateSqftConflict,
+  ppsfSanityBand,
+  isQuarantined,
+} = require('./comps-validation-gates.js');
 const num = v => { const n = Number(v); return isFinite(n) ? n : null; };
 function median(a){const x=a.filter(v=>v>0).sort((p,q)=>p-q);if(!x.length)return 0;const m=x.length>>1;return x.length%2?x[m]:(x[m-1]+x[m])/2;}
 function tierFor(arv){return arv<120000?0.70:arv<220000?0.80:arv<300000?0.815:arv<400000?0.829:0.849;}
@@ -18,6 +24,8 @@ function reasonsFor(subject,r,stage,now){
   const d=num(r.distance); if(d==null)out.push('distance unproven'); else if(d>stage.maxDist)out.push('>'+stage.maxDist+'mi');
   const t=r.date?Date.parse(r.date):NaN;
   if(!isFinite(t))out.push('sale date missing'); else if(now-t>stage.maxDays*864e5||t>now+31*864e5)out.push('>'+stage.maxDays+'d');
+  const compSqftConflict=evaluateSqftConflict(r);
+  if(compSqftConflict.hasConflict)out.push(compSqftConflict.reason);
   if(subject.sqft>0){ if(!(r.sqft>0))out.push('sqft missing'); else if(Math.abs(r.sqft-subject.sqft)>0.20*subject.sqft)out.push('sqft outside ±20%'); }
   if(subject.beds!=null){ if(r.beds==null)out.push('beds missing'); else if(Math.abs(r.beds-subject.beds)>1)out.push('beds outside ±1'); }
   if(subject.baths!=null){ if(r.baths==null)out.push('baths missing'); else if(Math.abs(r.baths-subject.baths)>1)out.push('baths outside ±1'); }
@@ -35,6 +43,17 @@ function score(subject,r){
 }
 function deterministicRefactor(subject,sales,opts){
   opts=opts||{}; const now=opts.now||Date.now();
+  subject=sanitizeAssumedFields(subject||{});
+  const subjSqftConflict=evaluateSqftConflict(subject);
+  /* Rule 1 & Rule 2: Quarantined subject or subject sqft conflict -> no ARV, flag and stop. */
+  if(isQuarantined(opts.subjectVerification,subject)||subjSqftConflict.hasConflict){
+    const qReason=subjSqftConflict.hasConflict?subjSqftConflict.reason
+      :((opts.subjectVerification&&opts.subjectVerification.reasons&&opts.subjectVerification.reasons.join('; '))||'subject quarantined');
+    return {deterministicBeforeGemini:true,stage:null,stageLabel:null,quarantined:true,quarantineHold:true,
+      manualReviewOnly:true,approvedEligible:false,surviving:[],rejected:[],survivingCount:0,rejectedCount:0,
+      dateCutCount:0,medianPpsf:null,arv:null,mao:null,maoSpread:null,confidence:'low',
+      basis:'QUARANTINED — no ARV produced ('+qReason+'). Flagged for manual review; never guessed.'};
+  }
   const stages=[{num:1,label:'0.5mi/90d',maxDist:0.5,maxDays:90},{num:2,label:'1mi/180d',maxDist:1,maxDays:180},{num:3,label:'1mi/365d',maxDist:1,maxDays:365}];
   // Stage3: date-cut BEFORE pool — >365d (2017-2021 rows)
   // never enter surviving/rejected stage counts; counted separately.
@@ -52,6 +71,14 @@ function deterministicRefactor(subject,sales,opts){
       (why.length?rejected:surviving).push(why.length?Object.assign({},r,{rejectReasons:why}):r);
     }
     stage=st; if(surviving.length>=3)break;
+  }
+  // Rule 3: Price-per-square-foot sanity band rejects outlier comps BEFORE bimodal floor and ARV math.
+  const _sanity=ppsfSanityBand(surviving,{isVacant:subject.isLot===true});
+  if(_sanity.rejected.length){
+    for(const item of _sanity.rejected){
+      rejected.push(Object.assign({},item.comp,{rejectReasons:[item.reason]}));
+    }
+    surviving=_sanity.kept;
   }
   // Dec25 bimodal distress floor (Troy): median outlier filter fails
   // when pool splits retail vs distress (Ripley $27/$52 vs $166/$175:

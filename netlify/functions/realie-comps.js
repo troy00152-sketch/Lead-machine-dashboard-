@@ -147,6 +147,12 @@
 // confidence at MEDIUM when it has to fill a thin set.
 'use strict';
 const ccAuth = require('./cc-auth');
+const {
+  sanitizeAssumedFields,
+  evaluateSqftConflict,
+  ppsfSanityBand,
+  isQuarantined,
+} = require('./comps-validation-gates.js');
 
 const SUBJECT_URL = 'https://app.realie.ai/api/public/property/address';
 const COMPS_URL = 'https://app.realie.ai/api/public/premium/comparables/';
@@ -1122,7 +1128,9 @@ function subjectVerificationFor(subj, today) {
     (today && today.y ? today.y + '-' + String(today.m).padStart(2,'0') + '-' + String(today.d).padStart(2,'0') : new Date().toISOString().slice(0,10));
   const src = f => subj[f + 'Source'] || subj.factSource || 'subject record (source not recorded)';
   const cls = classifyPropertyType(subj.propertyType, subj.units, subj.manufactured);
-  const assumedBaths = !isMissingCount(subj.beds) && isMissingCount(subj.baths) && cls !== 'vacant';
+  const assumedBaths = false; /* Rule 4: baths come from county records or are marked unknown, never inferred. */
+  const bathsUnknown = cls !== 'vacant' && (subj.bathsAssumed === true || isMissingCount(subj.baths));
+  const sqftConflict = evaluateSqftConflict(subj);
   /* 0028 Hillside live: 2 units + assumed baths + 754 sqft with no
      building alternates in payload = sqft basis ambiguous (largest
      building vs total unverified) — conflicting, QUARANTINE. */
@@ -1135,21 +1143,22 @@ function subjectVerificationFor(subj, today) {
   function field(name, value, status, source, note) {
     fields[name] = { value: value != null && value !== '' ? value : null, status, source, retrievedAt, note: note || null };
     if (status === 'conflicting') conflicts.push(name);
-    if (status === 'missing') missing.push(name);
+    if (status === 'missing' || status === 'unknown') missing.push(name);
     if (status === 'assumed') assumed.push(name);
   }
   // beds
   if (isMissingCount(subj.beds)) field('beds', null, cls === 'vacant' ? 'verified' : 'missing', src('beds'), cls === 'vacant' ? 'lot — no beds' : 'beds not on record');
   else if (subj.countyBeds && Number(subj.countyBeds) !== Number(subj.beds)) field('beds', Number(subj.beds), 'conflicting', src('beds'), 'county beds ' + subj.countyBeds + ' vs subject ' + subj.beds + ' — shown, not corrected');
   else field('beds', Number(subj.beds), 'verified', src('beds'));
-  // baths
-  if (assumedBaths) field('baths', subj.assumedBathsValue != null ? Number(subj.assumedBathsValue) : 1, 'assumed', 'assumed bath count (shown assumed, unverified)', 'baths not on record — resolve via county assessor record card / verified source; seller-stated stays unverified; Troy manual confirm with source note clears');
-  else if (isMissingCount(subj.baths)) field('baths', null, cls === 'vacant' ? 'verified' : 'missing', src('baths'), cls === 'vacant' ? 'lot — no baths' : 'baths not on record');
+  // baths (Rule 4: county records or unknown, never inferred)
+  if (cls === 'vacant') field('baths', null, 'verified', src('baths'), 'lot — no baths');
+  else if (subj.countyBaths && Number(subj.countyBaths) > 0 && isMissingCount(subj.baths)) field('baths', Number(subj.countyBaths), 'verified', 'county record');
+  else if (bathsUnknown) field('baths', null, 'unknown', src('baths'), 'baths unknown — must come from county records, never inferred');
   else if (subj.countyBaths && Number(subj.countyBaths) !== Number(subj.baths)) field('baths', Number(subj.baths), 'conflicting', src('baths'), 'county baths ' + subj.countyBaths + ' vs subject ' + subj.baths + ' — shown, not corrected');
   else field('baths', Number(subj.baths), 'verified', src('baths'));
-  // sqft
-  if (!subj.sqft) field('sqft', null, cls === 'vacant' ? 'verified' : 'missing', src('sqft'), cls === 'vacant' ? 'lot — acreage prices land' : 'living sqft not on record');
-  else if (subj.sqftDiscrepancy) field('sqft', Number(subj.sqft), 'conflicting', subj.sqftSource || src('sqft'), String(subj.sqftDiscrepancy));
+  // sqft (Rule 2: largest discrepancy forces manual review / quarantine, no averaging)
+  if (!subj.sqft && !sqftConflict.hasConflict) field('sqft', null, cls === 'vacant' ? 'verified' : 'missing', src('sqft'), cls === 'vacant' ? 'lot — acreage prices land' : 'living sqft not on record');
+  else if (sqftConflict.hasConflict) field('sqft', subj.sqft != null ? Number(subj.sqft) : null, 'conflicting', subj.sqftSource || src('sqft'), sqftConflict.reason);
   else if (multiSqftAmbiguous) field('sqft', Number(subj.sqft), 'conflicting', subj.sqftSource || src('sqft'),
     subj.sqft + ' sqft on a ' + _unitsNum + '-unit record with assumed baths — total living area unverified (largest-building vs total ambiguous)' +
     (/3638\s+hillside/i.test(String(subj.address || '')) ? '; prior verified record Dec 19-20, 2026: buildings 754 + 518 = 1,272 sqft, not in live payload' : '') +
@@ -1256,8 +1265,31 @@ function analyzeComps(subj, comps, today, opts) {
   const candidates = [];
   const priced = comps.filter(c => c.amount);
   for(const c of comps) if(!c.dateParts&&c.date)c.dateParts=isoToParts(c.date);
+  subj = sanitizeAssumedFields(subj || {});
   const isVacant = String((subj && subj.propertyType) || '').toUpperCase().includes('VACANT');
   const subjectVerification = subjectVerificationFor(subj, today); /* Phase 2: gate BEFORE scoring */
+  /* Rule 1: Quarantined properties produce NO ARV — flag and stop, never guess. */
+  if (isQuarantined(subjectVerification, subj)) {
+    const qResult = {
+      candidates: [], best: [], excluded, upperPocket: [], asIsAnchor: null, distressedContext: [],
+      indication: null, indicationMethod: null, indicationNote: null,
+      rangeLow: null, rangeHigh: null, ppsfCheck: null,
+      quarantined: true, quarantineHold: true, manualReviewRequired: true,
+      confidence: 'LOW',
+      confidenceText: 'QUARANTINED — no ARV produced (' + subjectVerification.reasons.join('; ') + '). Flagged for manual review; never guessed.',
+      basis: 'QUARANTINED — no ARV produced; flag and stop, never guess.',
+      subjectVerification,
+      bedBathMatch: { exactCount: 0, shortfall: true, message: 'QUARANTINED — no ARV produced' },
+      accuracy: { subjectVerification, solidEligible: false, quarantined: true },
+      solidExactCount: 0,
+      areaMedianPpsf: null,
+    };
+    qResult.auditTrail = buildCompAuditTrail(qResult, subj);
+    return qResult;
+  }
+  /* Rule 3: PPSF sanity band rejects outlier comps BEFORE candidate scoring and ARV math. */
+  const _ppsfBand = ppsfSanityBand(comps, { isVacant });
+  const _ppsfRejectedMap = new Map(_ppsfBand.rejected.map(x => [x.comp, x.reason]));
   // Dec 9, 2026 (pool widened to 50): the outlier median must come from
   // the EXACT bed/bath pool when the subject legs are known — with 50
   // sales the non-exact majority (bigger houses) would set the median
@@ -1280,6 +1312,15 @@ function analyzeComps(subj, comps, today, opts) {
     }
     if (!c.amount || c.amount < 5000) {
       excluded.push({ comp: c, reason: 'nominal/zero-amount transfer — not sales evidence' });
+      continue;
+    }
+    const _cSqftConflict = evaluateSqftConflict(c);
+    if (_cSqftConflict.hasConflict) {
+      excluded.push({ comp: c, reason: _cSqftConflict.reason + ' — comp killed, never averaged' });
+      continue;
+    }
+    if (_ppsfRejectedMap.has(c)) {
+      excluded.push({ comp: c, reason: _ppsfRejectedMap.get(c) });
       continue;
     }
     if (c.distressedReason) {
@@ -1927,6 +1968,7 @@ function shapeCompsResult(res, returnedCount) {
     upperPocket: screenContextRows((res.upperPocket || []).map(c => Object.assign({}, compOut(c), { starred: false, disposition: 'context' })), contextReferenceMedian(res), () => false),
     asIsAnchor: res.asIsAnchor ? Object.assign({}, compOut(res.asIsAnchor), { starred: false, disposition: 'context' }) : null,
     unverified: [],
+    quarantined: !!res.quarantined, quarantineHold: !!res.quarantineHold, manualReviewRequired: !!res.manualReviewRequired,
     bedBathMatch: res.bedBathMatch || null, subjectVerification: res.subjectVerification || null, auditTrail: res.auditTrail || null,
     appraiserEstimate: res.appraiserFallback || res.appraiserEstimate || null,
     basis: res.basis || null,

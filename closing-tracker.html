@@ -594,7 +594,7 @@ function dealCard(d) {
     '<div class="titlefile">' +
       sent +
       '<div class="row" style="margin-top:' + (sent ? '8px' : '0') + '">' +
-        '<button class="btn primary" data-send="' + esc(d.id) + '"' + (canSend ? '' : ' disabled') + '>' + (d.titleOrderSentAt ? 'Send again' : 'Send title order') + '</button>' +
+        (isTestDeal(d) ? '<span class="note">Title order is off for test deals.</span>' : '<button class="btn primary" data-send="' + esc(d.id) + '"' + (canSend ? '' : ' disabled') + '>' + (d.titleOrderSentAt ? 'Send again' : 'Send title order') + '</button>') +
         (d.titleOrderSentAt ? '<span class="note">Last sent ' + esc(fmtDateShort(d.titleOrderSentAt)) + '</span>' : '<span class="note">' + (tc && tc.emailOrders ? 'Sends from troy00152@gmail.com to ' + esc(tc.emailOrders) : (tc ? 'Title order by phone — ' + esc(tc.company) + ' (' + esc(tc.phone || '') + ')' : (d.market ? 'No closing attorney confirmed for this market yet' : 'Set a market to see the title company'))) + '</span>') +
       '</div>' +
       sendNote +
@@ -933,7 +933,7 @@ function init() {
     const sendBtn = t.closest ? t.closest('[data-send]') : null;
     if (sendBtn) {
       const deal = board.find(function (d) { return d.id === sendBtn.getAttribute('data-send'); });
-      if (deal) openTitleModal(deal);
+      if (deal && !isTestDeal(deal)) openTitleModal(deal);
       return;
     }
     const editBtn = t.closest ? t.closest('[data-edit]') : null;
