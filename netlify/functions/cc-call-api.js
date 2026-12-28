@@ -1085,19 +1085,41 @@ exports.handler = async (event) => {
         try { await v.hangup(legId); } catch (e) { /* already gone */ }
         return json(404, { error: 'unknown call', legHungUp: true });
       }
-      const legs = Array.from(new Set([rec.sellerLeg, rec.agentLeg, ...(rec.agentLegs || [])].filter(Boolean)));
-      for (const legId of legs) {
-        try {
-          await v.hangup(legId);
-        } catch (e) { /* leg may already be gone */ }
-      }
-      // Capture the bridged flag BEFORE overwriting the status —
-      // the thread log uses it to tell a completed call from a miss.
+      // Dec 28 hangup-still-ringing: stamp ENDED + save FIRST so a
+      // concurrent watchdog redial / sweep rescue sees ended and
+      // refuses, instead of creating a fresh agent leg after the
+      // legs snapshot below (orphaned leg = ringing after hangup).
       if (rec.status === 'bridged') rec.wasBridged = true;
       rec.status = 'ended';
       rec.endedAt = Date.now();
       rec.updatedAt = Date.now();
       await savePairings(pairings, event);
+      const legSet = (r) => Array.from(new Set([
+        r.sellerLeg, r.agentLeg, r.fallbackLeg, r.samLeg,
+        ...(r.agentLegs || []), ...(r.supersededLegs || []),
+      ].filter(Boolean)));
+      const killed = new Set();
+      for (const legId of legSet(rec)) {
+        killed.add(legId);
+        try { await v.hangup(legId); } catch (e) { /* leg may already be gone */ }
+      }
+      // Second sweep: a leg created in the race window before the
+      // ended stamp landed is not in the snapshot — re-load and
+      // kill anything new, keeping status ended.
+      try {
+        const fresh = await loadPairings(event);
+        const frec = (fresh.calls && (fresh.calls[found ? found.callId : key])) || null;
+        if (frec) {
+          for (const legId of legSet(frec)) {
+            if (killed.has(legId)) continue;
+            try { await v.hangup(legId); } catch (e) { /* already gone */ }
+          }
+          if (frec.status !== 'ended') {
+            frec.status = 'ended'; frec.endedAt = rec.endedAt; frec.updatedAt = Date.now();
+            await savePairings(fresh, event);
+          }
+        }
+      } catch (e) { /* first sweep already killed the known legs */ }
       // Log the finished call into the thread (HL call-history
       // shape). Fail-soft — thread logging never fails a hangup.
       try {

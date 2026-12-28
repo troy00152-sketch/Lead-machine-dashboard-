@@ -646,7 +646,7 @@ async function watchStaleStatus(ctx) {
       || msgs.filter((x) => x && x.dir === 'out' && typeof x.at === 'number' && x.at >= rec.sentAt - 60000)
         .sort((a, b) => (a.at || 0) - (b.at || 0))[0];
     if (!m || m.status !== 'queued') continue;
-    if (flags.some((f) => f.type === 'stale-status' && f.key === k && f.status === 'open' &&
+    if (flags.some((f) => f.type === 'stale-status' && f.key === k && (f.status === 'open' || f.status === 'dismissed') &&
       f.messageId === String(rec.messageId))) continue;
     const name = t.name || rec.name || '';
     const flag = {
@@ -914,6 +914,12 @@ async function watchBotSilence(ctx) {
     if (pending) { out.skippedRetryPending += 1; continue; }
     // One open bot-silence flag per contact (Dec 18): refresh the
     // existing flag to the newest unanswered inbound, never stack.
+    // Dec 28 alerts regenerating: dismissed = Troy saw it. Same
+    // inbound must never re-flag (open-only dedupe recreated it
+    // every scan after Mark-all-read); a NEWER inbound still can.
+    if (flags.some((f) => f.type === 'bot-silence' && f.key === t.key &&
+      f.status === 'dismissed' && f.inboundId && last.id &&
+      String(f.inboundId) === String(last.id))) continue;
     const openSilence = flags.find((f) => f.type === 'bot-silence' && f.key === t.key && f.status === 'open');
     if (openSilence) {
       if (openSilence.inboundId !== last.id) {
@@ -981,7 +987,7 @@ async function watchConvSync(ctx) {
       try { rec = await readJsonSafe(cs, k); } catch (e) { rec = null; }
     }
     if (rec && Array.isArray(rec.messages) && rec.messages.length) continue;
-    if (flags.some((f) => f.type === 'conv-sync-missing' && f.key === k && f.status === 'open')) continue;
+    if (flags.some((f) => f.type === 'conv-sync-missing' && f.key === k && (f.status === 'open' || f.status === 'dismissed'))) continue;
     const enr = enrollments[k] || {};
     const flag = {
       id: crypto.randomUUID(), type: 'conv-sync-missing',
