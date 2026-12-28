@@ -350,6 +350,7 @@ function convSandbox(extra) {
   const fns = ['panelStreetKey', 'panelPayloadApproved', 'panelListingResolved', 'panelAddrParts', 'panelAddrSameHouse',
     'panelSetApproved', 'panelClearApproved', 'panelValuationApproved', 'panelScrubValuationText', 'panelUnapprovedHoldHtml',
     'panelSaleEvidenceVerified', 'panelVerifiedSelectedCount',
+    'panelScreenEvidenceShape', 'panelSeedScreen', 'panelCompsTier', 'panelCompsMath',
     'panelScreenDisclosure', 'panelScreenDisclosureHtml', 'panelGeminiPayloadEvidenceOk',
     'panelGeminiCacheKeyV2', 'panelGeminiCacheGet', 'panelGeminiCacheSet', 'panelGeminiCacheEvict',
     'panelCompsAllRows', 'panelGeminiListingHtml', 'panelGeminiHtml', 'panelCompsResultHtml', 'panelScreenTrioHtml'];
@@ -384,8 +385,13 @@ check('B3 conversations Gemini box disclosure; evidence audit clears it', () => 
   assert.ok(html.includes('Screen ARV (NOT APPROVED)') && !html.includes('data-approved-trio'),
     'Dec23 Screen trio labeled, never Approved');
   const listedHtml = sb.panelGeminiHtml({ gemini: d, geminiListing: { listed: true, label: 'LISTED' } });
-  assert.ok(!listedHtml.includes('Screen ARV (NOT APPROVED)') && !listedHtml.includes('$86,550'),
-    'listed PASS: no Screen trio');
+  /* Dec 27 listed match: Troy wants Conversations comps to match the other
+     surfaces and a listed house to show it is listed. Index hides the Screen
+     trio on listed houses, so this assertion changed from "trio stays visible"
+     to "LISTED ON MARKET badge + hold, no Screen trio". */
+  assert.ok(listedHtml.includes('LISTED ON MARKET') && !listedHtml.includes('Screen ARV (NOT APPROVED)') && !listedHtml.includes('$86,550'),
+    'listed PASS: LISTED ON MARKET + hold, no Screen trio (matches index)');
+  assert.ok(!listedHtml.includes('data-approved-trio'), 'listed PASS never approved');
   const quarHtml = sb.panelGeminiHtml({ gemini: Object.assign({}, d, { quarantineHold: true }),
     geminiListing: { listed: false, label: 'not checked' } });
   assert.ok(!quarHtml.includes('Screen ARV (NOT APPROVED)') && !quarHtml.includes('$86,550'),

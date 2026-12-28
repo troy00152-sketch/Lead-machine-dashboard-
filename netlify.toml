@@ -12,7 +12,7 @@
 # title-order send is attempted that day).
 
 [functions]
-  included_files = ["knowledge/**"]
+  included_files = ["knowledge/**", "netlify/functions/nj-sr1a-living/**"]
 
 # Webhook bot await (Nov 26, 2026 silent-bot fix): telnyx-webhook now
 # awaits the bot hook (bounded 22s) + push (~3s) before responding.

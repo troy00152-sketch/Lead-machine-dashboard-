@@ -69,7 +69,7 @@ function indexCtx(addr, d) {
   ['compUnapprovedHoldHtml', 'compScreenTrioHtml', 'updateQuickOfferResult', 'renderCompMapPanel', 'calcComp']
     .forEach(n => { try { vm.runInContext(extract(idx, n), ctx); } catch (e) { check('extract ' + n, false, e.message); } });
   // optional helper added by fix
-  try { vm.runInContext(extract(idx, 'compSeedScreen'), ctx); vm.runInContext(extract(idx, 'compScreenMain'), ctx); } catch (e) {}
+  try { vm.runInContext(extract(idx, 'compScreenEvidenceShape'), ctx); vm.runInContext(extract(idx, 'compSeedScreen'), ctx); vm.runInContext(extract(idx, 'compScreenMain'), ctx); } catch (e) {}
   return { ctx, els };
 }
 for (const [name, arv] of houses) {
@@ -105,7 +105,7 @@ function convCtx() {
     panelGeminiHtml: () => '<div>LOWER</div>', panelCompsAllRows: () => '', panelScreenDisclosure: () => '',
     panelScreenDisclosureHtml: () => '' };
   vm.createContext(ctx);
-  ['panelUnapprovedHoldHtml', 'panelSeedScreen', 'panelScreenTrioHtml', 'panelCompsResultHtml']
+  ['panelUnapprovedHoldHtml', 'panelScreenEvidenceShape', 'panelSeedScreen', 'panelCompsTier', 'panelCompsMath', 'panelScreenTrioHtml', 'panelCompsResultHtml']
     .forEach(n => vm.runInContext(extract(conv, n), ctx));
   return ctx;
 }
@@ -172,7 +172,7 @@ check('screen payload addr-gated', idx.includes('compScreenPayloadAddr'));
       compAddrSameHouse: (a, b) => a === b, compRepairsValue: () => 30000, compTier: tier,
       COMP_UNAPPROVED_HOLD: 'withheld' };
     ctx.window = ctx; vm.createContext(ctx);
-    ['compListingBlocked', 'compListingTruth', 'compManualListingBlocked', 'compSeedScreen',
+    ['compListingBlocked', 'compListingTruth', 'compManualListingBlocked', 'compScreenEvidenceShape', 'compSeedScreen',
      'compUnapprovedHoldHtml', 'compScreenTrioHtml', 'compScreenMain']
       .forEach(n => vm.runInContext(extract(idx, n), ctx));
     return ctx;
@@ -233,7 +233,7 @@ check('screen payload addr-gated', idx.includes('compScreenPayloadAddr'));
     compRepairsValue: () => 30000, compTier: tier, COMP_UNAPPROVED_HOLD: 'withheld',
     geminiListingState: null, compStatus: () => '', _compListStatusSource: '' };
   gctx.window = gctx; vm.createContext(gctx);
-  ['compListingBlocked','compListingTruth','compManualListingBlocked','compSeedScreen','compUnapprovedHoldHtml','compScreenTrioHtml','compScreenMain']
+  ['compListingBlocked','compListingTruth','compManualListingBlocked','compScreenEvidenceShape','compSeedScreen','compUnapprovedHoldHtml','compScreenTrioHtml','compScreenMain']
     .forEach(n => vm.runInContext(extract(idx, n), gctx));
   const gruns = [1,2].map(() => { const m = gctx.compScreenMain(); return m && [m.arv, m.mao, m.lao]; });
   check('Greenville main trio identical x2', JSON.stringify(gruns[0]) === JSON.stringify(gruns[1]) && gruns[0][0] === 128500, JSON.stringify(gruns));

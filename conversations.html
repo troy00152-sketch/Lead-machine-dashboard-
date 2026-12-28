@@ -4140,8 +4140,11 @@ function panelScreenDealNoteHtml() {
     var mao = d.mao != null ? d.mao : d.screenMao;
     var lao = d.lao != null ? d.lao : d.screenLao;
     if (!(arv > 0) || d.quarantineHold || !(panelScreenEvidenceShape(d, arv) || (typeof panelSeedScreen==='function' && panelSeedScreen(g, d, arv)))) return '';
-    var li = g.geminiListing || d.listing;
-    if (li && (li.listed === true || li.pass === true)) return '';
+    /* Dec 27 listed match: a LISTED/PASS house shows no Screen numbers
+       here either (same as index). Stamp, copy, offer, and the deal
+       fields above stay gated on approval + listing not-found. */
+    var _dnLi = g.geminiListing || d.listing || null;
+    if ((_dnLi && (_dnLi.listed === true || _dnLi.pass === true || /^(active|pending|contingent|listed|for sale|under contract)$/i.test(String(_dnLi.status || _dnLi.listingStatus || '').trim()))) || g.status === 'listed') return '';
     var m = function (n) { return '$' + Number(n).toLocaleString(); };
     return '<div data-screen-deal-note="1" style="color:#ffcc66;font-weight:800;font-size:13px;margin:6px 0">Screen (NOT APPROVED, not saved): ARV ' + m(arv) + ' · MAO ' + m(mao) + ' · LAO ' + m(lao) + ' — fields above stay blank until approved + listing checked.</div>';
   } catch (e) { return ''; }
@@ -4171,11 +4174,18 @@ function panelScreenTrioHtml(g, d) {
       'INSUFFICIENT — 0 qualified anchors and no county appraised fallback for this address; no ARV/MAO/LAO until evidence exists.';
     return '<div data-insufficient-reason="1" class="panel-comps-warn" style="font-weight:800">⚠️ ' + esc(_why) + '</div>' + panelUnapprovedHoldHtml();
   }
-  var _li = (g && g.geminiListing) || d.listing || null;
-  var _blocked = ['active','pending','contingent','listed','for sale','for-sale','forsale','under contract','under-contract','coming soon','coming-soon'];
-  if (_li && (_li.listed === true || _li.pass === true
-      || _blocked.indexOf(String(_li.status || _li.listingStatus || '').trim().toLowerCase()) >= 0)) return panelUnapprovedHoldHtml();
-  if (d.listing && d.listing !== _li && (d.listing.listed === true || d.listing.pass === true)) return panelUnapprovedHoldHtml();
+  /* Dec 27 listed match (Troy: Conversations comps match the other
+     surfaces; a listed house shows it is listed/active). Listed PASS
+     shows the LISTED ON MARKET badge + HOLD and NO Screen trio —
+     same result as index compScreenTrioHtml. Stamp/offer stay gated. */
+  var _pLi = (g && g.geminiListing) || (d && d.listing) || null;
+  var _pListed = !!((_pLi && (_pLi.listed === true || _pLi.pass === true || /^(active|pending|contingent|listed|for sale|under contract)$/i.test(String(_pLi.status || _pLi.listingStatus || '').trim()))) || (g && g.status === 'listed')
+    || (d && d.listing && d.listing !== _pLi && (d.listing.listed === true || d.listing.pass === true)));
+  if (_pListed) {
+    var _pLst = String((g && g.listingStatus) || (_pLi && (_pLi.listingStatus || _pLi.status)) || 'ACTIVE').toUpperCase();
+    if (_pLst === 'LISTED' || _pLst === 'FOR SALE') _pLst = 'ACTIVE';
+    return '<div data-listed-pass="1" class="panel-comps-warn" style="font-weight:800">⛔ LISTED ON MARKET (' + esc(_pLst) + ') — PASS — do not offer.</div>' + panelUnapprovedHoldHtml();
+  }
   var money = function (n) { return (n != null && Number(n) > 0) ? '$' + Number(n).toLocaleString() : '—'; };
   return '<div data-screen-trio="1" class="panel-comps-num" style="color:#ffcc66;font-weight:800">Screen ARV (NOT APPROVED) <b>' + money(_arv) + '</b>'
     + ' <span style="font-weight:400">· low confidence · ' + ((d.best3 && d.best3.length) ? d.best3.length + ' anchor(s)' : ((typeof panelSeedScreen==='function' && panelSeedScreen(g, d, _arv)) ? 'seed Screen, evidence unverified' : 'county appraised fallback, 0 anchors')) + ' · not stamped</span></div>'
@@ -4553,7 +4563,8 @@ function panelGeminiListingHtml(g) {
     return (g && (g.gemini || g.status)) ? '<div class="panel-comps-note">🔎 Checking listing… trio withheld until the listing check resolves.</div>' : '';
   }
   if (li.listed) {
-    return '<div class="panel-comps-warn" style="font-weight:800">⛔ LISTED — PASS (listed-first) · ' + money(li.price)
+    var _liLbl = li.label || ('LISTED ON MARKET (' + String(li.listingStatus || 'ACTIVE').toUpperCase() + ') — PASS (listed-first)');
+    return '<div class="panel-comps-warn" style="font-weight:800">⛔ ' + esc(_liLbl) + ' · ' + money(li.price)
       + (li.mls ? ' · MLS#' + esc(li.mls) : '') + (li.listDate ? ' · listed ' + esc(li.listDate) : '')
       + (li.dom != null ? ' · ' + esc(li.dom) + ' DOM' : '') + (li.source ? ' · ' + esc(li.source) : '') + '</div>';
   }
@@ -4781,7 +4792,8 @@ async function panelStampGeminiFallback(out, d, runPhone){
     if(!state.selectedThread || state.selectedThread.phone !== runPhone) return;
     if(state.panelComps !== out) return;
     if(typeof panelCompsStale === 'function' && panelCompsStale(out, panelCompsAddress(resolvedThreadContact()))) return;
-    if(!d.arv){ if(d.insufficientReason){ out.message=d.insufficientReason; renderContactPanel(); } return; }
+    if(!d.arv && !(+d.screenArv > 0)){ if(d.insufficientReason){ out.message=d.insufficientReason; renderContactPanel(); } return; }
+    if(!d.arv && +d.screenArv > 0){ d.arv = +d.screenArv; if(d.mao == null) d.mao = d.screenMao; if(d.lao == null) d.lao = d.screenLao; }
     /* CANONICAL (Dec 18 round2): server arv/MAO/LAO replace the
        surface-local best-3 average on screen every run — Run Comps
        must read the same numbers as Comps/Quick Offer/PI/Check-a-
@@ -4855,9 +4867,10 @@ function panelListingFallback(out, serverDiag) {
   if (out && out.listingChecked) {
     var st = String(out.listingStatus || '').toLowerCase();
     if (['active','pending','contingent','listed','sold','for sale','under contract'].indexOf(st) >= 0) {
+      var _fbSt = (st === 'listed' || st === 'for sale') ? 'ACTIVE' : st.toUpperCase();
       return { status: 'listed', listed: true, pass: true, price: out.listingPrice || null,
-        mls: out.listingMls || '', source: 'listing feed',
-        label: 'LISTED — PASS (listed-first)' };
+        mls: out.listingMls || '', source: 'listing feed', listingStatus: st,
+        label: 'LISTED ON MARKET (' + _fbSt + ') — PASS (listed-first)' };
     }
     if (serverDiag && /not checked/i.test(serverDiag)) return { status: 'not-checked', listed: false, label: serverDiag }; /* Dec24 exact failure beats feed not-listed flip */
     return { status: st || 'not-listed', listed: false, source: 'listing feed',
@@ -5001,12 +5014,13 @@ function panelCompsResultHtml(g) {
   var _ok = panelValuationApproved(g.address, g.arv);
   var src = g.source ? '<div class="panel-comps-note">Source: ' + esc(g.source) + (g.confidence ? ' · ' + esc(g.confidence) + ' confidence' : '') + (g.basis ? ' · basis: ' + esc(panelScrubValuationText(g.basis, g.address, g.arv)) + ' (distressed sales never anchor ARV)' : '') + (g.confidenceText ? ' — ' + esc(panelScrubValuationText(g.confidenceText, g.address, g.arv)) : '') + ((g.distressedContext && g.distressedContext.length) ? '<br>⚠️ Distressed/as-is context excluded from ARV: ' + g.distressedContext.map(function (c) { return esc(c.address) + ' · $' + Number(c.amount).toLocaleString(); }).join(' · ') : '') + '</div>' : '';
   if (g.status === 'listed') {
-    return '<div class="panel-comps-warn">⛔ LISTED — PASS — ' + esc(panelScrubValuationText(g.message || 'Listed with a realtor', g.address, g.arv)) + ((g.listingPrice || (g.geminiListing && g.geminiListing.price)) ? ' · $' + Number(g.listingPrice || g.geminiListing.price).toLocaleString() : '') + ((g.listingMls || (g.geminiListing && g.geminiListing.mls)) ? ' · MLS#' + esc(g.listingMls || g.geminiListing.mls) : '') + '<br><span>Listed-first: no offer.</span></div>' +
+    var _gLst = String(g.listingStatus || (g.geminiListing && g.geminiListing.listingStatus) || 'ACTIVE').toUpperCase();
+    return '<div class="panel-comps-warn">⛔ LISTED ON MARKET (' + esc(_gLst) + ') — PASS — ' + esc(panelScrubValuationText(g.message || 'Listed with a realtor', g.address, g.arv)) + ((g.listingPrice || (g.geminiListing && g.geminiListing.price)) ? ' · $' + Number(g.listingPrice || g.geminiListing.price).toLocaleString() : '') + ((g.listingMls || (g.geminiListing && g.geminiListing.mls)) ? ' · MLS#' + esc(g.listingMls || g.geminiListing.mls) : '') + '<br><span>Listed-first: no offer.</span></div>' +
       (g.isFallback ? '<div class="panel-comps-warn">📐 Close-match fallback — LOW confidence, NOT exact matches.</div>' : '') +
       panelCompsAllRows(g) +
       (((typeof panelScreenDisclosureHtml === 'function')) ? panelScreenDisclosureHtml(g) : '') +
-      panelUnapprovedHoldHtml() +
-      '<div class="panel-comps-note">Listed — do not offer. Existing ARV/MAO/LAO on this contact left unchanged (not stamped).</div>' + (typeof panelGeminiHtml === 'function' ? panelGeminiHtml(g) : '') + src;
+      (g.gemini ? panelScreenTrioHtml(g, g.gemini) : panelUnapprovedHoldHtml()) +
+      '<div class="panel-comps-note">Listed — do not offer. Screen ARV/MAO/LAO are withheld on a listed house; contact fields are not stamped.</div>' + (typeof panelGeminiHtml === 'function' ? panelGeminiHtml(g) : '') + src;
   }
   if (g.status === 'thin') {
     return '<div class="panel-comps-warn">⛔ THIN COMPS — do not offer on this set. Only ' + g.best.length + ' usable sale(s) found. Verify against county records and add comps before any number is quoted.' +

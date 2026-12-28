@@ -135,8 +135,8 @@ check('exact match: suffix/directional/ZIP', T.exactAddressMatch('825 18th Place
   && T.exactAddressMatch('826 18th Pl SW', '825 18th Pl SW') === false);
 const parsedListing = T.parseRead(JSON.stringify({ arv: 100000, listing: { found: true, address: '1622 S State Ave', status: 'Active', price: 125000, mls: '#22138468', listDate: '2026-12-02', source: 'Redfin' } }));
 check('parse: listing carried, MLS# stripped', parsedListing.listing.found === true && parsedListing.listing.mls === '22138468' && parsedListing.listing.price === 125000);
-check('render: index LISTED PASS + checking + parallel fire', index.includes('LISTED — PASS (listed-first)') && index.includes('Checking listing…') && index.includes("mode: 'listing'") && index.includes('fireGeminiListingCheck(addr); /* parallel'));
-check('render: conv LISTED PASS + checking + parallel fire', conv.includes('LISTED — PASS (listed-first)') && conv.includes('Checking listing…') && conv.includes("mode: 'listing'") && conv.includes('panelGeminiListingHtml'));
+check('render: index LISTED PASS + checking + parallel fire', index.includes('LISTED ON MARKET') && index.includes('— PASS (listed-first)') && index.includes('Checking listing…') && index.includes("mode: 'listing'") && index.includes('fireGeminiListingCheck(addr); /* parallel'));
+check('render: conv LISTED PASS + checking + parallel fire', conv.includes('LISTED ON MARKET') && conv.includes('— PASS (listed-first)') && conv.includes('Checking listing…') && conv.includes("mode: 'listing'") && conv.includes('panelGeminiListingHtml'));
 check('render: index listing updates in place', index.includes("getElementById('geminiListingLine')") && index.includes('el.outerHTML = geminiListingLineHtml(li)'));
 check('no tier% wording in Gemini box (index+conv+server label)', !/MAO[^<]*tierLabel/.test(index) && !index.includes("esc(d.tierLabel)") && !conv.includes("esc(d.tierLabel)") && T.offerMath(65000, 30000).tierLabel === '');
 check('render: MAO ceiling / LAO opening / spread both surfaces', index.includes('MAO ceiling') && index.includes('LAO opening') && conv.includes('MAO ceiling') && conv.includes('LAO opening'));

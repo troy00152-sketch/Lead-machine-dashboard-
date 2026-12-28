@@ -257,14 +257,22 @@ function propertyClassOf(rec) {
       (rec.sqft != null && Number(rec.sqft) === 0 && !(rec.beds > 0)) ||
       (rec.buildings != null && Number(rec.buildings) === 0 && !(rec.beds > 0) && !(rec.sqft > 0))) return 'vacant';
   if (rec.manufactured === true || /manufactured|mobile|single ?wide|double ?wide/i.test(type)) return 'manufactured';
+  if (/\b(commercial|industrial|office|retail|warehouse|hotel|motel|mixed[- ]?use|shopping|restaurant|mercantile|institutional|exempt|church|hospital|medical|clinic|school|parking|garage|utility|storage|auto[- ]?repair|gas[- ]?station)\b/i.test(type) ||
+      /^3[A-Z][0-9A-Z]{0,2}$/i.test(type) || /^[CI][0-9][A-Z0-9]{0,2}$/i.test(type) || /^4[ABC]$/i.test(type)) return 'commercial';
   if (/condo|townhouse|co-?op/i.test(type)) return 'condo';
+  /* NJ MOD-IV class 2 covers condos. The parcel qualifier CONDO is the
+     recorded distinction. Do not mix those sales into a non-condo subject. */
+  if (/_CONDO\b/i.test(String(rec.apn || '') + ' ' + String(rec.sourceRef || ''))) return 'condo';
   if ((rec.units != null && Number(rec.units) > 1) ||
       /duplex|triplex|fourplex|multi|two[ -]?family|2[ -]?family/i.test(type)) return 'multi';
   if (/single|one family|sfr|detached|residential|house|ranch|bungalow/i.test(type) || /[- ]510\b/.test(type)) return 'sfr'; /* Dec24 Marion RES ONE FAMILY PLATTED LOT-510 */
   /* Numeric assessor codes: IN DLGF 500 vacant / 510 SFR / 520+
-     multi; FL FDOR DOR_UC 000 vacant / 001 SFR / 002 mfg /
-     003+008 multi / 004+005 condo. */
+     multi / 300-499 industrial-commercial; OH LUC 300-499, 600-699
+     commercial/industrial/exempt; FL FDOR DOR_UC 000 vacant / 001 SFR /
+     002 mfg / 003+008 multi / 004+005 condo / 010-049 commercial-industrial. */
   if (/^\d+$/.test(type)) {
+    const numCode = parseInt(code, 10);
+    if ((numCode >= 300 && numCode <= 499) || (numCode >= 600 && numCode <= 699) || (type.length === 3 && numCode >= 10 && numCode <= 49)) return 'commercial';
     if (code === '500' || code === '0' || code === '000') return 'vacant';
     if (code === '510' || code === '1' || code === '001') return 'sfr';
     if (code === '2' || code === '002') return 'manufactured';
@@ -295,18 +303,39 @@ function trustedSaleSource(r) {
   const src = String((r && r.source) || '').trim();
   if (!src || AUDIT_GENERIC_SOURCES.test(src)) return false;
   if (/^https?:\/\//i.test(String((r && r.sourceUrl) || ''))) return true;
-  return /\b(county|recorder|register of deeds|deed|assessor|property appraiser|appraiser record|mls|dlfg|dlgf|fdor|capture|ncpts|gis|parcel|cama|prc|title|closing|settlement|attom|realie|corelogic|public record|sales disclosure|sdf)\b/i.test(src);
+  return /\b(county|recorder|register of deeds|deed|assessor|property appraiser|appraiser record|mls|dlfg|dlgf|fdor|capture|ncpts|gis|njogis|parcel|parcels|cama|prc|title|closing|settlement|attom|realie|corelogic|public record|sales disclosure|sdf|sdat)\b/i.test(src);
 }
 function compQualification(subject, r) {
   subject = subject || {}; r = r || {};
   const sCls = propertyClassOf(subject), cCls = propertyClassOf(r);
   const reject = [], screen = [];
+  if (sCls === 'commercial')
+    reject.push('commercial subject — residential ARV/comps do not apply');
+  else if (cCls === 'commercial')
+    reject.push('commercial sale — never a residential comparable for a house subject');
   if (cCls === 'vacant' && sCls !== 'vacant')
     reject.push('vacant land — never a residential comparable for a house subject');
   else if (sCls === 'vacant' && cCls !== 'vacant' && cCls !== 'unknown')
     reject.push('improved sale (' + cCls + ') — not comparable to a vacant-land subject');
   else if (sCls !== 'unknown' && cCls !== 'unknown' && sCls !== cCls)
     reject.push('property type mismatch — comp ' + cCls + ' vs subject ' + sCls + ' (SFR/duplex/multi/land/manufactured/condo never mix)');
+  /* National non-arm's-length / legal-entity screen using live county record fields
+     (owner, deedType, saleValidity) — runs independently before PPSF band without
+     altering locked thresholds. Note: excludes documented non-validated/non-warranty
+     and corporate/institutional transfers; does not prove renovation condition. */
+  const _sv = String(r.saleValidity || '').trim();
+  if (_sv && !/^(0-?valid|valid|yes|true|y|u|qualified)\b/i.test(_sv) &&
+      /\b(not validated|8-not|invalid|non[- ]?arm|non[- ]?usable|unqualified|foreclos|sheriff|tax\s*sale|nominal|related|gift|estate|probate|no|n|false)\b/i.test(_sv)) {
+    reject.push('county sale validity "' + _sv + '" — non-validated / non-arm\'s-length transfer');
+  }
+  const _dt = String(r.deedType || '').trim();
+  if (_dt && /\b(quit\s*claim|quitclaim|qc|fiduciary|sheriff|foreclos|tax\s*deed|executor|administrator|estate|probate|certificate\s*of\s*transfer|affidavit|corrective|gift|divorce|fu|master'?s?\s*deed|referee|marshal|commissioner)\b/i.test(_dt)) {
+    reject.push('non-warranty deed ("' + _dt + '") — excluded from retail ARV comps');
+  }
+  const _own = String(r.owner || '').trim();
+  if (_own && /\b(llc|l\.l\.c\.?|inc\.?|corp\.?|corporation|l\.?p\.?|llp|lllp|ltd\.?|limited|plc|fannie\s*mae|freddie\s*mac|hud|secretary\s*of\s+(?:housing|veterans)|veterans\s*affairs|sheriff|county\s+auditor|land\s*bank|county\s+of|city\s+of|state\s+of|housing\s+authority|bank\s+n\.?a\.?|national\s+association|mortgage\s+servicing|federal\s+national|federal\s+home\s+loan)\b/i.test(_own)) {
+    reject.push('corporate/institutional buyer ("' + _own + '") — non-retail entity transfer excluded from ARV');
+  }
   const sYr = num(subject.yearBuilt), cYr = num(r.yearBuilt != null ? r.yearBuilt : r.year_built);
   if (sYr > 0 && cYr > 0 && cYr >= 2020 && cYr - sYr >= 40)
     reject.push('new-build (' + cYr + ' vs subject ' + sYr + ') — not an equivalent direct comp, ceiling/context only');
@@ -371,6 +400,8 @@ function cleanSale(r) {
     date: r.date ? String(r.date).slice(0, 20) : null,
     beds: num(r.beds), baths: num(r.baths), sqft: num(r.sqft),
     distance: num(r.distance),
+    latitude: (num(r.latitude != null ? r.latitude : r.lat) != null && Math.abs(num(r.latitude != null ? r.latitude : r.lat)) <= 90 && !(num(r.latitude != null ? r.latitude : r.lat) === 0 && num(r.longitude != null ? r.longitude : r.lng) === 0)) ? num(r.latitude != null ? r.latitude : r.lat) : null,
+    longitude: (num(r.longitude != null ? r.longitude : (r.lng != null ? r.lng : r.lon)) != null && Math.abs(num(r.longitude != null ? r.longitude : (r.lng != null ? r.lng : r.lon))) <= 180 && !(num(r.latitude != null ? r.latitude : r.lat) === 0 && num(r.longitude != null ? r.longitude : (r.lng != null ? r.lng : r.lon)) === 0)) ? num(r.longitude != null ? r.longitude : (r.lng != null ? r.lng : r.lon)) : null,
     exactMatch: r.exactMatch === true || r.starred === true,
     kind: r.kind ? String(r.kind).slice(0, 24) : null,
     /* Dec 18 round3 Hillside: a fed adjustedAmount at distressed
@@ -419,6 +450,10 @@ function cleanSale(r) {
     lotSizeSqft: num(r.lotSizeSqft != null ? r.lotSizeSqft : (r.lotSqft != null ? r.lotSqft : r.lotSize)),
     lotAcres: num(r.lotAcres != null ? r.lotAcres : r.acres),
     propertyType: r.propertyType ? String(r.propertyType).slice(0, 60) : null,
+    owner: r.owner ? String(r.owner).slice(0, 120) : null,
+    seller: r.seller ? String(r.seller).slice(0, 120) : null,
+    deedType: r.deedType ? String(r.deedType).slice(0, 80) : null,
+    saleValidity: r.saleValidity ? String(r.saleValidity).slice(0, 80) : null,
     manufactured: r.manufactured === true ? true : (r.manufactured === false ? false : null),
     style: r.style ? String(r.style).slice(0, 60) : null,
     conditionText: (r.conditionText || r.condition) ? String(r.conditionText || r.condition).slice(0, 80) : null,
@@ -656,8 +691,9 @@ function gateListing(listing, subjectAddress, mode) {
     const days = Math.floor((Date.now() - Date.parse(l.listDate + 'T12:00:00Z')) / 86400000);
     if (isFinite(days) && days >= 0) dom = days;
   }
+  const _stLbl = String(l.status || 'Active').trim().toUpperCase();
   return { status: 'listed', listed: true, pass: true,
-    label: 'LISTED — PASS (listed-first)',
+    label: 'LISTED ON MARKET (' + (_stLbl === 'FOR SALE' ? 'ACTIVE' : _stLbl) + ') — PASS (listed-first)',
     address: l.address, price: l.price, mls: l.mls, listDate: l.listDate,
     dom, source: l.source, sourceUrl: l.sourceUrl, listingStatus: l.status };
 }
@@ -2157,10 +2193,11 @@ function anchorWeight(subject, a) {
      Stable, order-independent. */
   let w = 1;
   if (a.distance != null) w *= 1 / (1 + Number(a.distance));
+  else w *= 1 / 3;
   if (a.date) { const mo = Math.max(0, (effectiveNowMs() - Date.parse(a.date)) / (30.44 * 864e5)); w *= 1 / (1 + mo / 12); }
-  if (subject && subject.sqft > 0 && a.sqft > 0) w *= 1 / (1 + Math.abs(a.sqft - subject.sqft) / subject.sqft);
-  if (subject && subject.beds != null && a.beds != null) w *= 1 / (1 + 0.5 * Math.abs(Number(a.beds) - Number(subject.beds)));
-  if (subject && subject.baths != null && a.baths != null) w *= 1 / (1 + 0.5 * Math.abs(Number(a.baths) - Number(subject.baths)));
+  if (subject && subject.sqft > 0) w *= (a.sqft > 0) ? (1 / (1 + Math.abs(a.sqft - subject.sqft) / subject.sqft)) : (1 / 1.4);
+  if (subject && subject.beds != null) w *= (a.beds != null) ? (1 / (1 + 0.5 * Math.abs(Number(a.beds) - Number(subject.beds)))) : (1 / 1.75);
+  if (subject && subject.baths != null) w *= (a.baths != null) ? (1 / (1 + 0.5 * Math.abs(Number(a.baths) - Number(subject.baths)))) : (1 / 1.75);
   return w;
 }
 function weightedP40(anchors, subject) {
@@ -2867,6 +2904,7 @@ function valuationApprovedFor(p) {
   if (!exact3EvidenceComplete(p.best3, subjAddr)) return false;
   if (listingBlocksApproval(p.listing)) return false; /* r15 server-side: known active/pending/contingent/listed never approves */
   /* Dec27 single source truth: panel REVIEW/withheld can never headline APPROVED (Plantation $515k vs REVIEW). */
+  if (p.isCommercial) return false;
   if (p.subjectVerification && p.subjectVerification.verdict !== 'PASS') return false;
   if (p.panelStatus && /review|withheld|insufficient|quarantine/i.test(String(p.panelStatus))) return false;
   if (p.isLot) {
@@ -2940,6 +2978,38 @@ function deterministicCompsInner(subject, sales, priorArv) {
       }
     }
   }
+  /* Dec 28 local: a high-side PPSF reject stays rejected unless at least
+     two other high-side rejects are similar houses. The 1.75 factor is unchanged.
+     A lone high outlier stays out. A supported upper cluster can reach ranking. */
+  if (_ppsfBand.rejected.length) {
+    const high = _ppsfBand.rejected.filter(x => /above band/.test(String(x.reason || '')));
+    const similar = (a, b) => {
+      if (!a || !b) return false;
+      if (a.beds != null && b.beds != null && Math.abs(Number(a.beds) - Number(b.beds)) > 1) return false;
+      if (a.baths != null && b.baths != null && Math.abs(Number(a.baths) - Number(b.baths)) > 1) return false;
+      const sa = Number(a.sqft), sb = Number(b.sqft);
+      if (sa > 0 && sb > 0 && Math.abs(sa - sb) / Math.min(sa, sb) > 0.25) return false;
+      return true;
+    };
+    const restoreAddr = new Set();
+    for (const x of high) {
+      const peers = high.filter(y => y !== x && similar(x.comp, y.comp));
+      if (peers.length >= 2) restoreAddr.add(String(x.comp && x.comp.address || '').toLowerCase());
+    }
+    if (restoreAddr.size) {
+      for (let i = 0; i < fed.length; i++) {
+        const key = String(fed[i] && fed[i].address || '').toLowerCase();
+        if (!restoreAddr.has(key)) continue;
+        const reasons = fed[i].qualificationReasons || [];
+        if (!reasons.some(r => /above band/.test(String(r))) && !/above band/.test(String(fed[i].note || ''))) continue;
+        const copy = Object.assign({}, fed[i]);
+        copy.excluded = false;
+        if (copy.compQuality === 'rejected') copy.compQuality = (copy.qualification && copy.qualification.status) || 'qualified';
+        copy.qualificationReasons = reasons.filter(r => !/above band/.test(String(r)));
+        fed[i] = copy;
+      }
+    }
+  }
   const cleanFed = fed.filter(r => !r.excluded && !r.distressed);
   const ppsf = _ppsfBand.medianPpsf || medianNum((cleanFed.length ? cleanFed : fed)
     .filter(r => r.sqft > 0).map(r => r.amount / r.sqft));
@@ -2951,8 +3021,12 @@ function deterministicCompsInner(subject, sales, priorArv) {
   const clusterOf = (rows) => {
     if (subject.beds != null && subject.baths != null) return rows;
     const groups = new Map();
-    rows.forEach(r => { const k = (r.beds == null ? '?' : r.beds) + '/' + (r.baths == null ? '?' : r.baths);
-      if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
+    rows.forEach(r => {
+      const bk = subject.beds != null ? '*' : (r.beds == null ? '?' : r.beds);
+      const bak = subject.baths != null ? '*' : (r.baths == null ? '?' : r.baths);
+      const k = bk + '/' + bak;
+      if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r);
+    });
     return [...groups.entries()].sort((a, b) =>
       (b[1].length - a[1].length) || (medianNum(a[1].map(r => r.amount)) - medianNum(b[1].map(r => r.amount))) ||
       String(a[0]).localeCompare(String(b[0])))[0]?.[1] || [];
@@ -2970,8 +3044,8 @@ function deterministicCompsInner(subject, sales, priorArv) {
   const sortAnchors = (rows) => rows.slice().sort((a, b) =>
     ((auditSaleEvidence(b).verified ? 1 : 0) - (auditSaleEvidence(a).verified ? 1 : 0)) ||
     (exactRankG(a) - exactRankG(b)) ||
-    ((subject.beds != null && a.beds != null ? Math.abs(Number(a.beds) - Number(subject.beds)) : 0)
-      - (subject.beds != null && b.beds != null ? Math.abs(Number(b.beds) - Number(subject.beds)) : 0)) ||
+    ((subject.beds != null ? (a.beds != null ? Math.abs(Number(a.beds) - Number(subject.beds)) : 99) : 0)
+      - (subject.beds != null ? (b.beds != null ? Math.abs(Number(b.beds) - Number(subject.beds)) : 99) : 0)) ||
     (anchorWeight(subject, b) - anchorWeight(subject, a)) ||
     (a.amount - b.amount) || anchorTie(a, b));
   /* 0033: pool entry never manufactures verification — fed-sale /
@@ -2999,6 +3073,7 @@ function deterministicCompsInner(subject, sales, priorArv) {
     date: r.date || null, beds: r.beds != null ? r.beds : null,
     baths: r.baths != null ? r.baths : null, sqft: r.sqft || null,
     distance: r.distance != null ? r.distance : null,
+    latitude: r.latitude != null ? r.latitude : null, longitude: r.longitude != null ? r.longitude : null,
     source: (r.source && !AUDIT_GENERIC_SOURCES.test(String(r.source).trim())) ? r.source : 'source not recorded', sourceUrl: r.sourceUrl || '',
     sourceRef: r.sourceRef || r.sourceRecordId || r.recordId || r.parcel || r.apn || r.mlsId || r.deedRef || null,
     soldStatus: r.soldStatus || r.saleStatus || r.status || null,
@@ -3162,13 +3237,14 @@ function deterministicCompsInner(subject, sales, priorArv) {
        (<=1.45x low), so a distressed low sale defined the cluster
        and retail sales were the outliers. Retail-gap cluster now. */
     const wCluster = clusterRetail(dropLowOutliers(clusterPool))
-      .slice().sort((a, b) => (a.amount - b.amount) || anchorTie(a, b));
+      .slice().sort((a, b) => (anchorWeight(subject, b) - anchorWeight(subject, a)) ||
+        String(b.date || '').localeCompare(String(a.date || '')) || (a.amount - b.amount) || anchorTie(a, b));
     /* Label honesty: verified ultra-widen reaches 120mo — a 2020 sale
        must not read as inside a 60mo widen. */
     const _wOldestMo = Math.max.apply(null, wCluster.slice(0, 3)
       .map(r => r.date ? (now - Date.parse(r.date)) / (30.44 * 864e5) : 0).concat([0]));
-    const _wLabel = widenedPool.length ? '36mo/sqft \u00b150%'
-      : (_wOldestMo > 60 ? '120mo verified/any sqft/25mi' : '60mo/any sqft/25mi');
+    const _wLabel = _wOldestMo > 60 ? '120mo verified/any sqft/25mi'
+      : ((_wOldestMo > 36 || !widenedPool.length) ? '60mo/any sqft/25mi' : '36mo/sqft \u00b150%');
     if (wCluster.length) {
       const wBest = wCluster.slice(0, 3).map(r => { const ev = auditSaleEvidence(r); return { address: r.address, amount: Math.round(r.amount),
         date: r.date || null, beds: r.beds != null ? r.beds : null, baths: r.baths != null ? r.baths : null,
@@ -3191,6 +3267,8 @@ function deterministicCompsInner(subject, sales, priorArv) {
           fieldsFilled: Array.isArray(r.enrichment.fieldsFilled) ? r.enrichment.fieldsFilled.slice(0, 16) : [] } : null,
     enrichmentConflicts: Array.isArray(r.enrichmentConflicts) ? r.enrichmentConflicts.slice(0, 6) : null, valueKind: r.valueKind || r.recordType || r.amountKind || null, classification: r.classification || null, sourceKind: r.sourceKind || null, priceKind: r.priceKind || null,
         distance: r.distance != null ? r.distance : null,
+        latitude: r.latitude != null ? r.latitude : null, longitude: r.longitude != null ? r.longitude : null,
+    latitude: r.latitude != null ? r.latitude : null, longitude: r.longitude != null ? r.longitude : null,
         pricePerSqft: (num(r.amount) > 0 && num(r.sqft) > 0) ? Math.round(num(r.amount) / num(r.sqft) * 100) / 100 : null,
         evidenceClass: compEvidenceClass(r), evidenceLabel: COMP_EVIDENCE_LABEL[compEvidenceClass(r)],
         factorBreakdown: compFactorBreakdown(subject, r, ppsf || null),
@@ -3708,6 +3786,15 @@ exports.handler = async (event) => {
       if (!(subject.appraisedValue > 0) && f.appraisedValue > 0) subject.appraisedValue = f.appraisedValue;
       if (!subject.county && countyEv.county) subject.county = countyEv.county;
       if (f._factSource) subject._factSource = f._factSource;
+      /* County parcel centroid only. Never a geocode, and never copied
+         onto a subject whose county facts have no geometry. */
+      if (subject.latitude == null && f.latitude != null && f.longitude != null
+          && isFinite(Number(f.latitude)) && isFinite(Number(f.longitude))
+          && Math.abs(Number(f.latitude)) <= 90 && Math.abs(Number(f.longitude)) <= 180
+          && !(Number(f.latitude) === 0 && Number(f.longitude) === 0)) {
+        subject.latitude = Number(f.latitude);
+        subject.longitude = Number(f.longitude);
+      }
     }
     const countyAnchors = ((countyEv && countyEv.anchors) || []).filter(a => a.verified)
       .map(a => cleanSale(a)).filter(Boolean);
@@ -3850,17 +3937,8 @@ exports.handler = async (event) => {
       /* Dec 23 Taylor Rd: rural town pools are thin — same-county
          widened pool (Beaufort) before county-appraised fallback. */
       if (!owned) { owned = await tryPool('county'); if (owned) { owned = adjustPoolRead(subject, owned, (cl && cl.appraisedValue) || subject.appraisedValue, cl); ownedKind = 'same-county market pool anchors (WIDENED area)'; } }
-      const _appraisedFb = (cl && cl.appraisedValue > 0) ? cl.appraisedValue : subject.appraisedValue;
-      if (!owned && _appraisedFb > 0) {
-        const arvC = Math.round(_appraisedFb);
-        owned = { deterministic: true, thin: true, closeMatchThin: true, countyAppraised: true,
-          noAnchor: false, doNotStamp: true, arv: arvC, arvLow: arvC, arvHigh: arvC,
-          best3: [], anchorCount: 0, confidence: 'low', priorArv: null,
-          basis: 'county appraised value close-match — ' + ((cl && cl.county) || subject.county || 'county') +
-            ' GIS appraised $' + arvC.toLocaleString() + ', LOW confidence, NOT stamped',
-          verify: ['No evidence-verified sold anchor in owned evidence (paid comp feed disconnected, Troy Dec 20) — numbers off the free county appraised value, LOW, NOT stamped; hand-check comps before offering.'] };
-        ownedKind = 'county appraised value';
-      }
+      /* County appraised/assessed value is not a sold-comp ARV.
+         With zero sold anchors, do not publish appraisal as ARV/MAO/LAO. */
       if (owned) {
         owned.closeMatchThin = true; owned.thin = true; owned.doNotStamp = true; owned.poolDerived = true;
         owned.confidence = 'low'; owned.ownedFallback = ownedKind;
@@ -3943,7 +4021,7 @@ exports.handler = async (event) => {
          : det.thin ? ((det.anchorCount > 0) ? 'Deterministic selected anchor(s) — headline prior ARV stands, nothing stamped' : 'Selected anchors unavailable — prior/deal-room ARV headline, nothing stamped') : 'Deterministic anchor read — see audit trail for sale verification',
       model: groundingModel, sources: groundingSources, salesFed: verified.length, droppedInvented: groundingDropped,
       subjectVerification: subjectVerificationFor(subject),
-      subject: { address: subject.address, beds: subject.beds, baths: subject.baths, bathsAssumed: !!subject.bathsAssumed, sqft: subject.sqft, units: subject.units != null ? subject.units : null, propertyType: subject.propertyType || '', yearBuilt: subject.yearBuilt != null ? subject.yearBuilt : null, subdivision: subject.subdivision || null, neighborhood: subject.neighborhood || null, lotSizeSqft: subject.lotSizeSqft != null ? subject.lotSizeSqft : null, lotAcres: subject.lotAcres != null ? subject.lotAcres : null, style: subject.style || null, condition: subject.conditionText || null, isLot,
+      subject: { address: subject.address, latitude: subject.latitude != null ? subject.latitude : null, longitude: subject.longitude != null ? subject.longitude : null, beds: subject.beds, baths: subject.baths, bathsAssumed: !!subject.bathsAssumed, sqft: subject.sqft, units: subject.units != null ? subject.units : null, propertyType: subject.propertyType || '', yearBuilt: subject.yearBuilt != null ? subject.yearBuilt : null, subdivision: subject.subdivision || null, neighborhood: subject.neighborhood || null, lotSizeSqft: subject.lotSizeSqft != null ? subject.lotSizeSqft : null, lotAcres: subject.lotAcres != null ? subject.lotAcres : null, style: subject.style || null, condition: subject.conditionText || null, isLot,
         /* Dec 24: NC legal leg (OneMap) loses 6s race while NCPTS
            county evidence already carries APN/legal/owner/appraised
            — payload ignored it, APN/legal blank live. Evidence facts
@@ -3954,11 +4032,13 @@ exports.handler = async (event) => {
         county: (cl && cl.county) || (countyEv && countyEv.county) || subject.county || null,
         owner: (cl && cl.owner) || (countyEv && countyEv.subjectFacts && countyEv.subjectFacts.owner) || null,
         legalStatus: (cl && cl.found && cl.status) ? cl.status
-          : ((countyEv && countyEv.subjectFacts && countyEv.subjectFacts.legal)
-            ? 'FOUND — ' + (countyEv.source || 'county assessor') + '; verify vs recorded deed/title before contract (GIS is not title proof)'
-            : ((cl && cl.status) || 'NOT FOUND — never invented; pull county assessor/recorder before contract')),
+          : ((countyEv && countyEv.subjectFacts && (countyEv.subjectFacts.legal || countyEv.subjectFacts.apn))
+            ? 'FOUND — ' + (countyEv.source || 'county assessor') + ' parcel ' + (countyEv.subjectFacts.apn || '') + '; verify vs recorded deed/title before contract (GIS is not title proof)'
+            : ((cl && cl.status && /no free county GIS provider wired/i.test(String(cl.status)) && countyEv && /subject parcel not found in /i.test(String(countyEv.status || '')))
+              ? 'NOT FOUND in ' + (countyEv.source || 'county GIS') + ' — identity unverified; never invented; pull county assessor/recorder before contract'
+              : ((cl && cl.status) || 'NOT FOUND — never invented; pull county assessor/recorder before contract'))),
         appraisedValue: (cl && cl.appraisedValue) || subject.appraisedValue || null },
-      isLot, repairs: repairsEff, excluded: [], distressedRead: '', unsafe: '', read: det.headlineHeld ? 'Headline lock: established ARV stands; fresh set shown as screen-only context, nothing stamped.' : det.closeMatchThin ? 'Close-match thin: ' + det.anchorCount + ' selected anchor(s), LOW — numbers to work off, hand-check before offering.' : det.thin ? 'Thin: fewer than 3 exact selected anchors — prior ARV stands.' : 'Selected anchors, weighted p40 ARV of adjusted anchors (sale verification per audit trail).',
+      isLot, repairs: repairsEff, excluded: [], distressedRead: '', unsafe: '', read: det.headlineHeld ? 'Headline lock: established ARV stands; fresh set shown as screen-only context, nothing stamped.' : det.closeMatchThin ? 'Close-match thin: ' + det.anchorCount + ' selected anchor(s), LOW — numbers to work off, hand-check before offering.' : det.thin ? ((opts.rejectedPriorArv && Math.round(num(det.arv)) !== Math.round(num(opts.rejectedPriorArv))) ? 'Thin: fewer than 3 exact selected anchors — screen read only, prior ARV not used.' : 'Thin: fewer than 3 exact selected anchors — prior ARV stands.') : 'Selected anchors, weighted p40 ARV of adjusted anchors (sale verification per audit trail).',
       listing: { status: 'checking', listed: false, label: 'Checking listing…' },
       mao: math.mao, lao: math.lao, spread: math.spread, tier: math.tier, tierLabel: math.tierLabel,
       note: det.thin ? 'Thin read — do not stamp new ARV/MAO.' : 'Deterministic anchor read — sale verification per audit trail.',
@@ -3978,7 +4058,19 @@ exports.handler = async (event) => {
     }
     /* Dec 23: zero-evidence houses must state the EXACT reason,
        never a generic disconnected/busy line (Taylor Rd). */
-    if (!(payload.arv > 0)) {
+    if (countyEv && countyEv.excluded) {
+      payload.nonDisclosureExcluded = true;
+      payload.excludedReason = countyEv.excludedReason || countyEv.reason || 'non-disclosure state';
+      payload.panelStatus = 'EXCLUDED — NON-DISCLOSURE STATE';
+      payload.insufficientReason = 'EXCLUDED — ' + payload.excludedReason;
+      payload.verify = (payload.verify || []).concat([payload.insufficientReason]);
+    } else if (propertyClassOf(subject) === 'commercial') {
+      payload.isCommercial = true;
+      payload.arv = null; payload.mao = null; payload.lao = null; payload.spread = null;
+      payload.panelStatus = 'EXCLUDED — COMMERCIAL PROPERTY';
+      payload.insufficientReason = 'COMMERCIAL PROPERTY — county parcel class "' + String(subject.propertyType || 'commercial') + '" is commercial/non-residential; residential ARV/MAO/LAO comps do not apply.';
+      payload.verify = (payload.verify || []).concat([payload.insufficientReason]);
+    } else if (!(payload.arv > 0)) {
       const reasons = ['0 qualified sold anchors in owned evidence'];
       if (!((cl && cl.appraisedValue > 0) || subject.appraisedValue > 0))
         reasons.push('no county appraised record matched this address');
@@ -3992,6 +4084,7 @@ exports.handler = async (event) => {
     }
     payload.countyEvidence = countyEv ? { adapter: countyEv.adapter, county: countyEv.county, source: countyEv.source,
       verifiedAnchorCount: countyEv.verifiedAnchorCount, approvedPath: countyEv.approvedPath, status: countyEv.status,
+      excluded: !!countyEv.excluded,
       enrichmentPartial: !!countyEv.enrichmentPartial,
       subjectFacts: countyEv.subjectFacts } : null;
     payload.auditTrail = canonicalAuditTrail(subject, det, verified, groundingDropped);
@@ -4019,12 +4112,14 @@ exports.handler = async (event) => {
     try { const lc = await listingCacheGet(event, subject); if (lc && lc.listing) payload.listing = lc.listing; } catch (e) {}
     payload.cachedAt = Date.now();
     payload.panelStatus = (payload.subjectVerification && payload.subjectVerification.verdict !== 'PASS') ? 'REVIEW — NOT APPROVED' : (valuationApprovedFor(payload) ? 'APPROVED' : 'REVIEW — NOT APPROVED'); payload.valuationApproved = valuationApprovedFor(payload); /* r14 canonical flag, fresh only */
+    if (payload.nonDisclosureExcluded) { payload.panelStatus = 'EXCLUDED — NON-DISCLOSURE STATE'; payload.valuationApproved = false; }
+    if (payload.isCommercial) { payload.panelStatus = 'EXCLUDED — COMMERCIAL PROPERTY'; payload.valuationApproved = false; }
     await attachAiReader(payload, subject, verified, { deadlineMs: evidenceStart + 22500 }); /* Dec25 AI reader audit, never overrides headline/gate */
     payload.anchorPool = det.best3 || [];
     /* Dec27 server fallback: empty/insufficient live read restores
        last valid Screen from cc-comps-cache Blobs (fresh browser
        included); valid live Screen saves/refreshes that record. */
-    if (!(payload.arv > 0)) payload = await applyScreenFallback(event, subject, payload, repairsEff);
+    if (!(payload.arv > 0) && !payload.isCommercial && !payload.nonDisclosureExcluded) payload = await applyScreenFallback(event, subject, payload, repairsEff);
     else await screenFallbackSet(event, subject, payload).catch(() => null);
     const cacheRes = await compsCacheSet(event, subject, payload);
     if (cacheRes && cacheRes.existing) {
@@ -4148,7 +4243,7 @@ exports.handler = async (event) => {
     groundingAttempts, diag: diagLine(groundingAttempts, fedAttempts),
     droppedInvented: dropped,
     subjectVerification: subjectVerificationFor(subject),
-    subject: { address: subject.address, beds: subject.beds, baths: subject.baths, bathsAssumed: !!subject.bathsAssumed, sqft: subject.sqft, units: subject.units != null ? subject.units : null, propertyType: subject.propertyType || '', yearBuilt: subject.yearBuilt != null ? subject.yearBuilt : null, subdivision: subject.subdivision || null, neighborhood: subject.neighborhood || null, lotSizeSqft: subject.lotSizeSqft != null ? subject.lotSizeSqft : null, lotAcres: subject.lotAcres != null ? subject.lotAcres : null, style: subject.style || null, condition: subject.conditionText || null, isLot },
+    subject: { address: subject.address, latitude: subject.latitude != null ? subject.latitude : null, longitude: subject.longitude != null ? subject.longitude : null, beds: subject.beds, baths: subject.baths, bathsAssumed: !!subject.bathsAssumed, sqft: subject.sqft, units: subject.units != null ? subject.units : null, propertyType: subject.propertyType || '', yearBuilt: subject.yearBuilt != null ? subject.yearBuilt : null, subdivision: subject.subdivision || null, neighborhood: subject.neighborhood || null, lotSizeSqft: subject.lotSizeSqft != null ? subject.lotSizeSqft : null, lotAcres: subject.lotAcres != null ? subject.lotAcres : null, style: subject.style || null, condition: subject.conditionText || null, isLot },
     isLot,
     repairs: repairsEff,
     arv: read.arv, arvLow: read.arvLow, arvHigh: read.arvHigh,

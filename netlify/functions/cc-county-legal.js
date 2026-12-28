@@ -121,8 +121,9 @@ const PROVIDERS = {
 function clean(v) { const s = String(v == null ? '' : v).replace(/\s+/g, ' ').trim(); return s || null; }
 function escSql(s) { return String(s || '').replace(/'/g, "''").replace(/[%_]/g, ''); }
 const DIRS = new Set(['N', 'S', 'E', 'W', 'NE', 'NW', 'SE', 'SW',
-  'NORTH', 'SOUTH', 'EAST', 'WEST', 'NORTHEAST', 'NORTHWEST', 'SOUTHEAST', 'SOUTHWEST']);
-const DIR_ABBR = { NORTH: 'N', SOUTH: 'S', EAST: 'E', WEST: 'W',
+  'NORTH', 'SOUTH', 'EAST', 'WEST', 'NORTHEAST', 'NORTHWEST', 'SOUTHEAST', 'SOUTHWEST',
+  'NO', 'SO']); /* NJ county records write NO./SO. for North/South */
+const DIR_ABBR = { NORTH: 'N', SOUTH: 'S', EAST: 'E', WEST: 'W', NO: 'N', SO: 'S',
   NORTHEAST: 'NE', NORTHWEST: 'NW', SOUTHEAST: 'SE', SOUTHWEST: 'SW' };
 const SUFFIXES = { ST: 'ST', STREET: 'ST', AVE: 'AVE', AVENUE: 'AVE', RD: 'RD', ROAD: 'RD',
   DR: 'DR', DRIVE: 'DR', LN: 'LN', LANE: 'LN', PL: 'PL', PLACE: 'PL', CT: 'CT', COURT: 'CT',
@@ -201,7 +202,10 @@ function exactMatch(rec, q, query, opts) {
     SIXTH:'6TH', SEVENTH:'7TH', EIGHTH:'8TH', NINTH:'9TH', TENTH:'10TH',
     ELEVENTH:'11TH', TWELFTH:'12TH' };
   const normOrd = (arr) => arr.map(t => ORD[t] || t).join('');
-  if (normOrd(recName) !== normOrd(q.name)) return false; /* BROOK HAVEN == BROOKHAVEN (Pitt) */
+  /* Cuyahoga writes numbered streets bare ("108"); leads write
+     "108th" or "108". Same numbered street, not a different name. */
+  const bareNum = (s) => String(s).replace(/(\d+)(ST|ND|RD|TH)\b/g, '$1');
+  if (normOrd(recName) !== normOrd(q.name) && bareNum(normOrd(recName)) !== bareNum(normOrd(q.name))) return false; /* BROOK HAVEN == BROOKHAVEN (Pitt) */
   const qzip = String((query && query.zip) || '').replace(/\D/g, '').slice(0, 5);
   const rzip = String(rec.zip || '').replace(/\D/g, '').slice(0, 5);
   if (!(opts && opts.ignoreZip) && qzip && rzip && qzip !== rzip) return false;
@@ -299,7 +303,12 @@ async function lookup(query, fetchFn, event) {
         if (timer) clearTimeout(timer);
         if (r && r.ok === false && r.status >= 500) throw new Error('GIS HTTP ' + r.status);
         const d = await r.json();
-        if (d && d.error) { lastErr = d.error.message || 'GIS error'; break; }
+        if (d && d.error) {
+          lastErr = d.error.message || 'GIS error';
+          /* A GIS error body such as "Failed to execute query" is not proof the parcel is absent. Retry this WHERE inside the existing attempt budget. */
+          if (/failed to execute query/i.test(String(lastErr)) && attempt < 2) { await sleep(attempt === 0 ? 250 : 750); continue; }
+          break;
+        }
         const got = (d && d.features) || [];
         if (got.length >= 200) truncated = true;
         features = features.concat(got);
