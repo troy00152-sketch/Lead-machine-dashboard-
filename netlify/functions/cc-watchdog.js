@@ -1339,9 +1339,9 @@ async function scan(opts, event) {
           (f) =>
             f.type === 'stuck-call' &&
             f.callId === callId &&
-            f.status === 'resolved' &&
-            typeof f.resolvedAt === 'number' &&
-            recUpdatedAt < f.resolvedAt
+            (f.status === 'resolved' || f.status === 'dismissed') &&
+            typeof (f.resolvedAt || f.dismissedAt) === 'number' &&
+            recUpdatedAt < (f.resolvedAt || f.dismissedAt)
         )
       ) {
         continue;
@@ -2013,7 +2013,7 @@ async function dismissFlags(ids, event) {
   const want = new Set((ids || []).filter(Boolean));
   let dismissed = 0;
   for (const f of flags) {
-    if (want.has(f.id) && isOpenFlag(f)) { f.status = 'dismissed'; dismissed += 1; }
+    if (want.has(f.id) && isOpenFlag(f)) { f.status = 'dismissed'; f.dismissedAt = Date.now(); dismissed += 1; }
   }
   if (dismissed) await saveFlags(ns, flags);
   return { ok: true, dismissed, openCount: flags.filter(isOpenFlag).length };
@@ -2024,7 +2024,7 @@ async function dismissFlag(id, event) {
   const openCount = () => flags.filter(isOpenFlag).length;
   const f = flags.find((x) => x.id === id);
   if (!f) return { ok: false, openCount: openCount() };
-  f.status = 'dismissed';
+  f.status = 'dismissed'; f.dismissedAt = Date.now();
   await saveFlags(ns, flags);
   return { ok: true, openCount: openCount() };
 }
