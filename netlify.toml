@@ -12,7 +12,7 @@
 # title-order send is attempted that day).
 
 [functions]
-  included_files = ["knowledge/**", "netlify/functions/nj-sr1a-living/**"]
+  included_files = ["knowledge/**"]
 
 # Webhook bot await (Nov 26, 2026 silent-bot fix): telnyx-webhook now
 # awaits the bot hook (bounded 22s) + push (~3s) before responding.
@@ -21,6 +21,7 @@
 # 26s maximum for synchronous functions.
 [functions."telnyx-webhook"]
   timeout = 26
+  included_files = ["knowledge/**", "netlify/functions/nj-sr1a-living/**"]
 
 # Conversations feed (Dec 2, 2026 — R2 feed fix): the threads and
 # stats actions scan the whole thread store, so at production Blobs
@@ -41,6 +42,7 @@
 # in ~1 s at production latency), and the 26 s maximum is the
 # backstop, same shape as telnyx-webhook / cc-conversations-api.
 [functions."cc-buyer-blast"]
+  included_files = ["knowledge/**", "netlify/functions/nj-sr1a-living/**"]
   timeout = 26
 
 # KPI / Pipeline feed (Dec 10, 2026 — Troy: Pipeline "couldn't load"
@@ -85,6 +87,7 @@
 # 20-80s after the ring budget is spent; the event-driven trigger
 # (agent-leg timeout call.hangup) is the fast path.
 [functions."cc-inbound-sweep"]
+  included_files = ["knowledge/**", "netlify/functions/nj-sr1a-living/**"]
   schedule = "* * * * *"
 
 # Workflow-engine tick (Nov 28, 2026, L14(3) fix): every minute this
@@ -365,6 +368,7 @@
 # timeout — same 26s budget as the other model/comps functions.
 [functions."gemini-comps"]
   timeout = 26
+  included_files = ["knowledge/**", "netlify/functions/nj-sr1a-living/**"]
 
 # Second Brain CEO Audit (Dec 14, 2026): Sunday 8 PM EST = Mon 01:00
 # UTC. Daylight time it lands Sun 9 PM EDT (UTC schedules do not
@@ -372,6 +376,7 @@
 [functions."cc-ceo-audit-scheduled"]
   schedule = "0 1 * * 1"
   timeout = 26
+  included_files = ["knowledge/**", "netlify/functions/nj-sr1a-living/**"]
 
 # Phase 1 Data Protection (Dec 19 2026): nightly 07:00 UTC = 2 AM EST.
 # Schedule on the WRAPPER only — cc-backup itself is the admin HTTP API
@@ -420,3 +425,60 @@
 [functions."cc-comps-scheduled"]
   schedule = "*/20 * * * *"
   timeout = 26
+  included_files = ["knowledge/**", "netlify/functions/nj-sr1a-living/**"]
+
+# NJ SR1A living-area shards are read by cc-county-evidence and by every
+# function that bundles it. Listing them on every function copied 25 MB into
+# all 168 function bundles and the Dec 28 build ran out of disk (ENOSPC).
+# Keep the shards only on the functions that can load that reader.
+
+[functions."cc-bot-config"]
+  included_files = ["knowledge/**", "netlify/functions/nj-sr1a-living/**"]
+
+[functions."cc-bot-diag"]
+  included_files = ["knowledge/**", "netlify/functions/nj-sr1a-living/**"]
+
+[functions."cc-bot-drafts"]
+  included_files = ["knowledge/**", "netlify/functions/nj-sr1a-living/**"]
+
+[functions."cc-bot-hook"]
+  included_files = ["knowledge/**", "netlify/functions/nj-sr1a-living/**"]
+
+[functions."cc-bot-runner"]
+  included_files = ["knowledge/**", "netlify/functions/nj-sr1a-living/**"]
+
+[functions."cc-client"]
+  included_files = ["knowledge/**", "netlify/functions/nj-sr1a-living/**"]
+
+[functions."cc-comps-ai-reader"]
+  included_files = ["knowledge/**", "netlify/functions/nj-sr1a-living/**"]
+
+[functions."cc-county-evidence"]
+  included_files = ["knowledge/**", "netlify/functions/nj-sr1a-living/**"]
+
+[functions."cc-dialer-api"]
+  included_files = ["knowledge/**", "netlify/functions/nj-sr1a-living/**"]
+
+[functions."cc-dossier-api"]
+  included_files = ["knowledge/**", "netlify/functions/nj-sr1a-living/**"]
+
+[functions."cc-email-loi-send"]
+  included_files = ["knowledge/**", "netlify/functions/nj-sr1a-living/**"]
+
+[functions."cc-offer-loi"]
+  included_files = ["knowledge/**", "netlify/functions/nj-sr1a-living/**"]
+
+[functions."cc-sam-tools"]
+  included_files = ["knowledge/**", "netlify/functions/nj-sr1a-living/**"]
+
+[functions."comps-adapter"]
+  included_files = ["knowledge/**", "netlify/functions/nj-sr1a-living/**"]
+
+[functions."deals-api"]
+  included_files = ["knowledge/**", "netlify/functions/nj-sr1a-living/**"]
+
+[functions."mail-loi"]
+  included_files = ["knowledge/**", "netlify/functions/nj-sr1a-living/**"]
+
+[functions."telnyx-voice-webhook"]
+  included_files = ["knowledge/**", "netlify/functions/nj-sr1a-living/**"]
