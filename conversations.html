@@ -1040,7 +1040,7 @@
   }
 </style>
 <!-- PWA (v1): manifest, theme, iOS install support, service worker -->
-<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
 <meta name="theme-color" content="#050a14" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -7006,7 +7006,7 @@ function startPresenceHeartbeat() {
     if (__presenceTimer) return;
     sendPresenceHeartbeat();
     __presenceTimer = setInterval(function () {
-      if (!document.hidden) sendPresenceHeartbeat();
+      if (!document.hidden && !callState.dialing && !rtcConnecting) sendPresenceHeartbeat();
     }, 10000);
   } catch (e) { /* heartbeat is best-effort */ }
 }
@@ -8324,7 +8324,9 @@ async function declineInboundCall() {
   if (pid) hangupBody.callId = pid;
   var legId = inboundAgentLegId(call);
   if (legId) hangupBody.agentLeg = legId;
-  try { await callApi('', hangupBody); } catch (e) { /* already gone */ }
+  if (hangupBody.callId || hangupBody.agentLeg) {
+    try { await callApi('', hangupBody); } catch (e) { /* already gone */ }
+  }
 }
 async function ensureRtc(cfg) {
   // A client that exists but is no longer live (token died, signaling
@@ -8965,7 +8967,9 @@ async function endCurrentCall() {
   if (pid) hangupBody.callId = pid;
   var legId = inboundAgentLegId(leg);
   if (legId) hangupBody.agentLeg = legId;
-  try { await callApi('', hangupBody); } catch (e) { /* already gone */ }
+  if (hangupBody.callId || hangupBody.agentLeg) {
+    try { await callApi('', hangupBody); } catch (e) { /* already gone */ }
+  }
   // One final status read so a call the poll never saw bridged is
   // still labelled "Call ended — m:ss" instead of "Missed call":
   // the server record carries bridgedAt once the legs joined.
@@ -9137,7 +9141,27 @@ async function startCall(phone, from) {
       }
     } catch (e) { /* identity hint only — never blocks a dial */ }
     __callStartedAt = Date.now();
-    var data = await callApi('', body);
+    var data;
+    try {
+      data = await callApi('', body);
+    } catch (startErr) {
+      if (startErr && (startErr.status === 409 || (startErr.data && startErr.data.reason === 'presence-stale'))) {
+        if (__dialCancelled()) return;
+        setCallStatus('Reconnecting audio…');
+        var retryCfg = await checkVoiceConfig();
+        if (!retryCfg) throw startErr;
+        await __freshRtcForDial(retryCfg);
+        if (__dialCancelled()) return;
+        if (retryCfg.sipUri) { agentSipUri = retryCfg.sipUri; body.agentSipUri = retryCfg.sipUri; }
+        try { await Promise.race([sendPresenceHeartbeat(), new Promise(function (r) { setTimeout(r, 3000); })]); } catch (_) {}
+        if (__dialCancelled()) return;
+        setCallStatus('Calling…');
+        __callStartedAt = Date.now();
+        data = await callApi('', body);
+      } else {
+        throw startErr;
+      }
+    }
     if (__dialCancelled()) {
       /* End was hit while the start POST was in flight: hang the
          just-created leg up server-side, never go live. */
@@ -9371,7 +9395,7 @@ function renderDialFrom() {
       opts.forEach(function (o) { (o.market === t.market ? dLead : dRest).push(o); });
       opts = dLead.concat(dRest);
     }
-  } else if (t && t.ourNumber) {
+  } else if (t && t.ourNumber && digitsOnly(t.ourNumber) !== '3177793263') {
     opts = [{ value: t.ourNumber, market: t.market || '', label: fmtPhone(t.ourNumber) }];
   }
   // Rebuild only when the option set changes, so a 30s refresh never
@@ -9402,7 +9426,7 @@ function applyDialFromDefault() {
   // as the composer — a 317 stored on a 252 thread must never be
   // the "Call from" default. Fall through to the market pool.
   var ourMarket = (t && t.ourNumber) ? marketFromPhone(t.ourNumber) : null;
-  if (t && t.ourNumber && !(t.market && ourMarket && ourMarket !== t.market)) want = t.ourNumber;
+  if (t && t.ourNumber && digitsOnly(t.ourNumber) !== '3177793263' && !(t.market && ourMarket && ourMarket !== t.market)) want = t.ourNumber;
   if (!want && ourNumbers && t && t.market && ourNumbers.numbers && ourNumbers.numbers[t.market] && ourNumbers.numbers[t.market].length) want = ourNumbers.numbers[t.market][0];
   // Dec 1, 2026 — one-clean-fix: same area-code inference as the
   // composer — a thread with no market/ourNumber still defaults to

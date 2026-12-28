@@ -509,6 +509,20 @@ async function handle(req: Request, context: any) {
     return res;
   }
 
+  // PWA manifest + app icons (Dec 28, 2026): browsers fetch
+  // <link rel="manifest"> without cookies by default, and Android
+  // background PWA manifest updates send no cookie. These static files
+  // carry only the app title, theme color, and icon paths — zero CRM
+  // or private data — and stay noindex.
+  if (
+    url.pathname === "/manifest.webmanifest" ||
+    url.pathname.startsWith("/assets/icons/")
+  ) {
+    const res = await context.next();
+    res.headers.set("x-robots-tag", "noindex, nofollow");
+    return applyStaticDiet(req, res, url.pathname, false);
+  }
+
   // Public seller-facing website pages + the cash-offer funnel endpoint
   // (added Nov 16, 2026 — standalone mirror of the HL site on
   // directpropertybuyersllc.com). These are PUBLIC by design: the funnel

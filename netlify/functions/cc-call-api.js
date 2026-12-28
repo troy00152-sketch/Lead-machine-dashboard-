@@ -792,6 +792,7 @@ exports.handler = async (event) => {
         if (!pool.length) {
           return json(403, { error: 'No calling number assigned to Irish yet — Troy adds your numbers when ready.' });
         }
+        let useIrishPoolPick = !body.from;
         if (body.from) {
           let chosen;
           try {
@@ -799,14 +800,17 @@ exports.handler = async (event) => {
           } catch (e) {
             return bad('Not a valid US phone number: ' + body.from);
           }
-          if (rotation.NEVER_PICK.includes(chosen)) {
-            return bad('That number is the old 317 number — Command Center calls never use it as caller ID.');
-          }
-          if (!pool.includes(chosen)) {
+          const isOld317 = chosen === '+13177793263';
+          if (pool.includes(chosen) && !isOld317) {
+            ourNumber = chosen;
+          } else if (isOld317 || (rotation.NEVER_PICK && rotation.NEVER_PICK.includes(chosen))) {
+            // Blocked caller ID: auto-pick a valid number from Irish's assigned pool instead of failing the call.
+            useIrishPoolPick = true;
+          } else {
             return bad('That calling number is not one of Irish\u2019s assigned numbers.');
           }
-          ourNumber = chosen;
-        } else {
+        }
+        if (useIrishPoolPick) {
           // Rotate from her pool (same rotation authority as the
           // triple-line engine); counted only once the call is
           // actually placed, below.
@@ -867,25 +871,32 @@ exports.handler = async (event) => {
             const chosen = lib.toE164(body.from);
             // NEVER_PICK also contains buyer numbers (seller-rotation
             // exclusion) — an explicit buyer caller ID is valid here.
-            // Only the old HighLevel 317 number is refused.
-            if (chosen === '+13177793263') {
-              return bad('That number is the old 317 number — Command Center calls never use it as caller ID.');
+            // If a blocked old 317 number is passed, ignore it and keep
+            // the auto-picked valid number instead of failing the call.
+            if (chosen !== '+13177793263') {
+              const pools = lib.SENDER_POOLS || {};
+              const owned = Object.values(pools).some((list) => (list || []).includes(chosen));
+              // Dec 11, 2026 — buyer-card calls: a caller-chosen `from`
+              // that is a market's dedicated BUYER number (telnyx-lib
+              // BUYER_BLAST_SENDERS) also wins. Buyer numbers are NOT in
+              // SENDER_POOLS (live seller rotation would burn them), so
+              // the pool check alone would drop a buyer-card call back to
+              // the seller pool — the wrong caller ID on a buyer call.
+              // Still our own Telnyx numbers only; anything else falls
+              // through to the pool pick below.
+              const buyerOwned = !owned && lib.BUYER_BLAST_SENDERS
+                ? Object.values(lib.BUYER_BLAST_SENDERS).includes(chosen)
+                : false;
+              if (owned || buyerOwned) ourNumber = chosen;
             }
-            const pools = lib.SENDER_POOLS || {};
-            const owned = Object.values(pools).some((list) => (list || []).includes(chosen));
-            // Dec 11, 2026 — buyer-card calls: a caller-chosen `from`
-            // that is a market's dedicated BUYER number (telnyx-lib
-            // BUYER_BLAST_SENDERS) also wins. Buyer numbers are NOT in
-            // SENDER_POOLS (live seller rotation would burn them), so
-            // the pool check alone would drop a buyer-card call back to
-            // the seller pool — the wrong caller ID on a buyer call.
-            // Still our own Telnyx numbers only; anything else falls
-            // through to the pool pick below.
-            const buyerOwned = !owned && lib.BUYER_BLAST_SENDERS
-              ? Object.values(lib.BUYER_BLAST_SENDERS).includes(chosen)
-              : false;
-            if (owned || buyerOwned) ourNumber = chosen;
           } catch (e) { /* invalid chosen number — keep the fallback */ }
+        }
+        try {
+          if (ourNumber && lib.toE164(ourNumber) === '+13177793263') {
+            ourNumber = pickFromNumber(market);
+          }
+        } catch (e) {
+          ourNumber = null;
         }
       }
 
@@ -1069,7 +1080,7 @@ exports.handler = async (event) => {
       // is missing (Troy, Nov 26 — End in the first seconds skipped
       // the server half entirely).
       const key = callId || agentLeg;
-      if (!key) return bad('Missing callId.');
+      if (!key) return ok({ ok: true, noop: true, reason: 'no-active-call' });
       const pairings = await loadPairings(event);
       const found = findByLeg(pairings, key);
       const rec = found ? found.rec : pairings.calls[key];

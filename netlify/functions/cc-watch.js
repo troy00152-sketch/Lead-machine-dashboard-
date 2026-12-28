@@ -40,19 +40,29 @@ function safeEqual(a, b) {
   const bb = Buffer.from(String(b), 'utf8');
   return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
 }
-function getHeader(headers, name) {
-  if (!headers) return '';
+function getHeader(headers, name, multiValueHeaders) {
   const lower = String(name).toLowerCase();
-  for (const k of Object.keys(headers)) {
-    if (String(k).toLowerCase() === lower) return headers[k];
+  for (const bag of [headers, multiValueHeaders]) {
+    if (!bag) continue;
+    for (const k of Object.keys(bag)) {
+      if (String(k).toLowerCase() === lower) {
+        const v = bag[k];
+        return Array.isArray(v) ? v[0] : v;
+      }
+    }
   }
   return '';
 }
 function isScheduled(event) {
-  if (getHeader(event.headers, 'x-nf-event') !== 'schedule') return false;
+  if (String(getHeader(event && event.headers, 'x-nf-event', event && event.multiValueHeaders) || '').toLowerCase() === 'schedule') return true;
   try {
-    const body = typeof event.body === 'string' ? JSON.parse(event.body) : event.body;
-    return !!(body && body.next_run);
+    let raw = (event && event.body) || '';
+    if (typeof raw !== 'string') {
+      return !!(raw && typeof raw.next_run === 'string' && raw.next_run);
+    }
+    if (event && event.isBase64Encoded) raw = Buffer.from(raw, 'base64').toString('utf8');
+    const body = raw ? JSON.parse(raw) : null;
+    return !!(body && typeof body.next_run === 'string' && body.next_run);
   } catch (e) {
     return false;
   }

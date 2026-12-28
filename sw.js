@@ -22,7 +22,7 @@
 // in sw-push.js so this file keeps only the caching strategy.
 importScripts('/sw-push.js');
 
-var CACHE_NAME = 'leadmachine-pwa-v11';
+var CACHE_NAME = 'leadmachine-pwa-v12';
 
 var PRECACHE_URLS = [
   '/manifest.webmanifest',

@@ -1639,10 +1639,32 @@ exports.handler = async (event) => {
   // the scheduler shape, the tick secret, or an admin cookie.
   // The schedule itself is unchanged (passes with or without secret).
   {
-    const h = (event && event.headers) || {};
-    const hdr = (n) => h[n] || h[n.toLowerCase()] || '';
-    let scheduled = String(hdr('x-nf-event')).toLowerCase() === 'schedule';
-    if (scheduled) { try { scheduled = !!(JSON.parse(event.body || '{}').next_run); } catch (e) { scheduled = false; } }
+    // Match cc-workflow-tick.js: Netlify's production scheduler sends
+    // JSON {"next_run": "..."} without x-nf-event: schedule. Accept
+    // either marker (supporting multiValueHeaders and base64 body),
+    // while direct HTTP calls without secret or admin cookie still 401.
+    const hdr = (n) => {
+      const wanted = String(n).toLowerCase();
+      for (const bag of [event && event.headers, event && event.multiValueHeaders]) {
+        if (!bag) continue;
+        for (const k of Object.keys(bag)) {
+          if (String(k).toLowerCase() === wanted) {
+            const v = bag[k];
+            return Array.isArray(v) ? v[0] : v;
+          }
+        }
+      }
+      return '';
+    };
+    let hasNextRun = false;
+    try {
+      let raw = (event && event.body) || '';
+      if (typeof raw !== 'string') raw = String(raw);
+      if (event && event.isBase64Encoded) raw = Buffer.from(raw, 'base64').toString('utf8');
+      const parsed = raw ? JSON.parse(raw) : null;
+      hasNextRun = !!(parsed && typeof parsed.next_run === 'string' && parsed.next_run);
+    } catch (e) { hasNextRun = false; }
+    const scheduled = String(hdr('x-nf-event') || '').toLowerCase() === 'schedule' || hasNextRun;
     const secret = process.env.CC_TICK_SECRET || '';
     const secretOk = !!secret && hdr('x-cc-tick-secret') === secret;
     let adminOk = false;

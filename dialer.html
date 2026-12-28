@@ -311,7 +311,7 @@
   }
 </style>
 <!-- PWA (v1): manifest, theme, iOS install support, service worker -->
-<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
 <meta name="theme-color" content="#050a14" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -2229,7 +2229,7 @@ function startPresenceHeartbeat() {
     if (__presenceTimer) return;
     sendPresenceHeartbeat();
     __presenceTimer = setInterval(function () {
-      if (!document.hidden) sendPresenceHeartbeat();
+      if (!document.hidden && !manualCall.dialing) sendPresenceHeartbeat();
     }, 20000);
   } catch (e) { /* heartbeat is best-effort */ }
 }
@@ -2959,7 +2959,9 @@ async function declineInboundCall() {
   if (pid) hangupBody.callId = pid;
   var legId = inboundAgentLegId(call);
   if (legId) hangupBody.agentLeg = legId;
-  try { await manualCallApi('', hangupBody); } catch (e) { /* already gone */ }
+  if (hangupBody.callId || hangupBody.agentLeg) {
+    try { await manualCallApi('', hangupBody); } catch (e) { /* already gone */ }
+  }
 }
 // Token refresh — see refreshRtcToken in conversations.html: the
 // pinned SDK has no updateToken(), so a refresh is a reconnect with
@@ -3948,7 +3950,22 @@ async function onManualCallClick() {
     // Ring THIS tab's client (see conversations.html startCall).
     if (state.agentSipUri) body.agentSipUri = state.agentSipUri;
     __callStartedAt = Date.now();
-    var data = await manualCallApi('', body);
+    var data;
+    try {
+      data = await manualCallApi('', body);
+    } catch (startErr) {
+      if (startErr && (startErr.status === 409 || (startErr.data && startErr.data.reason === 'presence-stale'))) {
+        setManualCallStatus('Reconnecting audio…');
+        await ensureAudioForManualCall(true);
+        if (state.agentSipUri) body.agentSipUri = state.agentSipUri;
+        try { await Promise.race([sendPresenceHeartbeat(), new Promise(function (r) { setTimeout(r, 3000); })]); } catch (_) {}
+        setManualCallStatus('Calling…');
+        __callStartedAt = Date.now();
+        data = await manualCallApi('', body);
+      } else {
+        throw startErr;
+      }
+    }
     manualCall.callId = data.callId;
     __bindRingbackCallId(data.callId);
     // Dec 12, 2026 — Buyer Match "called already" auto-mark: the call
