@@ -2012,11 +2012,18 @@ async function dismissFlags(ids, event) {
   const flags = await loadFlags(ns);
   const want = new Set((ids || []).filter(Boolean));
   let dismissed = 0;
+  const phones = new Set();
   for (const f of flags) {
-    if (want.has(f.id) && isOpenFlag(f)) { f.status = 'dismissed'; f.dismissedAt = Date.now(); dismissed += 1; }
+    if (want.has(f.id) && isOpenFlag(f)) {
+      f.status = 'dismissed'; f.dismissedAt = Date.now(); dismissed += 1;
+      // Caller stamps the phone's derived bell row too, so the
+      // merged-away unread/missed row cannot resurface next poll.
+      const ph = String(f.phone || f.key || '').replace(/\D/g, '').slice(-10);
+      if (ph) phones.add(ph);
+    }
   }
   if (dismissed) await saveFlags(ns, flags);
-  return { ok: true, dismissed, openCount: flags.filter(isOpenFlag).length };
+  return { ok: true, dismissed, phones: [...phones], openCount: flags.filter(isOpenFlag).length };
 }
 async function dismissFlag(id, event) {
   const ns = notifStore(event);
@@ -2026,7 +2033,8 @@ async function dismissFlag(id, event) {
   if (!f) return { ok: false, openCount: openCount() };
   f.status = 'dismissed'; f.dismissedAt = Date.now();
   await saveFlags(ns, flags);
-  return { ok: true, openCount: openCount() };
+  const ph = String(f.phone || f.key || '').replace(/\D/g, '').slice(-10);
+  return { ok: true, phone: ph || undefined, openCount: openCount() };
 }
 
 // ---- HTTP handler (same secret gate as cc-workflow-tick.js) ----

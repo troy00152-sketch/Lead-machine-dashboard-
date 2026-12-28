@@ -151,6 +151,7 @@ function dnd() {
 
 const STORE_NAME = 'cc-conversations';
 const INDEX_KEY = 'index';
+const BELL_DISMISSED_KEY = 'bell-dismissed';
 const COOKIE_NAME = 'lm_auth';
 
 const JSON_HEADERS = {
@@ -528,6 +529,7 @@ async function saveThread(s, thread, opts) {
     thread.messages = merged;
     if (fresh.dnd === true) thread.dnd = true;
     thread.updatedAt = Math.max(fresh.updatedAt || 0, thread.updatedAt || 0);
+    thread.bellDismissedThrough = Math.max(Number(fresh.bellDismissedThrough)||0, Number(thread.bellDismissedThrough)||0) || undefined;
     if (opts && opts.markRead) thread.unread = 0;
     else thread.unread = Math.max(fresh.unread || 0, thread.unread || 0);
     if (!thread.phone && fresh.phone) thread.phone = fresh.phone;
@@ -586,6 +588,7 @@ function indexEntryFor(thread) {
     // here so the threads list can exclude archived threads
     // without loading every record.
     archived: thread.archived === true,
+    bellDismissedThrough: Number(thread.bellDismissedThrough) || 0,
     unread: thread.unread || 0,
   };
 }
@@ -1324,7 +1327,7 @@ function isStaleTerminalCallFlag(f, now) {
 // unread. Derived rows come from the conversation index (unread>0,
 // last preview 'Missed call'), merged by phone with open flag
 // groups so one conversation = one row and badge == rows always.
-function bellDerivedRows(indexThreads, representedPhones) {
+function bellDerivedRows(indexThreads, representedPhones, dismissedMap) {
   const rows = [];
   const seen = new Set((representedPhones || []).map((x) => String(x).replace(/\D/g, '').slice(-10)));
   const entries = Object.entries(indexThreads || {})
@@ -1337,6 +1340,17 @@ function bellDerivedRows(indexThreads, representedPhones) {
     const missed = /^missed call/i.test(String(t.preview || '')) && t.lastDir === 'in';
     const unread = Number(t.unread) || 0;
     if (!missed && unread <= 0) continue;
+    // Permanent per-episode dedupe (Dec 28, 2026 — 280 stuck alerts):
+    // a dismissed derived row stays dismissed for that episode
+    // (lastAt <= stamp). The old dismiss only zeroed unread, so a
+    // missed-call row with unread already 0 regenerated forever,
+    // and STOP/unread rows resurfaced whenever a later thread save
+    // restored index unread. A NEW inbound (lastAt > stamp) alerts
+    // again — dismissal never silences future activity.
+    const dismissedThrough = Math.max(
+      Number(dismissedMap && dismissedMap[phone]) || 0,
+      Number(t.bellDismissedThrough) || 0);
+    if ((Number(t.lastAt) || 0) <= dismissedThrough) continue;
     seen.add(phone);
     rows.push({
       id: 'derived:' + phone,
@@ -1358,6 +1372,62 @@ function bellDerivedRows(indexThreads, representedPhones) {
     });
   }
   return rows;
+}
+
+
+// Bulk derived-alert clear (Dec 28, 2026): ONE index load/write +
+// ONE dismissal-doc write for any number of phones, thread records
+// updated in parallel. The old per-derived saveThread rewrote the
+// whole index per phone (280 phones = 280 index rewrites, timeouts,
+// lost updates vs concurrent writers) — Mark all read cleared a
+// batch per tap and the rest regenerated.
+async function loadBellDismissed(s) {
+  const doc = await readJson(s, BELL_DISMISSED_KEY);
+  return (doc && doc.phones && typeof doc.phones === 'object') ? doc.phones : {};
+}
+async function clearDerivedPhones(s, phones) {
+  const wanted = [...new Set((phones || [])
+    .map((x) => String(x || '').replace(/\D/g, '').slice(-10)).filter(Boolean))];
+  if (!wanted.length) return { cleared: 0 };
+  const idx = await loadIndex(s);
+  const dismissed = await loadBellDismissed(s);
+  const through = {};
+  for (const phone of wanted) {
+    // Index keys are phoneKey() digits (11 with country code);
+    // derived ids carry the last 10. Match either shape.
+    const entry = idx.threads[phone] || idx.threads['1' + phone] ||
+      Object.values(idx.threads).find((t) => String((t && (t.phone || t.key)) || '').replace(/\D/g, '').slice(-10) === phone);
+    const lastAt = entry ? (Number(entry.lastAt) || 0) : 0;
+    through[phone] = Math.max(Number(dismissed[phone]) || 0, lastAt) || Date.now();
+    dismissed[phone] = through[phone];
+    if (entry) { entry.unread = 0; entry.bellDismissedThrough = through[phone]; }
+  }
+  await pmap(wanted, 25, async (phone) => {
+    const key = idx.threads['1' + phone] ? '1' + phone : phone;
+    const fresh = await readJson(s, key);
+    if (!fresh || !Array.isArray(fresh.messages) || !fresh.messages.length) return;
+    fresh.bellDismissedThrough = Math.max(Number(fresh.bellDismissedThrough) || 0, through[phone]);
+    // Zero unread only when nothing newer than the cleared episode
+    // landed meanwhile — a fresh inbound keeps its unread + alert.
+    const newest = fresh.messages.reduce((m, x) => Math.max(m, Number(x && x.at) || 0), 0);
+    if (newest <= through[phone]) fresh.unread = 0;
+    await writeJson(s, key, fresh);
+  });
+  idx.updatedAt = Date.now();
+  await writeJson(s, INDEX_KEY, idx);
+  await writeJson(s, BELL_DISMISSED_KEY, { phones: dismissed, updatedAt: Date.now() });
+  return { cleared: wanted.length };
+}
+function derivedPhonesFromIndex(indexThreads) {
+  const out = [];
+  for (const t of Object.values(indexThreads || {})) {
+    if (!t || t.archived) continue;
+    const missed = /^missed call/i.test(String(t.preview || '')) && t.lastDir === 'in';
+    if (!missed && !(Number(t.unread) > 0)) continue;
+    const phone = String(t.phone || t.key || '').replace(/\D/g, '').slice(-10);
+    if (phone) out.push(phone);
+  }
+  return out;
 }
 
 function groupNotifFlags(flags) {
@@ -2889,7 +2959,7 @@ exports.handler = async (event) => {
       try {
         const idx = await loadIndex(s);
         const represented = flagRows.map((g) => String(g.phone || g.key || '').replace(/\D/g, '')).filter(Boolean);
-        derived = bellDerivedRows(idx.threads || {}, represented);
+        derived = bellDerivedRows(idx.threads || {}, represented, await loadBellDismissed(s));
       } catch (e) { bellComplete = false; }
       const openFlags = flagRows.concat(derived)
         .sort((a, b) => ((b.eventAt || b.inboundAt || b.flaggedAt || 0) - (a.eventAt || a.inboundAt || a.flaggedAt || 0)));
@@ -2901,30 +2971,60 @@ exports.handler = async (event) => {
     }
 
     if (action === 'notification-dismiss') {
-      const id = body.id || params.id;
-      if (!id) return bad('Missing flag id.');
       const wd = watchdog();
       if (!wd || typeof wd.dismissFlag !== 'function') {
         return serverError('cc-watchdog is not available yet.');
       }
-      // A grouped row's id is comma-joined flag ids — dismiss them all.
-      const ids = String(id).split(',').map((s) => s.trim()).filter(Boolean);
-      const flagIds = ids.filter((one) => one.indexOf('derived:') !== 0);
-      if (flagIds.length) {
-        if (typeof wd.dismissFlags === 'function') await wd.dismissFlags(flagIds, event);
-        else for (const one of flagIds) await wd.dismissFlag(one, event);
+      // Bulk clear-all (Dec 28, 2026): server-side truth, not the
+      // page's loaded ids — every open flag + every derived
+      // unread/missed/STOP row in one call, permanently stamped.
+      if (body.all === true || params.all === '1') {
+        let flagIds = [];
+        if (typeof wd.listFlags === 'function') {
+          const listed = await wd.listFlags(event);
+          flagIds = ((listed && listed.flags) || [])
+            .filter((f) => f && (f.status === 'open' || f.status == null))
+            .map((f) => f.id).filter(Boolean);
+        }
+        let dismissedFlags = 0;
+        if (flagIds.length) {
+          if (typeof wd.dismissFlags === 'function') {
+            const r = await wd.dismissFlags(flagIds, event);
+            dismissedFlags = (r && r.dismissed) || flagIds.length;
+          } else {
+            for (const one of flagIds) await wd.dismissFlag(one, event);
+            dismissedFlags = flagIds.length;
+          }
+        }
+        const idx = await loadIndex(s);
+        const cleared = await clearDerivedPhones(s, derivedPhonesFromIndex(idx.threads || {}));
+        return ok({ ok: true, all: true, dismissedFlags, clearedDerived: cleared.cleared,
+          dismissed: dismissedFlags + cleared.cleared });
       }
-      for (const one of ids) {
-        if (one.indexOf('derived:') === 0) {
-          const key = one.slice('derived:'.length).replace(/\D/g, '');
-          const thread = await loadThread(s, key);
-          if (thread && (thread.unread || 0) > 0) {
-            thread.unread = 0; thread.updatedAt = Date.now();
-            await saveThread(s, thread, { markRead: true });
+      const id = body.id || params.id;
+      if (!id) return bad('Missing flag id.');
+      // A grouped row's id is comma-joined flag ids — dismiss them all.
+      const ids = String(id).split(',').map((x) => x.trim()).filter(Boolean);
+      const flagIds = ids.filter((one) => one.indexOf('derived:') !== 0);
+      const phones = ids.filter((one) => one.indexOf('derived:') === 0)
+        .map((one) => one.slice('derived:'.length));
+      if (flagIds.length) {
+        // Dismissing a phone's flags must ALSO stamp its derived
+        // row — the flag row hid the derived row (merged by phone),
+        // so flag-only dismiss made the derived alert resurface on
+        // the next poll. dismissFlags returns the phones it hit.
+        if (typeof wd.dismissFlags === 'function') {
+          const r = await wd.dismissFlags(flagIds, event);
+          if (r && Array.isArray(r.phones)) phones.push(...r.phones);
+        } else {
+          for (const one of flagIds) {
+            const r = await wd.dismissFlag(one, event);
+            if (r && r.phone) phones.push(r.phone);
           }
         }
       }
-      return ok({ ok: true, id, dismissed: ids.length });
+      const cleared = await clearDerivedPhones(s, phones);
+      return ok({ ok: true, id, dismissed: ids.length, clearedDerived: cleared.cleared });
     }
 
     return bad('Unknown action.');
@@ -2959,6 +3059,9 @@ exports._test = {
   smsDepartmentOf,
   isStaleTerminalCallFlag,
   bellDerivedRows,
+  clearDerivedPhones,
+  loadBellDismissed,
+  derivedPhonesFromIndex,
   groupNotifFlags,
   indexEntryFor,
   rebuildIndexFromRecords,
