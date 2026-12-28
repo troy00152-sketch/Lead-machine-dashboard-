@@ -831,7 +831,7 @@ exports.handler = async (event) => {
         try {
           const cs = convStore(event);
           threadRec = await readJson(cs, key);
-          if (threadRec && threadRec.ourNumber) ourNumber = threadRec.ourNumber;
+          if (threadRec && threadRec.ourNumber && lib.toE164(threadRec.ourNumber) !== '+13177793263') ourNumber = threadRec.ourNumber;
         } catch (e) { /* thread read is best-effort */ }
         // Dec 28, 2026 (Troy: Jakob call failed on old 317): a buyer
         // thread calls from that market's BUYER number (Jacksonville
@@ -865,7 +865,10 @@ exports.handler = async (event) => {
         if (body.from) {
           try {
             const chosen = lib.toE164(body.from);
-            if (rotation.NEVER_PICK.includes(chosen)) {
+            // NEVER_PICK also contains buyer numbers (seller-rotation
+            // exclusion) — an explicit buyer caller ID is valid here.
+            // Only the old HighLevel 317 number is refused.
+            if (chosen === '+13177793263') {
               return bad('That number is the old 317 number — Command Center calls never use it as caller ID.');
             }
             const pools = lib.SENDER_POOLS || {};
