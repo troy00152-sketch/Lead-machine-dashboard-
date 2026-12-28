@@ -1888,6 +1888,7 @@ var __agentWarnedFor = null, __agentReregFor = null;
 var __agentRedialFor = null, __agentRedialCount = 0, __agentRedialAt = 0;
 var __bridgeStuckFor = null, __bridgeStuckSince = 0, __bridgeRecoverAt = 0, __bridgeRecoverCount = 0;
 function __requestAgentRedial(id) {
+  if (typeof __manualEnding !== 'undefined' && __manualEnding) return; /* Troy hung up — never resurrect */
   if (!manualCall.callId || !state.agentSipUri) return;
   __agentRedialFor = id; __agentRedialCount += 1; __agentRedialAt = Date.now();
   manualCall.pending = true;
@@ -1915,6 +1916,7 @@ function __bridgeWatchdog(data, now) {
   return 'recover-bridge';
 }
 function __agentLegWatchdog(data, now) {
+  if (typeof __manualEnding !== 'undefined' && __manualEnding) return null;
   now = now || Date.now();
   if (!data || data.direction === 'inbound' || !__callStartedAt) return null;
   if (__hasLiveAgentCall() || data.agentAnswered) return null;
@@ -3702,6 +3704,7 @@ function stopManualCallPolling() {
   if (manualCall.timer) { clearInterval(manualCall.timer); manualCall.timer = null; }
 }
 function finishManualCallUI(statusText) {
+  __manualEnding = false;
   __stopSdkRingtone(state.agentCall || state.inboundCall);
   __stopRingback();
   __embedStopPlayout(); /* Dec 12 round 2: unbind WebAudio source, unmute element */
@@ -3893,7 +3896,10 @@ function pollManualCallStatus() {
 // browser half entirely and a ringing leg survived two Stops and page
 // reloads.) Shared by End and Stop so the lesson can't drift apart
 // again.
+var __manualEnding = false;
 async function hangupLiveBrowserLegs() {
+  __manualEnding = true; /* watchdog/redial must not resurrect under hangup */
+  try { if (typeof stopManualCallPolling === 'function') stopManualPolling(); } catch (e) {}
   // Kill the answer watch FIRST: a pending 2.5s check must not
   // re-dial a call Troy just ended.
   __inboundAnswerWatch = null;
@@ -3907,7 +3913,10 @@ async function hangupLiveBrowserLegs() {
   if (liveLeg) leg = liveLeg;
   __stopSdkRingtone(leg);
   if (leg && typeof leg.hangup === 'function') {
-    try { await leg.hangup(); } catch (e) { /* already gone */ }
+    /* Dec 28: cap SDK hangup at 1.5s — a ringing leg's hangup()
+       can never resolve and blocked the server hangup, so the
+       call kept ringing after Hang up. */
+    try { await Promise.race([leg.hangup(), new Promise(function (r) { setTimeout(r, 1500); })]); } catch (e) { /* already gone */ }
   }
   // End the Telnyx leg too — the browser hangup alone never ends the
   // seller's leg, so without this the caller keeps ringing. For a

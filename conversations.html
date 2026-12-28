@@ -7361,6 +7361,7 @@ var __agentRedialFor = null, __agentRedialCount = 0, __agentRedialAt = 0;
 var __bridgeStuckFor = null, __bridgeStuckSince = 0, __bridgeRecoverAt = 0, __bridgeRecoverCount = 0;
 function __requestAgentRedial(id) {
   if (!callState.callId || !agentSipUri) return;
+  if ((typeof __endCallInFlight !== 'undefined' && __endCallInFlight) || (typeof __callEndingFor !== 'undefined' && __callEndingFor === callState.callId)) return; /* Troy hung up — never resurrect */
   __agentRedialFor = id; __agentRedialCount += 1; __agentRedialAt = Date.now();
   callState.outgoingPending = true;
   callApi('', { action: 'redial-agent', callId: callState.callId, agentSipUri: agentSipUri }).then(function (data) {
@@ -7372,6 +7373,7 @@ function __requestAgentRedial(id) {
   }).catch(function () { /* poll keeps watching; sweep is backstop */ });
 }
 function __bridgeWatchdog(data, now) {
+  if ((typeof __endCallInFlight !== 'undefined' && __endCallInFlight) || (typeof __callEndingFor !== 'undefined' && __callEndingFor && __callEndingFor === callState.callId)) return null;
   now = now || Date.now();
   if (!data || callState.direction !== 'outbound' || data.direction === 'inbound') return null;
   if (data.status === 'ended' || data.status === 'machine' || data.status === 'bridged' || data.bridgedAt) return null;
@@ -7387,6 +7389,7 @@ function __bridgeWatchdog(data, now) {
   return 'recover-bridge';
 }
 function __agentLegWatchdog(data, now) {
+  if ((typeof __endCallInFlight !== 'undefined' && __endCallInFlight) || (typeof __callEndingFor !== 'undefined' && __callEndingFor && __callEndingFor === callState.callId)) return null;
   now = now || Date.now();
   if (!data || callState.direction !== 'outbound' || data.direction === 'inbound') return null;
   if (__hasLiveAgentCall() || data.agentAnswered) return null;
@@ -7410,7 +7413,7 @@ function __agentLegWatchdog(data, now) {
         if (cfg && cfg.sipUri) agentSipUri = cfg.sipUri;
         if (cfg && !__hasLiveAgentCall()) { await __freshRtcForDial(cfg); }
         sendPresenceHeartbeat();
-        if (!__hasLiveAgentCall()) __requestAgentRedial(id);
+        if (!__hasLiveAgentCall() && callState.callId === id && !(typeof __endCallInFlight !== 'undefined' && __endCallInFlight)) __requestAgentRedial(id);
       } catch (e) { toast('Audio re-registration failed: ' + ((e && e.message) || e) + ' — hang up and redial.'); }
     })();
   } else if (__callStartedAt && now - __callStartedAt >= 20000 && __agentRedialFor === id &&
@@ -8895,7 +8898,7 @@ function pollCallStatus() {
   var delay = callState.bridged ? 3000 : 1000;
   var errs = 0, inFlight = false, nextAt = 0;
   callState.timer = setInterval(async function () {
-    if (!callState.callId) { stopCallPolling(); return; }
+    if (!callState.callId || __endCallInFlight) { stopCallPolling(); return; }
     if (inFlight || Date.now() < nextAt) return;
     inFlight = true;
     var polledId = callState.callId;
@@ -8953,11 +8956,14 @@ function pollCallStatus() {
    always releases in finally — it can never become a hang-up trap
    for the NEXT call. */
 var __endCallInFlight = false;
+var __callEndingFor = null; /* Dec 28: hangup in flight for this callId — watchdog/redial/poll must not resurrect it */
 var __endCallEpoch = 0;
 async function endCurrentCall() {
   if (__endCallInFlight) return;
   __endCallInFlight = true;
   __endCallEpoch++;
+  __callEndingFor = callState.callId || callState.inboundCallId || '__ending__';
+  stopCallPolling(); /* poll/watchdog must not redial under the hangup */
   try {
   // Kill the answer watch FIRST: a pending 2.5s check must not
   // re-dial a call Troy just ended.
@@ -8973,7 +8979,11 @@ async function endCurrentCall() {
   if (liveLeg) leg = liveLeg;
   __stopSdkRingtone(leg);
   if (leg && typeof leg.hangup === 'function') {
-    try { await leg.hangup(); } catch (e) { /* already gone */ }
+    /* Dec 28: SDK hangup() on a ringing leg can never resolve —
+       awaiting it blocked the server hangup + finishCallUI and the
+       call kept ringing after Troy hit Hang up. Cap at 1.5s; the
+       server hangup below kills every leg regardless. */
+    try { await Promise.race([leg.hangup(), new Promise(function (r) { setTimeout(r, 1500); })]); } catch (e) { /* already gone */ }
   }
   // End the Telnyx leg too — the browser hangup alone never ends
   // the seller's leg, so without this the caller keeps ringing. For
@@ -9002,7 +9012,7 @@ async function endCurrentCall() {
     } catch (e) { /* label falls back to Missed call */ }
   }
   finishCallUI('ended');
-  } finally { __endCallInFlight = false; }
+  } finally { __endCallInFlight = false; __callEndingFor = null; }
 }
 /* ---------- live script panel (Dec 5, 2026 — Troy: line-for-line) ----
    Same panel as the triple-line dialer (cc-script-panel.js). Mounts
