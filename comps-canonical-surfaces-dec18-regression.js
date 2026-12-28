@@ -190,9 +190,9 @@ function canonicalPayload(h) {
     assert.ok(!conv.includes('out.status === \'ok\' && out.stamped) return'), 'avg stamp never blocks canonical');
   });
   check('pre-canonical poison rejected: browser cache + saved headline engine gate', () => {
-    for (const src of [idx, conv]) assert.ok(src.includes("c.d.engineVersion !== 'p0-13'")); /* Dec24 cache gate = server engine p0-13 */
+    for (const src of [idx, conv]) assert.ok(src.includes("c.d.engineVersion !== 'p0-14'")); /* Dec24 cache gate = server engine p0-14 */
     assert.ok(idx.includes("savedRec.engineVersion==='p0-11'")); /* client headline-store version */
-    assert.strictEqual(gem.ENGINE_VERSION, 'p0-13');
+    assert.strictEqual(gem.ENGINE_VERSION, 'p0-14');
   });
   check('reload: established headline same house only', () => {
     const store = { _m: {}, getItem(k) { return this._m[k] || null; }, setItem(k, v) { this._m[k] = v; }, removeItem(k) { delete this._m[k]; } };

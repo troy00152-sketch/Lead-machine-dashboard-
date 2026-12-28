@@ -30,13 +30,13 @@ check('grounding capped inside client budget (evidenceStart+20s, skip if <4s lef
   srv.includes('evidenceStart + 20000') && srv.includes('(evidenceStart + 20000 - Date.now()) > 4000'));
 check('zero-evidence exact insufficientReason (never blank)',
   srv.includes('payload.insufficientReason') && srv.includes('0 qualified sold anchors'));
-check('engine version p0-13 server+clients agree (orphans poisoned freeze/cache)',
-  srv.includes("ENGINE_VERSION = 'p0-13'") && idx.includes("'p0-13'") && conv.includes("'p0-13'")
-  && !idx.includes('p0-12') && !conv.includes('p0-12'));
+check('engine version p0-14 server+clients agree (orphans poisoned freeze/cache)',
+  srv.includes("ENGINE_VERSION = 'p0-14'") && idx.includes("'p0-14'") && conv.includes("'p0-14'")
+  && !idx.includes('p0-13') && !conv.includes('p0-13'));
 check('screen trio labeled NOT APPROVED both surfaces',
   idx.includes('Screen ARV (NOT APPROVED)') && conv.includes('Screen ARV (NOT APPROVED)'));
 const T = require('./netlify/functions/gemini-comps.js')._test;
-check('exported ENGINE_VERSION p0-13', T.ENGINE_VERSION === 'p0-13');
+check('exported ENGINE_VERSION p0-14', T.ENGINE_VERSION === 'p0-14');
 check('no pool adjustment on cache serve (Plainfield flip pin)',
   srv.includes('NO pool adjustment on cache serve')
   && !/poolishCached[\s\S]{0,400}adjustPoolRead\(subject, out/.test(srv));

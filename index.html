@@ -11755,6 +11755,19 @@ function compMapDistanceText(d){
   if(compMapFactUnknown(d) || isNaN(Number(d)) || Number(d) < 0 || Number(d) >= 99) return null;
   return Number(d).toFixed(2) + ' mi';
 }
+function compMapRowDistanceMi(r){
+  if(!r) return null;
+  if(!compMapFactUnknown(r.distance) && !isNaN(Number(r.distance)) && Number(r.distance) >= 0 && Number(r.distance) < 99) return Number(r.distance);
+  if(r.seed) return null;
+  const sLat = (typeof compSubjectLat !== 'undefined' && compSubjectLat != null && compSubjectLat !== '') ? Number(compSubjectLat) : null;
+  const sLng = (typeof compSubjectLng !== 'undefined' && compSubjectLng != null && compSubjectLng !== '') ? Number(compSubjectLng) : null;
+  const cLat = (r.latitude != null && r.latitude !== '') ? Number(r.latitude) : null;
+  const cLng = (r.longitude != null && r.longitude !== '') ? Number(r.longitude) : null;
+  const okLL = (la, lo) => la != null && lo != null && isFinite(la) && isFinite(lo) && Math.abs(la) <= 90 && Math.abs(lo) <= 180 && !(la === 0 && lo === 0);
+  if(!okLL(sLat, sLng) || !okLL(cLat, cLng)) return null;
+  const mi = compMapSvDistanceM(sLat, sLng, cLat, cLng) / 1609.344;
+  return (isFinite(mi) && mi >= 0 && mi < 99) ? mi : null;
+}
 function compMapCountText(v){ return (compMapFactUnknown(v) || isNaN(Number(v)) || Number(v) <= 0) ? null : String(Number(v)); }
 function compMapFactsHtml(f){
   const cell = (k, v, key)=> '<div class="cdc-fact" data-fact="' + key + '"><span>' + k + '</span>'
@@ -11815,7 +11828,7 @@ function compMapDetailHtml(r, picked, exclReason){
     + '<div class="cdc-kind ' + (r.subjectSeed ? 'subject' : (picked ? 'picked' : 'comp')) + '">' + kindLabel + '</div>'
     + '<div class="comp-detail-title" style="font-weight:900;font-size:15px">' + esc(r.address || 'Unknown address') + '</div>'
     + compMapFactsHtml({ price: priceText, date: compMapSaleDateText(r.date), beds: compMapCountText(r.beds), baths: compMapCountText(r.baths),
-        sqft: (r.sqft != null && Number(r.sqft) > 0) ? Number(r.sqft).toLocaleString() : null, distance: compMapDistanceText(r.distance) })
+        sqft: (r.sqft != null && Number(r.sqft) > 0) ? Number(r.sqft).toLocaleString() : null, distance: compMapDistanceText(compMapRowDistanceMi(r)) })
     + compMapDetailPhotoHtml(photos, r.address, r.latitude, r.longitude)
     + '<div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:2px 12px;margin-top:8px">'
     + fld('Year built', r.yearBuilt || r.year || null)
@@ -11936,7 +11949,7 @@ function renderCompMapPanel(allRows, useSeed){
   const ordered = allRows.slice().sort((a, b)=>{
     const pa = compPicks.indexOf(a.address) >= 0 ? 0 : (a.exactMatch ? 1 : 2);
     const pb = compPicks.indexOf(b.address) >= 0 ? 0 : (b.exactMatch ? 1 : 2);
-    return (pa - pb) || ((a.distance != null ? a.distance : 99) - (b.distance != null ? b.distance : 99));
+    const da = (typeof compMapRowDistanceMi === 'function') ? compMapRowDistanceMi(a) : a.distance, db = (typeof compMapRowDistanceMi === 'function') ? compMapRowDistanceMi(b) : b.distance; return (pa - pb) || ((da != null ? da : 99) - (db != null ? db : 99));
   });
   let html = '<div class="cmp-h">Subject property</div>'
     + compMapPhotoThumbHtml(sPhoto, subjAddr, { wrapClass:'cpm-subject-wrap' })
@@ -11972,7 +11985,7 @@ function renderCompMapPanel(allRows, useSeed){
       + '<br><span style="font-weight:700">' + esc(r.address || '') + '</span>'
       + '<br><span style="color:#9fc7e8">' + (r.date ? ((((typeof compRowEvidenceLabel === 'function') && compRowEvidenceLabel(r).verified) ? 'sold ' : 'sale date ') + fmtDate(r.date) + (((typeof compRowEvidenceLabel === 'function') && !compRowEvidenceLabel(r).verified) ? ' (sale evidence unverified)' : '')) : 'sale date —')
       + (r.sqft ? ' · ' + Number(r.sqft).toLocaleString() + ' sqft' : '')
-      + (r.distance != null ? ' · ' + Number(r.distance).toFixed(2) + ' mi' : '')
+      + (((typeof compMapRowDistanceMi === 'function') ? compMapRowDistanceMi(r) : r.distance) != null ? ' · ' + Number((typeof compMapRowDistanceMi === 'function') ? compMapRowDistanceMi(r) : r.distance).toFixed(2) + ' mi' : '')
       + (ppsf ? ' · $' + Number(ppsf).toLocaleString() + '/sqft' : '') + '</span>'
       + (excl ? '<br><span style="color:#ffcc66">Why: ' + esc(excl) + '</span>' : (r.reason && !isPicked ? '<br><span style="color:#ffcc66">' + esc(r.reason) + '</span>' : ''))
       + '</div>'
@@ -12926,7 +12939,7 @@ function geminiCacheGet(addr, repairs){
     const raw = localStorage.getItem(geminiCacheKey(addr, repairs));
     if(!raw) return null;
     const c = JSON.parse(raw);
-    if(!c || !c.d || c.d.status !== 'ok' || !(+c.d.arv > 0) || c.d.stampable !== true || (c.d.engineVersion && c.d.engineVersion !== 'p0-13') || Date.now() - c.ts > 24*60*60*1000) return null; /* P0 withheld/thin/pool + pre-canonical poison never serves */
+    if(!c || !c.d || c.d.status !== 'ok' || !(+c.d.arv > 0) || c.d.stampable !== true || (c.d.engineVersion && c.d.engineVersion !== 'p0-14') || Date.now() - c.ts > 24*60*60*1000) return null; /* P0 withheld/thin/pool + pre-canonical poison never serves */
     /* B2: legacy stampable cache with <3 evidence-verified selected
        sales never serves as exact3 (troy-edit/2224-seed excepted). */
     if(typeof compGeminiPayloadEvidenceOk === 'function' && !compGeminiPayloadEvidenceOk(addr, c.d)) return null;

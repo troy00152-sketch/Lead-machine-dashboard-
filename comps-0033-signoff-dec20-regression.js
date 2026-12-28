@@ -347,7 +347,7 @@ check('matrix switching: audit/headline/cache/PI/canonical never cross houses', 
   /* Headline + gemini cache are address-keyed. */
   sb.compSaveHeadline(SUBJ.address, 120000, 'exact3');
   assert.strictEqual(sb.compEstablishedHeadline(OTHER), 0, 'headline never headlines another house');
-  const payload = { status: 'ok', arv: 120000, stampable: true, valuationApproved: true, engineVersion: 'p0-13', /* r15: only approved trio caches */
+  const payload = { status: 'ok', arv: 120000, stampable: true, valuationApproved: true, engineVersion: 'p0-14', /* r15: only approved trio caches */
     headlineProvenance: 'exact3',
     auditTrail: { selected: salesA, rejected: [] } };
   sb.geminiCacheSet(SUBJ.address, 30000, payload, false);

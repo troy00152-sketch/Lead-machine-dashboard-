@@ -134,7 +134,7 @@ check('B2 save: exact3 downgrades under unverified audit; unverified provenance 
 check('B2 gemini cache: legacy stampable unverified rejected; evidence/troy-edit/seed serve', () => {
   const sb = indexSandbox();
   const addr = '300 Main St, Birmingham, AL 35218';
-  const legacy = { status: 'ok', arv: 100000, stampable: true, engineVersion: 'p0-13', /* r13 current server engine */
+  const legacy = { status: 'ok', arv: 100000, stampable: true, engineVersion: 'p0-14', /* r13 current server engine */
     headlineProvenance: 'exact3', auditTrail: { selected: [bareSale('1 A St', 90000)], counts: { selected: 1 } } };
   sb.geminiCacheSet(addr, 30000, legacy, false);
   assert.strictEqual(sb.geminiCacheGet(addr, 30000), null, 'unverified stampable never caches');
@@ -143,7 +143,7 @@ check('B2 gemini cache: legacy stampable unverified rejected; evidence/troy-edit
   const good = Object.assign({}, legacy, { auditTrail: { selected: [evSale('1 A St', 90000), evSale('2 A St', 100000), evSale('3 A St', 110000)] } });
   sb._ls.setItem(sb.geminiCacheKey(addr, 30000), JSON.stringify({ ts: Date.now(), d: good, fallback: false }));
   assert.ok(sb.geminiCacheGet(addr, 30000), 'evidence-complete serves');
-  const seedD = { status: 'ok', arv: 110900, stampable: true, engineVersion: 'p0-13', /* r13 current server engine */
+  const seedD = { status: 'ok', arv: 110900, stampable: true, engineVersion: 'p0-14', /* r13 current server engine */
     headlineProvenance: 'seed-exact3', auditTrail: { selected: [] } };
   sb.geminiCacheSet(JAX, 30000, seedD, false);
   assert.strictEqual(sb.geminiCacheGet(JAX, 30000), null, 'r15: 2224 seed Screen trio never caches (unapproved)');
@@ -404,11 +404,11 @@ check('B3 conversations Gemini box disclosure; evidence audit clears it', () => 
 check('B2 conversations cache + assertion source gates', () => {
   const sb = convSandbox();
   const addr = '300 Main St, Birmingham, AL 35218';
-  const legacy = { status: 'ok', arv: 100000, stampable: true, engineVersion: 'p0-13', /* r13 current server engine */
+  const legacy = { status: 'ok', arv: 100000, stampable: true, engineVersion: 'p0-14', /* r13 current server engine */
     headlineProvenance: 'exact3', auditTrail: { selected: [] } };
   sb.panelGeminiCacheSet(addr, 30000, legacy, false);
   assert.strictEqual(sb.panelGeminiCacheGet(addr, 30000), null);
-  const seedD = { status: 'ok', arv: 110900, stampable: true, engineVersion: 'p0-13', /* r13 current server engine */
+  const seedD = { status: 'ok', arv: 110900, stampable: true, engineVersion: 'p0-14', /* r13 current server engine */
     headlineProvenance: 'seed-exact3', auditTrail: { selected: [] } };
   sb.panelGeminiCacheSet(JAX, 30000, seedD, false);
   assert.strictEqual(sb.panelGeminiCacheGet(JAX, 30000), null, 'r15: 2224 seed Screen trio never caches (unapproved)');
