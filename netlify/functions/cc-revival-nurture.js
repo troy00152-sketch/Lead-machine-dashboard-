@@ -100,7 +100,7 @@ const REVIVAL_STEPS = [
   [90, 'Hi {first}, I\'ll stop checking in after this — if you ever want to talk about {address}, I\'m here. — Troy'],
 ];
 const NURTURE_DAYS = 30;
-const NURTURE_TEMPLATE = 'Hi {first}, it\'s Ashley — just circling back. If you\'re ever open to talking about your property, we\'re here.';
+const NURTURE_TEMPLATE = 'Hi {first}, it\'s Ashley — just circling back. If you\'re ever open to talking about that address, we\'re here.';
 
 const DNC_TAGS = new Set(['dnc', 'dnc phone', 'opted-out', 'opted out', 'do not call', 'do-not-call', 'bad-number']);
 // 'bad-number' is a DNC tag in revival.py; nurture.py omits it —
@@ -305,7 +305,7 @@ function contactFacts(rec) {
   const first = (rec && (rec.firstName || rec.first_name || '') || '').toString().trim()
     || ((rec && rec.name) || '').toString().trim().split(/\s+/)[0]
     || 'there';
-  const address = ((rec && (rec.address1 || rec.address)) || '').toString().trim() || 'your property';
+  const address = ((rec && (rec.address1 || rec.address)) || '').toString().trim() || 'that address';
   const city = ((rec && rec.city) || '').toString().trim() || 'your area';
   return { first, address, city };
 }

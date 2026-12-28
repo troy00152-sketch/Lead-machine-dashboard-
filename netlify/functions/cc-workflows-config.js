@@ -109,10 +109,16 @@ function market(cfg) {
   );
 }
 
+// Dec 28, 2026 (40002, 10 fails / 47 conversations by 11:19 AM):
+// A/B/D were the SAME sentence with only the name swapped (60% of
+// sends, one carrier fingerprint) and C/E carried em dashes (UCS-2).
+// Every path now has its own clean GSM-7 wording. Retired phrases
+// are in scanTemplate (cc-workflows-store) so stored Blobs overrides
+// carrying the old copy fall back to these seeds on read.
 const PATH_C =
-  "{{first_name}}, quick question — is {{address1}} still yours? I may have a way to take it off your hands with no hassle.";
+  "{{first_name}}, is {{address1}} still yours? I wanted to check before I close my notes on it.";
 const PATH_E =
-  "{{first_name}}, {{address1}} came across my desk — it fits what we're working on in your area. Open to a quick chat about it?";
+  "{{first_name}}, {{address1}} is on my list for {{city}}. Is a short call this week okay?";
 
 const WORKFLOWS = {
   indianapolis: market({
@@ -125,10 +131,10 @@ const WORKFLOWS = {
     telnyxMarket: 'indianapolis',
     followUps: followUps(),
     firstTexts: {
-      A: "Hi {{first_name}}, Alex. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
-      B: "Hey {{first_name}}, Jordan here. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
+      A: "Hi {{first_name}}, Alex. I saw {{address1}} and had a quick question about it. Mind if I ask?",
+      B: "Hey {{first_name}}, Jordan here. Quick question on {{address1}} when you have a minute?",
       C: PATH_C,
-      D: "Hi {{first_name}}, Morgan here — I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
+      D: "Hi {{first_name}}, Morgan here. Would you be open to talking through options for {{address1}}?",
       E: PATH_E,
     },
   }),
@@ -143,10 +149,10 @@ const WORKFLOWS = {
     telnyxMarket: 'carolina',
     followUps: followUps(),
     firstTexts: {
-      A: "Hi {{first_name}}, Riley. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
-      B: "Hey {{first_name}}, Avery here. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
+      A: "Hi {{first_name}}, Riley. I saw {{address1}} and had a quick question about it. Mind if I ask?",
+      B: "Hey {{first_name}}, Avery here. Quick question on {{address1}} when you have a minute?",
       C: PATH_C,
-      D: "Hi {{first_name}}, Casey here — I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
+      D: "Hi {{first_name}}, Casey here. Would you be open to talking through options for {{address1}}?",
       E: PATH_E,
     },
   }),
@@ -160,10 +166,10 @@ const WORKFLOWS = {
     hlFromNumber: '+18167205099',
     telnyxMarket: 'kansascity',
     firstTexts: {
-      A: "Hi {{first_name}}, Casey. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
-      B: "Hey {{first_name}}, Morgan here. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
+      A: "Hi {{first_name}}, Casey. I saw {{address1}} and had a quick question about it. Mind if I ask?",
+      B: "Hey {{first_name}}, Morgan here. Quick question on {{address1}} when you have a minute?",
       C: PATH_C,
-      D: "Hi {{first_name}}, Jordan here — I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
+      D: "Hi {{first_name}}, Jordan here. Would you be open to talking through options for {{address1}}?",
       E: PATH_E,
     },
   }),
@@ -177,10 +183,10 @@ const WORKFLOWS = {
     hlFromNumber: '+12165288706',
     telnyxMarket: 'cleveland',
     firstTexts: {
-      A: "Hi {{first_name}}, Jordan. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
-      B: "Hey {{first_name}}, Casey here. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
+      A: "Hi {{first_name}}, Jordan. I saw {{address1}} and had a quick question about it. Mind if I ask?",
+      B: "Hey {{first_name}}, Casey here. Quick question on {{address1}} when you have a minute?",
       C: PATH_C,
-      D: "Hi {{first_name}}, Parker here — I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
+      D: "Hi {{first_name}}, Parker here. Would you be open to talking through options for {{address1}}?",
       E: PATH_E,
     },
   }),
@@ -198,10 +204,10 @@ const WORKFLOWS = {
     // purpose — HL Florida's Mon–Fri Wait vs Tue–Sat Settings mismatch is
     // an HL inconsistency, not a rule. See header comment.
     firstTexts: {
-      A: "Hi {{first_name}}, Avery. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
-      B: "Hey {{first_name}}, Taylor here. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
+      A: "Hi {{first_name}}, Avery. I saw {{address1}} and had a quick question about it. Mind if I ask?",
+      B: "Hey {{first_name}}, Taylor here. Quick question on {{address1}} when you have a minute?",
       C: PATH_C,
-      D: "Hi {{first_name}}, Riley here — I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
+      D: "Hi {{first_name}}, Riley here. Would you be open to talking through options for {{address1}}?",
       E: PATH_E,
     },
   }),
@@ -227,10 +233,10 @@ const WORKFLOWS = {
     window: AL_WAIT_WINDOW,
     settingsWindow: AL_WAIT_WINDOW,
     firstTexts: {
-      A: "Hi {{first_name}}, Riley. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
-      B: "Hey {{first_name}}, Avery here. I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
+      A: "Hi {{first_name}}, Riley. I saw {{address1}} and had a quick question about it. Mind if I ask?",
+      B: "Hey {{first_name}}, Avery here. Quick question on {{address1}} when you have a minute?",
       C: PATH_C,
-      D: "Hi {{first_name}}, Casey here — I came across {{address1}} and wanted to see if you'd be open to a quick chat about it.",
+      D: "Hi {{first_name}}, Casey here. Would you be open to talking through options for {{address1}}?",
       E: PATH_E,
     },
   }),

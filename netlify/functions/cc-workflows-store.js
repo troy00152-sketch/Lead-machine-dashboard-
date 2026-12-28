@@ -97,6 +97,15 @@ const SPAM_TRIGGER_PATTERNS = [
   // This also heals stored overrides: a stored first text carrying
   // the company name trips the scan and falls back to the seed.
   { re: /\bbuyers\b/i, label: 'buyers (spam-like, Troy Dec 12)' },
+  // Dec 28, 2026: full Oct 16 banned list (Dec 27 audit gap) so a
+  // builder edit can never reintroduce a trigger word.
+  { re: /\b(buy|purchase|offer|cash|investor|loan|credit|debt|free|urgent|guarantee|property|homeowner|listing|mortgage|interested|congratulations)\b/i, label: 'banned trigger word (Oct 16 list)' },
+  { re: /limited time|out of the blue|you've been selected|click here|claim your prize/i, label: 'banned trigger phrase (Oct 16 list)' },
+  // Dec 28, 2026 (40002 10/47): retired first-text fingerprints.
+  // Stored Blobs overrides with the old copy trip these and fall
+  // back to the new diversified seeds in cc-workflows-config.
+  { re: /I came across \{\{address1\}\} and wanted to see if you'd be open to a quick chat/i, label: 'retired Dec 28 fingerprint (A/B/D identical body)' },
+  { re: /take it off your hands|no hassle|came across my desk/i, label: 'retired Dec 28 fingerprint (C/E)' },
 ];
 function scanTemplate(body) {
   const s = String(body == null ? '' : body);
