@@ -2001,6 +2001,23 @@ async function listFlags(event) {
   return { flags: sorted, openCount: flags.filter(isOpenFlag).length };
 }
 
+async function dismissFlags(ids, event) {
+  // Bulk (Dec 28, 2026 backlog): one load + one save for ALL ids.
+  // Per-id dismiss reloaded+rewrote the whole flags doc each time
+  // (363 alerts = hundreds of blob round-trips, timeouts, and lost
+  // updates vs the per-minute scan) — Mark all read only cleared
+  // ~15-36 per tap. Dismissed flags stay as history so same-episode
+  // dedupe in scan() never re-creates them.
+  const ns = notifStore(event);
+  const flags = await loadFlags(ns);
+  const want = new Set((ids || []).filter(Boolean));
+  let dismissed = 0;
+  for (const f of flags) {
+    if (want.has(f.id) && isOpenFlag(f)) { f.status = 'dismissed'; dismissed += 1; }
+  }
+  if (dismissed) await saveFlags(ns, flags);
+  return { ok: true, dismissed, openCount: flags.filter(isOpenFlag).length };
+}
 async function dismissFlag(id, event) {
   const ns = notifStore(event);
   const flags = await loadFlags(ns);
@@ -2048,6 +2065,7 @@ async function handler(event) {
 exports.scan = scan;
 exports.listFlags = listFlags;
 exports.dismissFlag = dismissFlag;
+exports.dismissFlags = dismissFlags;
 exports.handler = handler;
 
 // Test hooks (not part of the deployed surface).

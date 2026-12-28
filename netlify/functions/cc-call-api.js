@@ -399,7 +399,7 @@ function mergePairingRecord(base, snap, latest) {
   const snapNewer = (snap.updatedAt || 0) >= (latest.updatedAt || 0);
   const keys = new Set([...Object.keys(base || {}), ...Object.keys(snap), ...Object.keys(latest)]);
   for (const k of keys) {
-    if (k === 'status' || k === 'agentLegs') continue; // handled below
+    if (k === 'status' || k === 'agentLegs' || k === 'supersededLegs') continue; // handled below
     const bv = base ? base[k] : undefined;
     const sv = snap[k];
     const lv = latest[k];
@@ -440,6 +440,13 @@ function mergePairingRecord(base, snap, latest) {
       out.agentLegs = (snapNewer ? sLegs : lLegs).slice();
     }
   }
+  // supersededLegs: tombstones for agent legs a redial hung up on
+  // purpose — union always, a tombstone must never be lost in merge
+  // (Dec 28, 2026: redial hung the ACTIVE leg before saving its
+  // replacement; the hangup webhook saw wasActive + no legs left,
+  // ended the pairing, hung the seller, logged Missed call).
+  const sup = Array.from(new Set([...(snap.supersededLegs||[]), ...(latest.supersededLegs||[])].filter(Boolean)));
+  if (sup.length) out.supersededLegs = sup.slice(-8);
   mergePairingStatus(snap, latest, out);
   out.updatedAt = Math.max(snap.updatedAt || 0, latest.updatedAt || 0) || out.updatedAt;
   return out;
@@ -1223,6 +1230,10 @@ exports.handler = async (event) => {
       // Hang the stale leg(s) first: the old invite must not linger
       // and answer on a dead client after the fresh one rings.
       const staleLegs = Array.from(new Set([rec.agentLeg, ...(rec.agentLegs || [])].filter(Boolean)));
+      // Tombstone BEFORE hangup (Dec 28): webhook must not end call.
+      rec.supersededLegs = Array.from(new Set([...(rec.supersededLegs||[]), ...staleLegs])).slice(-8);
+      rec.updatedAt = Date.now();
+      await savePairings(pairings, event);
       for (const legId of staleLegs) {
         try { await v.hangup(legId); } catch (e) { /* leg may already be gone */ }
       }
@@ -1313,6 +1324,9 @@ exports.handler = async (event) => {
       // Hang the stale leg(s) first: the old invite must not linger
       // and answer on the other device after the fresh one rings.
       const staleLegs = Array.from(new Set([rec.agentLeg, ...(rec.agentLegs || [])].filter(Boolean)));
+      rec.supersededLegs = Array.from(new Set([...(rec.supersededLegs||[]), ...staleLegs])).slice(-8);
+      rec.updatedAt = Date.now();
+      await savePairings(pairings, event);
       for (const legId of staleLegs) {
         try { await v.hangup(legId); } catch (e) { /* leg may already be gone */ }
       }

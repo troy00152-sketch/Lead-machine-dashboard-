@@ -810,7 +810,14 @@ async function applyThreadCallEvent(evt, event, state) {
     rec.lastErrorDetail = '';
     rec.lastErrorPlain = '';
   } else if (type === 'call.hangup') {
-    if (found.role === 'agent') {
+    if (found.role === 'agent' && Array.isArray(rec.supersededLegs) && rec.supersededLegs.includes(callControlId)) {
+      // Redial tombstone (Dec 28, 2026): WE hung this leg to replace
+      // it. Prune only — never end the pairing / hang the seller /
+      // log Missed call. This race killed Troy's post-deploy mobile
+      // call the instant it rang.
+      rec.agentLegs = (rec.agentLegs || []).filter((id) => id !== callControlId);
+      if (rec.agentLeg === callControlId) rec.agentLeg = rec.agentLegs[0] || null;
+    } else if (found.role === 'agent') {
       // A losing agent leg hanging up (inbound rang several) is not
       // the call ending — prune it and carry on. Only the ACTIVE leg
       // hanging up ends the call (bridged: hang the seller; still
