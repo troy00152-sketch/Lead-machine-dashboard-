@@ -2909,16 +2909,20 @@ exports.handler = async (event) => {
       }
       // A grouped row's id is comma-joined flag ids — dismiss them all.
       const ids = String(id).split(',').map((s) => s.trim()).filter(Boolean);
+      const flagIds = ids.filter((one) => one.indexOf('derived:') !== 0);
+      if (flagIds.length) {
+        if (typeof wd.dismissFlags === 'function') await wd.dismissFlags(flagIds, event);
+        else for (const one of flagIds) await wd.dismissFlag(one, event);
+      }
       for (const one of ids) {
         if (one.indexOf('derived:') === 0) {
-          // Derived unread/missed-call row: dismissing = mark read.
           const key = one.slice('derived:'.length).replace(/\D/g, '');
           const thread = await loadThread(s, key);
           if (thread && (thread.unread || 0) > 0) {
             thread.unread = 0; thread.updatedAt = Date.now();
             await saveThread(s, thread, { markRead: true });
           }
-        } else await wd.dismissFlag(one, event);
+        }
       }
       return ok({ ok: true, id, dismissed: ids.length });
     }

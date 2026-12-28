@@ -22,7 +22,7 @@
 // in sw-push.js so this file keeps only the caching strategy.
 importScripts('/sw-push.js');
 
-var CACHE_NAME = 'leadmachine-pwa-v12';
+var CACHE_NAME = 'leadmachine-pwa-v12'; // Dec 28 phone fix: force fresh Conversations/Dialer, stale in-memory PWA page has no redial watchdog
 
 var PRECACHE_URLS = [
   '/manifest.webmanifest',

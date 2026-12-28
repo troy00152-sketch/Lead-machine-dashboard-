@@ -1390,6 +1390,9 @@ async function sweep(event, opts) {
         // linger and answer on a dead client after the fresh one.
         try {
           const staleLegs = Array.from(new Set([rec.agentLeg, ...(rec.agentLegs || [])].filter(Boolean)));
+          rec.supersededLegs = Array.from(new Set([...(rec.supersededLegs || []), ...staleLegs])).slice(-8);
+          rec.updatedAt = now;
+          try { await callApi._thread.savePairings(pairings, event); } catch (e) {}
           for (const legId of staleLegs) {
             try { await v.hangup(legId); } catch (e) { /* already gone */ }
           }
