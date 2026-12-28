@@ -1040,7 +1040,7 @@
   }
 </style>
 <!-- PWA (v1): manifest, theme, iOS install support, service worker -->
-<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
+<link rel="manifest" href="/manifest.webmanifest" />
 <meta name="theme-color" content="#050a14" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -4140,11 +4140,8 @@ function panelScreenDealNoteHtml() {
     var mao = d.mao != null ? d.mao : d.screenMao;
     var lao = d.lao != null ? d.lao : d.screenLao;
     if (!(arv > 0) || d.quarantineHold || !(panelScreenEvidenceShape(d, arv) || (typeof panelSeedScreen==='function' && panelSeedScreen(g, d, arv)))) return '';
-    /* Dec 27 listed match: a LISTED/PASS house shows no Screen numbers
-       here either (same as index). Stamp, copy, offer, and the deal
-       fields above stay gated on approval + listing not-found. */
-    var _dnLi = g.geminiListing || d.listing || null;
-    if ((_dnLi && (_dnLi.listed === true || _dnLi.pass === true || /^(active|pending|contingent|listed|for sale|under contract)$/i.test(String(_dnLi.status || _dnLi.listingStatus || '').trim()))) || g.status === 'listed') return '';
+    var li = g.geminiListing || d.listing;
+    if (li && (li.listed === true || li.pass === true)) return '';
     var m = function (n) { return '$' + Number(n).toLocaleString(); };
     return '<div data-screen-deal-note="1" style="color:#ffcc66;font-weight:800;font-size:13px;margin:6px 0">Screen (NOT APPROVED, not saved): ARV ' + m(arv) + ' · MAO ' + m(mao) + ' · LAO ' + m(lao) + ' — fields above stay blank until approved + listing checked.</div>';
   } catch (e) { return ''; }
@@ -4174,18 +4171,11 @@ function panelScreenTrioHtml(g, d) {
       'INSUFFICIENT — 0 qualified anchors and no county appraised fallback for this address; no ARV/MAO/LAO until evidence exists.';
     return '<div data-insufficient-reason="1" class="panel-comps-warn" style="font-weight:800">⚠️ ' + esc(_why) + '</div>' + panelUnapprovedHoldHtml();
   }
-  /* Dec 27 listed match (Troy: Conversations comps match the other
-     surfaces; a listed house shows it is listed/active). Listed PASS
-     shows the LISTED ON MARKET badge + HOLD and NO Screen trio —
-     same result as index compScreenTrioHtml. Stamp/offer stay gated. */
-  var _pLi = (g && g.geminiListing) || (d && d.listing) || null;
-  var _pListed = !!((_pLi && (_pLi.listed === true || _pLi.pass === true || /^(active|pending|contingent|listed|for sale|under contract)$/i.test(String(_pLi.status || _pLi.listingStatus || '').trim()))) || (g && g.status === 'listed')
-    || (d && d.listing && d.listing !== _pLi && (d.listing.listed === true || d.listing.pass === true)));
-  if (_pListed) {
-    var _pLst = String((g && g.listingStatus) || (_pLi && (_pLi.listingStatus || _pLi.status)) || 'ACTIVE').toUpperCase();
-    if (_pLst === 'LISTED' || _pLst === 'FOR SALE') _pLst = 'ACTIVE';
-    return '<div data-listed-pass="1" class="panel-comps-warn" style="font-weight:800">⛔ LISTED ON MARKET (' + esc(_pLst) + ') — PASS — do not offer.</div>' + panelUnapprovedHoldHtml();
-  }
+  var _li = (g && g.geminiListing) || d.listing || null;
+  var _blocked = ['active','pending','contingent','listed','for sale','for-sale','forsale','under contract','under-contract','coming soon','coming-soon'];
+  if (_li && (_li.listed === true || _li.pass === true
+      || _blocked.indexOf(String(_li.status || _li.listingStatus || '').trim().toLowerCase()) >= 0)) return panelUnapprovedHoldHtml();
+  if (d.listing && d.listing !== _li && (d.listing.listed === true || d.listing.pass === true)) return panelUnapprovedHoldHtml();
   var money = function (n) { return (n != null && Number(n) > 0) ? '$' + Number(n).toLocaleString() : '—'; };
   return '<div data-screen-trio="1" class="panel-comps-num" style="color:#ffcc66;font-weight:800">Screen ARV (NOT APPROVED) <b>' + money(_arv) + '</b>'
     + ' <span style="font-weight:400">· low confidence · ' + ((d.best3 && d.best3.length) ? d.best3.length + ' anchor(s)' : ((typeof panelSeedScreen==='function' && panelSeedScreen(g, d, _arv)) ? 'seed Screen, evidence unverified' : 'county appraised fallback, 0 anchors')) + ' · not stamped</span></div>'
@@ -4563,8 +4553,7 @@ function panelGeminiListingHtml(g) {
     return (g && (g.gemini || g.status)) ? '<div class="panel-comps-note">🔎 Checking listing… trio withheld until the listing check resolves.</div>' : '';
   }
   if (li.listed) {
-    var _liLbl = li.label || ('LISTED ON MARKET (' + String(li.listingStatus || 'ACTIVE').toUpperCase() + ') — PASS (listed-first)');
-    return '<div class="panel-comps-warn" style="font-weight:800">⛔ ' + esc(_liLbl) + ' · ' + money(li.price)
+    return '<div class="panel-comps-warn" style="font-weight:800">⛔ LISTED — PASS (listed-first) · ' + money(li.price)
       + (li.mls ? ' · MLS#' + esc(li.mls) : '') + (li.listDate ? ' · listed ' + esc(li.listDate) : '')
       + (li.dom != null ? ' · ' + esc(li.dom) + ' DOM' : '') + (li.source ? ' · ' + esc(li.source) : '') + '</div>';
   }
@@ -4715,7 +4704,7 @@ function panelGeminiCacheGet(addr, repairs){
     var raw = localStorage.getItem(panelGeminiCacheKeyV2(addr, repairs));
     if(!raw) return null;
     var c = JSON.parse(raw);
-    if(!c || !c.d || c.d.status !== 'ok' || !(+c.d.arv > 0) || c.d.stampable !== true || (c.d.engineVersion && c.d.engineVersion !== 'p0-14') || Date.now() - c.ts > 24*60*60*1000) return null; /* P0 withheld/thin/pool + pre-canonical poison never serves */
+    if(!c || !c.d || c.d.status !== 'ok' || !(+c.d.arv > 0) || c.d.stampable !== true || (c.d.engineVersion && c.d.engineVersion !== 'p0-13') || Date.now() - c.ts > 24*60*60*1000) return null; /* P0 withheld/thin/pool + pre-canonical poison never serves */
     if (typeof panelGeminiPayloadEvidenceOk === 'function' && !panelGeminiPayloadEvidenceOk(addr, c.d)) return null; /* B2 legacy unverified stampable never serves */
     return c;
   }catch(e){ return null; }
@@ -4792,8 +4781,7 @@ async function panelStampGeminiFallback(out, d, runPhone){
     if(!state.selectedThread || state.selectedThread.phone !== runPhone) return;
     if(state.panelComps !== out) return;
     if(typeof panelCompsStale === 'function' && panelCompsStale(out, panelCompsAddress(resolvedThreadContact()))) return;
-    if(!d.arv && !(+d.screenArv > 0)){ if(d.insufficientReason){ out.message=d.insufficientReason; renderContactPanel(); } return; }
-    if(!d.arv && +d.screenArv > 0){ d.arv = +d.screenArv; if(d.mao == null) d.mao = d.screenMao; if(d.lao == null) d.lao = d.screenLao; }
+    if(!d.arv){ if(d.insufficientReason){ out.message=d.insufficientReason; renderContactPanel(); } return; }
     /* CANONICAL (Dec 18 round2): server arv/MAO/LAO replace the
        surface-local best-3 average on screen every run — Run Comps
        must read the same numbers as Comps/Quick Offer/PI/Check-a-
@@ -4867,10 +4855,9 @@ function panelListingFallback(out, serverDiag) {
   if (out && out.listingChecked) {
     var st = String(out.listingStatus || '').toLowerCase();
     if (['active','pending','contingent','listed','sold','for sale','under contract'].indexOf(st) >= 0) {
-      var _fbSt = (st === 'listed' || st === 'for sale') ? 'ACTIVE' : st.toUpperCase();
       return { status: 'listed', listed: true, pass: true, price: out.listingPrice || null,
-        mls: out.listingMls || '', source: 'listing feed', listingStatus: st,
-        label: 'LISTED ON MARKET (' + _fbSt + ') — PASS (listed-first)' };
+        mls: out.listingMls || '', source: 'listing feed',
+        label: 'LISTED — PASS (listed-first)' };
     }
     if (serverDiag && /not checked/i.test(serverDiag)) return { status: 'not-checked', listed: false, label: serverDiag }; /* Dec24 exact failure beats feed not-listed flip */
     return { status: st || 'not-listed', listed: false, source: 'listing feed',
@@ -5014,13 +5001,12 @@ function panelCompsResultHtml(g) {
   var _ok = panelValuationApproved(g.address, g.arv);
   var src = g.source ? '<div class="panel-comps-note">Source: ' + esc(g.source) + (g.confidence ? ' · ' + esc(g.confidence) + ' confidence' : '') + (g.basis ? ' · basis: ' + esc(panelScrubValuationText(g.basis, g.address, g.arv)) + ' (distressed sales never anchor ARV)' : '') + (g.confidenceText ? ' — ' + esc(panelScrubValuationText(g.confidenceText, g.address, g.arv)) : '') + ((g.distressedContext && g.distressedContext.length) ? '<br>⚠️ Distressed/as-is context excluded from ARV: ' + g.distressedContext.map(function (c) { return esc(c.address) + ' · $' + Number(c.amount).toLocaleString(); }).join(' · ') : '') + '</div>' : '';
   if (g.status === 'listed') {
-    var _gLst = String(g.listingStatus || (g.geminiListing && g.geminiListing.listingStatus) || 'ACTIVE').toUpperCase();
-    return '<div class="panel-comps-warn">⛔ LISTED ON MARKET (' + esc(_gLst) + ') — PASS — ' + esc(panelScrubValuationText(g.message || 'Listed with a realtor', g.address, g.arv)) + ((g.listingPrice || (g.geminiListing && g.geminiListing.price)) ? ' · $' + Number(g.listingPrice || g.geminiListing.price).toLocaleString() : '') + ((g.listingMls || (g.geminiListing && g.geminiListing.mls)) ? ' · MLS#' + esc(g.listingMls || g.geminiListing.mls) : '') + '<br><span>Listed-first: no offer.</span></div>' +
+    return '<div class="panel-comps-warn">⛔ LISTED — PASS — ' + esc(panelScrubValuationText(g.message || 'Listed with a realtor', g.address, g.arv)) + ((g.listingPrice || (g.geminiListing && g.geminiListing.price)) ? ' · $' + Number(g.listingPrice || g.geminiListing.price).toLocaleString() : '') + ((g.listingMls || (g.geminiListing && g.geminiListing.mls)) ? ' · MLS#' + esc(g.listingMls || g.geminiListing.mls) : '') + '<br><span>Listed-first: no offer.</span></div>' +
       (g.isFallback ? '<div class="panel-comps-warn">📐 Close-match fallback — LOW confidence, NOT exact matches.</div>' : '') +
       panelCompsAllRows(g) +
       (((typeof panelScreenDisclosureHtml === 'function')) ? panelScreenDisclosureHtml(g) : '') +
-      (g.gemini ? panelScreenTrioHtml(g, g.gemini) : panelUnapprovedHoldHtml()) +
-      '<div class="panel-comps-note">Listed — do not offer. Screen ARV/MAO/LAO are withheld on a listed house; contact fields are not stamped.</div>' + (typeof panelGeminiHtml === 'function' ? panelGeminiHtml(g) : '') + src;
+      panelUnapprovedHoldHtml() +
+      '<div class="panel-comps-note">Listed — do not offer. Existing ARV/MAO/LAO on this contact left unchanged (not stamped).</div>' + (typeof panelGeminiHtml === 'function' ? panelGeminiHtml(g) : '') + src;
   }
   if (g.status === 'thin') {
     return '<div class="panel-comps-warn">⛔ THIN COMPS — do not offer on this set. Only ' + g.best.length + ' usable sale(s) found. Verify against county records and add comps before any number is quoted.' +
@@ -7006,7 +6992,7 @@ function startPresenceHeartbeat() {
     if (__presenceTimer) return;
     sendPresenceHeartbeat();
     __presenceTimer = setInterval(function () {
-      if (!document.hidden && !callState.dialing && !rtcConnecting) sendPresenceHeartbeat();
+      if (!document.hidden) sendPresenceHeartbeat();
     }, 10000);
   } catch (e) { /* heartbeat is best-effort */ }
 }
@@ -7357,19 +7343,49 @@ async function __freshRtcForDial(cfg) {
   if (rtcClient) { try { await rtcClient.disconnect(); } catch (e) {} rtcClient = null; rtcLive = false; }
   return ensureRtc(cfg);
 }
-/* Agent-leg watchdog. The status record carries agentAnswered /
-   sellerAnswered / bridgedAt; the page used to ignore them and show
-   Ringing/Answered forever when the agent leg landed on the other
-   device. There is NO outbound redial endpoint on the server
-   (redial-inbound rejects non-inbound pairings — verified in
-   cc-call-api), so this does not invent one: seller-answered with no
-   agent leg is surfaced immediately, and at 8s with still no leg we
-   re-register fresh ONCE (so the server sweep's re-dial lands on THIS
-   device; outgoingPending stays armed so that leg auto-answers) and
-   tell Troy plainly he can hang up and redial. Returns what fired,
-   for the tests. */
+/* Agent-leg watchdog + bridge recovery (Dec 28, 2026 — Troy:
+   self-call works, anyone else fails; seller rings / hears silence,
+   agent leg never lands here). The old watchdog could only warn +
+   re-register and wait for the 1-minute sweep, whose rescue also
+   required sellerAnswered — up to ~85s of silence. Now the 1s status
+   poll drives recovery directly: at 8s with no agent leg, re-register
+   fresh (this device becomes last registrant), heartbeat presence,
+   then POST redial-agent for a fresh leg to THIS page (outgoingPending
+   stays armed so it auto-answers); a second attempt at 20s if still
+   no leg. Both-answered-but-unbridged for ~5s POSTs recover-bridge
+   (server caps + spaces attempts). Sweep remains the backstop when
+   this page is backgrounded/dead. Returns what fired, for the tests. */
 var __callStartedAt = 0;
 var __agentWarnedFor = null, __agentReregFor = null;
+var __agentRedialFor = null, __agentRedialCount = 0, __agentRedialAt = 0;
+var __bridgeStuckFor = null, __bridgeStuckSince = 0, __bridgeRecoverAt = 0, __bridgeRecoverCount = 0;
+function __requestAgentRedial(id) {
+  if (!callState.callId || !agentSipUri) return;
+  __agentRedialFor = id; __agentRedialCount += 1; __agentRedialAt = Date.now();
+  callState.outgoingPending = true;
+  callApi('', { action: 'redial-agent', callId: callState.callId, agentSipUri: agentSipUri }).then(function (data) {
+    if (data && data.ok) { setCallStatus('Audio leg re-dialed to this device…'); }
+    else if (data && data.error === 'presence-stale') { sendPresenceHeartbeat(); }
+    else if (data && data.error && data.error !== 'already-answered') {
+      toast('⚠️ Audio leg re-dial refused (' + data.error + ') — hang up and redial if it does not land.');
+    }
+  }).catch(function () { /* poll keeps watching; sweep is backstop */ });
+}
+function __bridgeWatchdog(data, now) {
+  now = now || Date.now();
+  if (!data || callState.direction !== 'outbound' || data.direction === 'inbound') return null;
+  if (data.status === 'ended' || data.status === 'machine' || data.status === 'bridged' || data.bridgedAt) return null;
+  var sellerUp = !!(data.sellerAnswered || data.sellerHuman || data.status === 'answered');
+  if (!sellerUp || !data.agentAnswered) { __bridgeStuckFor = null; __bridgeStuckSince = 0; return null; }
+  var id = callState.callId || '__pending__';
+  if (__bridgeStuckFor !== id) { __bridgeStuckFor = id; __bridgeStuckSince = now; __bridgeRecoverCount = 0; return null; }
+  if (now - __bridgeStuckSince < 5000) return null;
+  if (now - __bridgeRecoverAt < 6000 || __bridgeRecoverCount >= 3 || !callState.callId) return null;
+  __bridgeRecoverAt = now; __bridgeRecoverCount += 1;
+  setCallStatus('Both answered — reconnecting audio…');
+  callApi('', { action: 'recover-bridge', callId: callState.callId }).catch(function () {});
+  return 'recover-bridge';
+}
 function __agentLegWatchdog(data, now) {
   now = now || Date.now();
   if (!data || callState.direction !== 'outbound' || data.direction === 'inbound') return null;
@@ -7385,15 +7401,24 @@ function __agentLegWatchdog(data, now) {
   }
   if (__callStartedAt && now - __callStartedAt >= 8000 && __agentReregFor !== id) {
     __agentReregFor = id; fired = fired || 'no-agent-leg-8s';
-    toast('⚠️ Audio leg never arrived on this device (phone/Mac may have it). Re-registering here — hang up and redial if it does not land.');
+    toast('⚠️ Audio leg never arrived on this device (phone/Mac may have it). Re-registering + re-dialing it here…');
     setCallStatus('Audio leg missing — re-registering this device…');
-    callState.outgoingPending = true; /* the sweep re-dial must auto-answer here */
+    callState.outgoingPending = true; /* the re-dial must auto-answer here */
     (async function () {
       try {
         var cfg = await checkVoiceConfig();
-        if (cfg && !__hasLiveAgentCall()) { await __freshRtcForDial(cfg); sendPresenceHeartbeat(); }
+        if (cfg && cfg.sipUri) agentSipUri = cfg.sipUri;
+        if (cfg && !__hasLiveAgentCall()) { await __freshRtcForDial(cfg); }
+        sendPresenceHeartbeat();
+        if (!__hasLiveAgentCall()) __requestAgentRedial(id);
       } catch (e) { toast('Audio re-registration failed: ' + ((e && e.message) || e) + ' — hang up and redial.'); }
     })();
+  } else if (__callStartedAt && now - __callStartedAt >= 20000 && __agentRedialFor === id &&
+             __agentRedialCount < 2 && now - __agentRedialAt >= 10000) {
+    fired = fired || 'no-agent-leg-redial-2';
+    toast('⚠️ Audio leg still missing — re-dialing it to this device again…');
+    sendPresenceHeartbeat();
+    __requestAgentRedial(id);
   }
   return fired;
 }
@@ -8324,9 +8349,7 @@ async function declineInboundCall() {
   if (pid) hangupBody.callId = pid;
   var legId = inboundAgentLegId(call);
   if (legId) hangupBody.agentLeg = legId;
-  if (hangupBody.callId || hangupBody.agentLeg) {
-    try { await callApi('', hangupBody); } catch (e) { /* already gone */ }
-  }
+  try { await callApi('', hangupBody); } catch (e) { /* already gone */ }
 }
 async function ensureRtc(cfg) {
   // A client that exists but is no longer live (token died, signaling
@@ -8884,6 +8907,7 @@ function pollCallStatus() {
       var sellerUp = !!(data.sellerAnswered || data.bridgedAt || st === 'answered' || st === 'bridged');
       if (sellerUp) __markRingbackDone();
       __agentLegWatchdog(data);
+      __bridgeWatchdog(data);
       if (st === 'bridged' || (data.bridgedAt && st !== 'ended' && st !== 'machine')) {
         __stopRingback();
         if (!callState.bridged) { callState.bridged = true; callState.connectedAt = data.bridgedAt || Date.now(); startCallDurTimer(); pollCallStatus(); }
@@ -8967,9 +8991,7 @@ async function endCurrentCall() {
   if (pid) hangupBody.callId = pid;
   var legId = inboundAgentLegId(leg);
   if (legId) hangupBody.agentLeg = legId;
-  if (hangupBody.callId || hangupBody.agentLeg) {
-    try { await callApi('', hangupBody); } catch (e) { /* already gone */ }
-  }
+  try { await callApi('', hangupBody); } catch (e) { /* already gone */ }
   // One final status read so a call the poll never saw bridged is
   // still labelled "Call ended — m:ss" instead of "Missed call":
   // the server record carries bridgedAt once the legs joined.
@@ -9141,27 +9163,7 @@ async function startCall(phone, from) {
       }
     } catch (e) { /* identity hint only — never blocks a dial */ }
     __callStartedAt = Date.now();
-    var data;
-    try {
-      data = await callApi('', body);
-    } catch (startErr) {
-      if (startErr && (startErr.status === 409 || (startErr.data && startErr.data.reason === 'presence-stale'))) {
-        if (__dialCancelled()) return;
-        setCallStatus('Reconnecting audio…');
-        var retryCfg = await checkVoiceConfig();
-        if (!retryCfg) throw startErr;
-        await __freshRtcForDial(retryCfg);
-        if (__dialCancelled()) return;
-        if (retryCfg.sipUri) { agentSipUri = retryCfg.sipUri; body.agentSipUri = retryCfg.sipUri; }
-        try { await Promise.race([sendPresenceHeartbeat(), new Promise(function (r) { setTimeout(r, 3000); })]); } catch (_) {}
-        if (__dialCancelled()) return;
-        setCallStatus('Calling…');
-        __callStartedAt = Date.now();
-        data = await callApi('', body);
-      } else {
-        throw startErr;
-      }
-    }
+    var data = await callApi('', body);
     if (__dialCancelled()) {
       /* End was hit while the start POST was in flight: hang the
          just-created leg up server-side, never go live. */
@@ -9395,7 +9397,7 @@ function renderDialFrom() {
       opts.forEach(function (o) { (o.market === t.market ? dLead : dRest).push(o); });
       opts = dLead.concat(dRest);
     }
-  } else if (t && t.ourNumber && digitsOnly(t.ourNumber) !== '3177793263') {
+  } else if (t && t.ourNumber) {
     opts = [{ value: t.ourNumber, market: t.market || '', label: fmtPhone(t.ourNumber) }];
   }
   // Rebuild only when the option set changes, so a 30s refresh never
@@ -9426,7 +9428,7 @@ function applyDialFromDefault() {
   // as the composer — a 317 stored on a 252 thread must never be
   // the "Call from" default. Fall through to the market pool.
   var ourMarket = (t && t.ourNumber) ? marketFromPhone(t.ourNumber) : null;
-  if (t && t.ourNumber && digitsOnly(t.ourNumber) !== '3177793263' && !(t.market && ourMarket && ourMarket !== t.market)) want = t.ourNumber;
+  if (t && t.ourNumber && !(t.market && ourMarket && ourMarket !== t.market)) want = t.ourNumber;
   if (!want && ourNumbers && t && t.market && ourNumbers.numbers && ourNumbers.numbers[t.market] && ourNumbers.numbers[t.market].length) want = ourNumbers.numbers[t.market][0];
   // Dec 1, 2026 — one-clean-fix: same area-code inference as the
   // composer — a thread with no market/ourNumber still defaults to
