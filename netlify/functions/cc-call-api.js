@@ -827,11 +827,29 @@ exports.handler = async (event) => {
       } else {
         // Our caller ID: the number this thread has been texting from,
         // else the market pool pick (fail-soft — createCall re-checks).
+        let threadRec = null;
         try {
           const cs = convStore(event);
-          const thread = await readJson(cs, key);
-          if (thread && thread.ourNumber) ourNumber = thread.ourNumber;
+          threadRec = await readJson(cs, key);
+          if (threadRec && threadRec.ourNumber) ourNumber = threadRec.ourNumber;
         } catch (e) { /* thread read is best-effort */ }
+        // Dec 28, 2026 (Troy: Jakob call failed on old 317): a buyer
+        // thread calls from that market's BUYER number (Jacksonville
+        // 904-561-1969), never a stale thread number from another
+        // market. Buyer = buyer tag, or thread already on a buyer
+        // number. Cross-market stale ourNumber is discarded.
+        try {
+          const tags = ((threadRec && threadRec.tags) || []).map((x) => String(x).toLowerCase());
+          const isBuyer = tags.some((x) => x.includes('buyer')) ||
+            (ourNumber && lib.isBuyerNumber && lib.isBuyerNumber(ourNumber));
+          const mkt = market || (threadRec && threadRec.market) || '';
+          if (isBuyer && lib.BUYER_BLAST_SENDERS && lib.BUYER_BLAST_SENDERS[mkt]) {
+            ourNumber = lib.BUYER_BLAST_SENDERS[mkt];
+          } else if (ourNumber && mkt && lib.SENDER_POOLS && lib.SENDER_POOLS[mkt] &&
+            Object.entries(lib.SENDER_POOLS).some(([m, list]) => m !== mkt && (list || []).includes(lib.toE164(ourNumber)))) {
+            ourNumber = null;
+          }
+        } catch (e) { /* routing guard never blocks dial */ }
         if (!ourNumber) {
           try {
             ourNumber = pickFromNumber(market);
