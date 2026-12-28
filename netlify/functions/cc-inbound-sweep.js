@@ -1333,7 +1333,13 @@ async function sweep(event, opts) {
       }
       continue;
     }
-    // (f) Seller answered, agent leg never did, past 25s. The
+    // (f) Agent leg never answered past 25s — seller answered OR
+    // still ringing (Dec 28, 2026: the sellerAnswered gate meant a
+    // dead agent leg with the seller still ringing got NO rescue
+    // until the seller picked up into silence; Halima rang unbridged
+    // and logged missed). The page watchdog's redial-agent is the
+    // fast path (~8s); this remains the backstop when the page is
+    // backgrounded/dead. The
     // agent leg was dialed to a dead client — re-dial it ONCE to
     // the pairing's own SIP URI (fresh command_id, 20s timeout),
     // exactly like the inbound redial path. The re-dial is gated
@@ -1345,7 +1351,7 @@ async function sweep(event, opts) {
     // silence after the re-dial, also ends the call cleanly with
     // lastError 'agent-leg-unanswered' — the seller must never sit
     // on endless ringback with nobody on our side.
-    if (rec.sellerAnswered && !rec.agentAnswered && ageMs > AGENT_ANSWER_WAIT_MS) {
+    if (!rec.agentAnswered && ageMs > AGENT_ANSWER_WAIT_MS && (rec.sellerAnswered || ageMs <= OUTBOUND_RING_END_MS)) {
       const sinceRedialMs = rec.redialedAt ? now - rec.redialedAt : Infinity;
       const endCleanly = async (why) => {
         try {
@@ -1639,32 +1645,10 @@ exports.handler = async (event) => {
   // the scheduler shape, the tick secret, or an admin cookie.
   // The schedule itself is unchanged (passes with or without secret).
   {
-    // Match cc-workflow-tick.js: Netlify's production scheduler sends
-    // JSON {"next_run": "..."} without x-nf-event: schedule. Accept
-    // either marker (supporting multiValueHeaders and base64 body),
-    // while direct HTTP calls without secret or admin cookie still 401.
-    const hdr = (n) => {
-      const wanted = String(n).toLowerCase();
-      for (const bag of [event && event.headers, event && event.multiValueHeaders]) {
-        if (!bag) continue;
-        for (const k of Object.keys(bag)) {
-          if (String(k).toLowerCase() === wanted) {
-            const v = bag[k];
-            return Array.isArray(v) ? v[0] : v;
-          }
-        }
-      }
-      return '';
-    };
-    let hasNextRun = false;
-    try {
-      let raw = (event && event.body) || '';
-      if (typeof raw !== 'string') raw = String(raw);
-      if (event && event.isBase64Encoded) raw = Buffer.from(raw, 'base64').toString('utf8');
-      const parsed = raw ? JSON.parse(raw) : null;
-      hasNextRun = !!(parsed && typeof parsed.next_run === 'string' && parsed.next_run);
-    } catch (e) { hasNextRun = false; }
-    const scheduled = String(hdr('x-nf-event') || '').toLowerCase() === 'schedule' || hasNextRun;
+    const h = (event && event.headers) || {};
+    const hdr = (n) => h[n] || h[n.toLowerCase()] || '';
+    let scheduled = String(hdr('x-nf-event')).toLowerCase() === 'schedule';
+    if (scheduled) { try { scheduled = !!(JSON.parse(event.body || '{}').next_run); } catch (e) { scheduled = false; } }
     const secret = process.env.CC_TICK_SECRET || '';
     const secretOk = !!secret && hdr('x-cc-tick-secret') === secret;
     let adminOk = false;

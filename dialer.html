@@ -311,7 +311,7 @@
   }
 </style>
 <!-- PWA (v1): manifest, theme, iOS install support, service worker -->
-<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
+<link rel="manifest" href="/manifest.webmanifest" />
 <meta name="theme-color" content="#050a14" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -1876,15 +1876,44 @@ async function __requireMic() {
   try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
   if (!live) throw new Error('Microphone gave no live audio track — check the mic, then call again. Nobody was dialed.');
 }
-/* Agent-leg watchdog, manual dials (mirror of conversations.html;
-   no outbound redial endpoint exists — redial-inbound rejects
-   non-inbound — so none is invented). Seller-answered with no agent
-   leg surfaces immediately; 8s with no leg re-registers fresh ONCE
-   so the server sweep re-dial lands here, pending re-armed. The
+/* Agent-leg watchdog + bridge recovery, manual dials (mirror of
+   conversations.html, Dec 28, 2026): 8s with no agent leg
+   re-registers fresh, heartbeats, then POSTs redial-agent for a
+   fresh leg to THIS page; second attempt at 20s. Both-answered-
+   unbridged ~5s POSTs recover-bridge. Sweep is the backstop. The
    triple-line session keeps its own server-side leg handling and is
    deliberately not watchdogged from the manual poll. */
 var __callStartedAt = 0;
 var __agentWarnedFor = null, __agentReregFor = null;
+var __agentRedialFor = null, __agentRedialCount = 0, __agentRedialAt = 0;
+var __bridgeStuckFor = null, __bridgeStuckSince = 0, __bridgeRecoverAt = 0, __bridgeRecoverCount = 0;
+function __requestAgentRedial(id) {
+  if (!manualCall.callId || !state.agentSipUri) return;
+  __agentRedialFor = id; __agentRedialCount += 1; __agentRedialAt = Date.now();
+  manualCall.pending = true;
+  manualCallApi('', { action: 'redial-agent', callId: manualCall.callId, agentSipUri: state.agentSipUri }).then(function (data) {
+    if (data && data.ok) { setManualCallStatus('Audio leg re-dialed to this device…'); }
+    else if (data && data.error === 'presence-stale') { sendPresenceHeartbeat(); }
+    else if (data && data.error && data.error !== 'already-answered') {
+      toast('⚠️ Audio leg re-dial refused (' + data.error + ') — hang up and redial if it does not land.');
+    }
+  }).catch(function () { /* poll keeps watching; sweep is backstop */ });
+}
+function __bridgeWatchdog(data, now) {
+  now = now || Date.now();
+  if (!data || data.direction === 'inbound' || !__callStartedAt) return null;
+  if (data.status === 'ended' || data.status === 'machine' || data.status === 'bridged' || data.bridgedAt) return null;
+  var sellerUp = !!(data.sellerAnswered || data.sellerHuman || data.status === 'answered');
+  if (!sellerUp || !data.agentAnswered) { __bridgeStuckFor = null; __bridgeStuckSince = 0; return null; }
+  var id = manualCall.callId || '__pending__';
+  if (__bridgeStuckFor !== id) { __bridgeStuckFor = id; __bridgeStuckSince = now; __bridgeRecoverCount = 0; return null; }
+  if (now - __bridgeStuckSince < 5000) return null;
+  if (now - __bridgeRecoverAt < 6000 || __bridgeRecoverCount >= 3 || !manualCall.callId) return null;
+  __bridgeRecoverAt = now; __bridgeRecoverCount += 1;
+  setManualCallStatus('Both answered — reconnecting audio…');
+  manualCallApi('', { action: 'recover-bridge', callId: manualCall.callId }).catch(function () {});
+  return 'recover-bridge';
+}
 function __agentLegWatchdog(data, now) {
   now = now || Date.now();
   if (!data || data.direction === 'inbound' || !__callStartedAt) return null;
@@ -1900,13 +1929,22 @@ function __agentLegWatchdog(data, now) {
   }
   if (now - __callStartedAt >= 8000 && __agentReregFor !== id) {
     __agentReregFor = id; fired = fired || 'no-agent-leg-8s';
-    toast('⚠️ Audio leg never arrived on this device (phone/Mac may have it). Re-registering here — hang up and redial if it does not land.');
+    toast('⚠️ Audio leg never arrived on this device (phone/Mac may have it). Re-registering + re-dialing it here…');
     setManualCallStatus('Audio leg missing — re-registering this device…');
     manualCall.pending = true;
     (async function () {
-      try { if (!__hasLiveAgentCall()) { await ensureAudioForManualCall(true); sendPresenceHeartbeat(); } }
-      catch (e) { toast('Audio re-registration failed: ' + ((e && e.message) || e) + ' — hang up and redial.'); }
+      try {
+        if (!__hasLiveAgentCall()) { await ensureAudioForManualCall(true); }
+        sendPresenceHeartbeat();
+        if (!__hasLiveAgentCall()) __requestAgentRedial(id);
+      } catch (e) { toast('Audio re-registration failed: ' + ((e && e.message) || e) + ' — hang up and redial.'); }
     })();
+  } else if (now - __callStartedAt >= 20000 && __agentRedialFor === id &&
+             __agentRedialCount < 2 && now - __agentRedialAt >= 10000) {
+    fired = fired || 'no-agent-leg-redial-2';
+    toast('⚠️ Audio leg still missing — re-dialing it to this device again…');
+    sendPresenceHeartbeat();
+    __requestAgentRedial(id);
   }
   return fired;
 }
@@ -2229,7 +2267,7 @@ function startPresenceHeartbeat() {
     if (__presenceTimer) return;
     sendPresenceHeartbeat();
     __presenceTimer = setInterval(function () {
-      if (!document.hidden && !manualCall.dialing) sendPresenceHeartbeat();
+      if (!document.hidden) sendPresenceHeartbeat();
     }, 20000);
   } catch (e) { /* heartbeat is best-effort */ }
 }
@@ -2959,9 +2997,7 @@ async function declineInboundCall() {
   if (pid) hangupBody.callId = pid;
   var legId = inboundAgentLegId(call);
   if (legId) hangupBody.agentLeg = legId;
-  if (hangupBody.callId || hangupBody.agentLeg) {
-    try { await manualCallApi('', hangupBody); } catch (e) { /* already gone */ }
-  }
+  try { await manualCallApi('', hangupBody); } catch (e) { /* already gone */ }
 }
 // Token refresh — see refreshRtcToken in conversations.html: the
 // pinned SDK has no updateToken(), so a refresh is a reconnect with
@@ -3831,6 +3867,7 @@ function pollManualCallStatus() {
       if (st === 'ringing' || st === 'answered' || st === 'bridged' || st === 'machine') manualCall.rang = true;
       if (data.sellerAnswered || data.bridgedAt || st === 'answered' || st === 'bridged') __markRingbackDone();
       __agentLegWatchdog(data);
+      __bridgeWatchdog(data);
       if (st === 'bridged' || (data.bridgedAt && st !== 'ended' && st !== 'machine')) { __stopRingback(); if (!manualCall.connectedAt) { manualCall.connectedAt = data.bridgedAt || Date.now(); __liveListenStart(); } setManualCallStatus(data.amdResult === 'machine' ? 'Connected — possible voicemail' : 'Connected'); }
       else if (st === 'answered' || data.sellerAnswered) { __stopRingback(); if (__hasLiveAgentCall() || data.agentAnswered) setManualCallStatus('Answered…'); }
       else if (st === 'machine') { finishManualCallUI('Machine answered'); toast('A machine answered — call ended.'); }
@@ -3950,22 +3987,7 @@ async function onManualCallClick() {
     // Ring THIS tab's client (see conversations.html startCall).
     if (state.agentSipUri) body.agentSipUri = state.agentSipUri;
     __callStartedAt = Date.now();
-    var data;
-    try {
-      data = await manualCallApi('', body);
-    } catch (startErr) {
-      if (startErr && (startErr.status === 409 || (startErr.data && startErr.data.reason === 'presence-stale'))) {
-        setManualCallStatus('Reconnecting audio…');
-        await ensureAudioForManualCall(true);
-        if (state.agentSipUri) body.agentSipUri = state.agentSipUri;
-        try { await Promise.race([sendPresenceHeartbeat(), new Promise(function (r) { setTimeout(r, 3000); })]); } catch (_) {}
-        setManualCallStatus('Calling…');
-        __callStartedAt = Date.now();
-        data = await manualCallApi('', body);
-      } else {
-        throw startErr;
-      }
-    }
+    var data = await manualCallApi('', body);
     manualCall.callId = data.callId;
     __bindRingbackCallId(data.callId);
     // Dec 12, 2026 — Buyer Match "called already" auto-mark: the call
