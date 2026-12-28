@@ -58,7 +58,7 @@ const SIP_DOMAIN = 'sip.telnyx.com';
 // separately — empty for her, never Troy's history.
 const IRISH_ALLOWED_ACTIONS = new Set([
   'presence', 'start', 'status', 'hangup', 'disposition',
-  'inbound', 'ringing-inbound', 'redial-inbound',
+  'inbound', 'ringing-inbound', 'redial-inbound', 'redial-agent', 'recover-bridge',
 ]);
 
 // ---- Irish's dedicated calling numbers (read-only here) ----
@@ -316,7 +316,7 @@ async function resolveAgentSipUri(event, reported) {
 // probes still fail soft, but savePairings REFUSES to write it.
 const PAIRING_PROGRESS_FLAGS = ['agentAnswered', 'sellerAnswered', 'sellerHuman', 'wasBridged', 'loggedToThread', 'samAnswered', 'samAttempted', 'fallbackAttempted', 'agentRedialed', 'redialed', 'startLogged'];
 const PAIRING_STATUS_RANK = { dialing: 1, forwarding: 1, ringing: 2, answered: 3, machine: 3, bridged: 4 };
-const PAIRING_COUNTERS = ['bridgeRetries', 'inboundAnswerRetries'];
+const PAIRING_COUNTERS = ['bridgeRetries', 'inboundAnswerRetries', 'agentRedialCount'];
 function pairingClone(v) {
   return v === undefined ? undefined : JSON.parse(JSON.stringify(v));
 }
@@ -792,7 +792,6 @@ exports.handler = async (event) => {
         if (!pool.length) {
           return json(403, { error: 'No calling number assigned to Irish yet — Troy adds your numbers when ready.' });
         }
-        let useIrishPoolPick = !body.from;
         if (body.from) {
           let chosen;
           try {
@@ -800,17 +799,14 @@ exports.handler = async (event) => {
           } catch (e) {
             return bad('Not a valid US phone number: ' + body.from);
           }
-          const isOld317 = chosen === '+13177793263';
-          if (pool.includes(chosen) && !isOld317) {
-            ourNumber = chosen;
-          } else if (isOld317 || (rotation.NEVER_PICK && rotation.NEVER_PICK.includes(chosen))) {
-            // Blocked caller ID: auto-pick a valid number from Irish's assigned pool instead of failing the call.
-            useIrishPoolPick = true;
-          } else {
+          if (rotation.NEVER_PICK.includes(chosen)) {
+            return bad('That number is the old 317 number — Command Center calls never use it as caller ID.');
+          }
+          if (!pool.includes(chosen)) {
             return bad('That calling number is not one of Irish\u2019s assigned numbers.');
           }
-        }
-        if (useIrishPoolPick) {
+          ourNumber = chosen;
+        } else {
           // Rotate from her pool (same rotation authority as the
           // triple-line engine); counted only once the call is
           // actually placed, below.
@@ -871,32 +867,25 @@ exports.handler = async (event) => {
             const chosen = lib.toE164(body.from);
             // NEVER_PICK also contains buyer numbers (seller-rotation
             // exclusion) — an explicit buyer caller ID is valid here.
-            // If a blocked old 317 number is passed, ignore it and keep
-            // the auto-picked valid number instead of failing the call.
-            if (chosen !== '+13177793263') {
-              const pools = lib.SENDER_POOLS || {};
-              const owned = Object.values(pools).some((list) => (list || []).includes(chosen));
-              // Dec 11, 2026 — buyer-card calls: a caller-chosen `from`
-              // that is a market's dedicated BUYER number (telnyx-lib
-              // BUYER_BLAST_SENDERS) also wins. Buyer numbers are NOT in
-              // SENDER_POOLS (live seller rotation would burn them), so
-              // the pool check alone would drop a buyer-card call back to
-              // the seller pool — the wrong caller ID on a buyer call.
-              // Still our own Telnyx numbers only; anything else falls
-              // through to the pool pick below.
-              const buyerOwned = !owned && lib.BUYER_BLAST_SENDERS
-                ? Object.values(lib.BUYER_BLAST_SENDERS).includes(chosen)
-                : false;
-              if (owned || buyerOwned) ourNumber = chosen;
+            // Only the old HighLevel 317 number is refused.
+            if (chosen === '+13177793263') {
+              return bad('That number is the old 317 number — Command Center calls never use it as caller ID.');
             }
+            const pools = lib.SENDER_POOLS || {};
+            const owned = Object.values(pools).some((list) => (list || []).includes(chosen));
+            // Dec 11, 2026 — buyer-card calls: a caller-chosen `from`
+            // that is a market's dedicated BUYER number (telnyx-lib
+            // BUYER_BLAST_SENDERS) also wins. Buyer numbers are NOT in
+            // SENDER_POOLS (live seller rotation would burn them), so
+            // the pool check alone would drop a buyer-card call back to
+            // the seller pool — the wrong caller ID on a buyer call.
+            // Still our own Telnyx numbers only; anything else falls
+            // through to the pool pick below.
+            const buyerOwned = !owned && lib.BUYER_BLAST_SENDERS
+              ? Object.values(lib.BUYER_BLAST_SENDERS).includes(chosen)
+              : false;
+            if (owned || buyerOwned) ourNumber = chosen;
           } catch (e) { /* invalid chosen number — keep the fallback */ }
-        }
-        try {
-          if (ourNumber && lib.toE164(ourNumber) === '+13177793263') {
-            ourNumber = pickFromNumber(market);
-          }
-        } catch (e) {
-          ourNumber = null;
         }
       }
 
@@ -1080,7 +1069,7 @@ exports.handler = async (event) => {
       // is missing (Troy, Nov 26 — End in the first seconds skipped
       // the server half entirely).
       const key = callId || agentLeg;
-      if (!key) return ok({ ok: true, noop: true, reason: 'no-active-call' });
+      if (!key) return bad('Missing callId.');
       const pairings = await loadPairings(event);
       const found = findByLeg(pairings, key);
       const rec = found ? found.rec : pairings.calls[key];
@@ -1271,6 +1260,188 @@ exports.handler = async (event) => {
         await savePairings(fresh, event);
       }
       return ok({ ok: true, agentLeg: agent.callControlId });
+    }
+
+    if (action === 'redial-agent') {
+      // Outbound agent-leg recovery (Dec 28, 2026 — Troy: self-call
+      // works, calling anyone else fails; seller rings/hears silence,
+      // agent leg never lands on this device). Until now there was NO
+      // outbound redial endpoint: the page watchdog could only warn +
+      // re-register and wait for the 1-minute sweep, whose rescue
+      // additionally required sellerAnswered — so a dead agent leg
+      // meant up to ~85s of silence and a hung-up seller. The page's
+      // 1s status poll now drives this directly: at ~8s with no agent
+      // leg it re-registers fresh, heartbeats presence, then asks
+      // here for ONE fresh leg to THIS page's SIP URI. Guards: known
+      // URI only (never dial an arbitrary identity), fresh presence
+      // when a record exists, rtcLive not false, at most 2 redials
+      // per pairing at least 8s apart, never before 6s unless the
+      // seller already answered (the normal leg lands in ~1s; do not
+      // race it), never on ended/bridged/machine or once the agent
+      // answered. Sets agentRedialed so the sweep's slower rescue
+      // stays compatible (it ends cleanly if this also goes silent).
+      const callId = body.callId || params.callId;
+      const agentSipUri = body.agentSipUri || params.agentSipUri || '';
+      if (!callId) return bad('Missing callId.');
+      if (!agentSipUri) return bad('Missing agentSipUri.');
+      const pairings = await loadPairings(event);
+      const found = findByLeg(pairings, callId);
+      const rec = found ? found.rec : pairings.calls[callId];
+      const pairingId = found ? found.callId : callId;
+      if (!rec) return json(404, { error: 'unknown call' });
+      if (rec.direction === 'inbound') return bad('not-outbound');
+      if (rec.agentAnswered) return ok({ error: 'already-answered' });
+      if (rec.status === 'ended' || rec.status === 'bridged' || rec.status === 'machine') {
+        return ok({ error: 'not-live', status: rec.status });
+      }
+      const now = Date.now();
+      const ageMs = typeof rec.startedAt === 'number' ? now - rec.startedAt : Infinity;
+      if (ageMs < 6000 && !rec.sellerAnswered) return ok({ error: 'too-early', ageMs });
+      if (ageMs > 120000) return ok({ error: 'too-old', ageMs });
+      if ((rec.agentRedialCount || 0) >= 2) return ok({ error: 'redial-cap' });
+      if (rec.redialedAt && now - rec.redialedAt < 8000) return ok({ error: 'redial-too-soon' });
+      const uriMatch = /^sip:([A-Za-z0-9._-]+)@sip\.telnyx\.com$/i.exec(String(agentSipUri).trim());
+      const knownUsernames = await knownVoiceUsernames(event);
+      if (!uriMatch || !knownUsernames.has(uriMatch[1])) return ok({ error: 'unknown-agent-uri' });
+      const sipUri = 'sip:' + uriMatch[1] + '@' + SIP_DOMAIN;
+      const presence = await loadPresence(event);
+      if (presenceHasRecord(presence, sipUri)) {
+        if (!presenceFresh(presence, sipUri, now)) return ok({ error: 'presence-stale' });
+        const prec = presence.byUri[sipUri] || {};
+        if (prec.rtcLive === false) return ok({ error: 'rtc-dead' });
+      }
+      // Hang the stale leg(s) first: the old invite must not linger
+      // and answer on the other device after the fresh one rings.
+      const staleLegs = Array.from(new Set([rec.agentLeg, ...(rec.agentLegs || [])].filter(Boolean)));
+      for (const legId of staleLegs) {
+        try { await v.hangup(legId); } catch (e) { /* leg may already be gone */ }
+      }
+      let agent = null;
+      try {
+        agent = await v.createAgentLeg({
+          sipUri,
+          from: rec.from || undefined,
+          timeoutSecs: 20,
+          commandId: 'agent-redial-page-' + String(pairingId).slice(-8) + '-' + ((rec.agentRedialCount || 0) + 1) + '-' + now.toString(36),
+          clientState: { kind: 'thread-call-agent', key: rec.key || pairingId, sellerCallControlId: pairingId },
+        });
+      } catch (e) {
+        const p2 = await loadPairings(event);
+        const r2 = p2.calls[pairingId];
+        if (r2 && r2.status !== 'ended' && r2.status !== 'bridged') {
+          r2.lastError = 'agent-redial-failed: ' + String((e && e.message) || e);
+          r2.lastErrorDetail = String((e && e.message) || e).slice(0, 500);
+          r2.updatedAt = Date.now();
+          await savePairings(p2, event);
+        }
+        return json(502, { error: 'Could not dial the browser agent leg.', detail: String((e && e.message) || e) });
+      }
+      if (!agent || !agent.callControlId) return json(502, { error: 'Could not dial the browser agent leg.' });
+      const fresh = await loadPairings(event);
+      const r3 = fresh.calls[pairingId];
+      if (r3) {
+        // A webhook may have landed while we dialed: if the agent
+        // answered in the meantime, do not clobber that progress.
+        if (!r3.agentAnswered && r3.status !== 'ended' && r3.status !== 'bridged') {
+          r3.agentLegs = [agent.callControlId];
+          r3.agentLeg = agent.callControlId;
+          r3.agentSipUri = sipUri;
+        }
+        r3.agentRedialed = true;
+        r3.agentRedialCount = (r3.agentRedialCount || 0) + 1;
+        r3.redialedAt = now;
+        r3.agentRedialReason = rec.sellerAnswered ? 'seller-answered-no-agent' : 'no-agent-leg-page-watchdog';
+        r3.updatedAt = Date.now();
+        await mergePending(event, pairingId, r3);
+        await savePairings(fresh, event);
+        // Seller already up + agent signal already stashed: bridge
+        // now instead of waiting for another event that may never come.
+        if ((r3.sellerAnswered || r3.sellerHuman || r3.amdResult === 'machine') && r3.agentAnswered && r3.agentLeg && r3.status !== 'bridged') {
+          try {
+            await v.bridge(r3.sellerLeg, r3.agentLeg, {
+              commandId: 'brg-redial-' + String(pairingId).slice(-8) + '-' + Date.now().toString(36),
+            });
+            r3.status = 'bridged';
+            r3.wasBridged = true;
+            r3.bridgedAt = r3.bridgedAt || Date.now();
+            r3.lastError = '';
+            r3.lastErrorDetail = '';
+          } catch (e) {
+            const msg = String((e && e.message) || e);
+            if (/already bridged/i.test(msg)) {
+              r3.status = 'bridged'; r3.wasBridged = true; r3.bridgedAt = r3.bridgedAt || Date.now();
+            } else {
+              r3.lastError = 'bridge-failed';
+              r3.lastErrorDetail = msg.slice(0, 500);
+            }
+          }
+          r3.updatedAt = Date.now();
+          await savePairings(fresh, event);
+        }
+      }
+      return ok({ ok: true, agentLeg: agent.callControlId, redialCount: (r3 && r3.agentRedialCount) || 1 });
+    }
+
+    if (action === 'recover-bridge') {
+      // Bridge recovery (Dec 28, 2026): both legs answered but the
+      // bridge never formed. The webhook retries 3x inline and the
+      // sweep retries at 15s-quiet on a 1-minute cadence — a seller
+      // who answered into silence hangs up long before that. The
+      // page poll (1s) calls this once both-answered-unbridged has
+      // persisted ~5s. Fresh command_id every attempt (a re-used id
+      // is silently ignored by Telnyx), at most one attempt per 4s
+      // per pairing, capped total so a dead leg cannot loop forever;
+      // 'already bridged' is success in fact. Exact Telnyx error is
+      // stamped on failure (Dec 4 rule).
+      const callId = body.callId || params.callId;
+      if (!callId) return bad('Missing callId.');
+      const pairings = await loadPairings(event);
+      const found = findByLeg(pairings, callId);
+      const rec = found ? found.rec : pairings.calls[callId];
+      const pairingId = found ? found.callId : callId;
+      if (!rec) return json(404, { error: 'unknown call' });
+      if (rec.status === 'bridged' || rec.wasBridged) return ok({ ok: true, status: 'bridged', already: true });
+      if (rec.status === 'ended' || rec.status === 'machine') return ok({ error: 'not-live', status: rec.status });
+      const sellerUp = !!(rec.sellerAnswered || rec.sellerHuman || rec.amdResult === 'machine');
+      if (!sellerUp || !rec.agentAnswered || !rec.agentLeg || !rec.sellerLeg) {
+        return ok({ error: 'not-both-answered', sellerAnswered: !!rec.sellerAnswered, agentAnswered: !!rec.agentAnswered });
+      }
+      const now = Date.now();
+      if (rec.lastBridgeAttemptAt && now - rec.lastBridgeAttemptAt < 4000) return ok({ error: 'bridge-too-soon' });
+      if ((rec.bridgeRetries || 0) >= 9) return ok({ error: 'bridge-cap', bridgeRetries: rec.bridgeRetries });
+      rec.bridgeRetries = (rec.bridgeRetries || 0) + 1;
+      rec.lastBridgeAttemptAt = now;
+      try {
+        await v.bridge(rec.sellerLeg, rec.agentLeg, {
+          commandId: 'brg-recover-' + String(pairingId).slice(-8) + '-' + rec.bridgeRetries + '-' + now.toString(36),
+        });
+        rec.status = 'bridged';
+        rec.wasBridged = true;
+        rec.bridgedAt = rec.bridgedAt || now;
+        rec.lastError = '';
+        rec.lastErrorDetail = '';
+        rec.lastErrorPlain = '';
+      } catch (e) {
+        const msg = String((e && e.message) || e);
+        if (/already bridged/i.test(msg)) {
+          rec.status = 'bridged';
+          rec.wasBridged = true;
+          rec.bridgedAt = rec.bridgedAt || now;
+          rec.lastError = '';
+          rec.lastErrorDetail = '';
+          rec.lastErrorPlain = '';
+        } else {
+          rec.lastError = 'bridge-failed';
+          rec.lastErrorPlain = 'Both sides answered but the call did not connect';
+          rec.lastErrorDetail = msg.slice(0, 500);
+          rec.updatedAt = now;
+          await savePairings(pairings, event);
+          return ok({ error: 'bridge-failed', detail: rec.lastErrorDetail, bridgeRetries: rec.bridgeRetries });
+        }
+      }
+      rec.updatedAt = now;
+      await savePairings(pairings, event);
+      return ok({ ok: true, status: 'bridged', bridgedAt: rec.bridgedAt, bridgeRetries: rec.bridgeRetries });
     }
 
     if (action === 'status') {
