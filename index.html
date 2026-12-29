@@ -201,6 +201,7 @@ function ccShouldReloadForBuild(current, fetched, alreadyReloadedFor){
 [data-theme="light"] .topbar{background:linear-gradient(135deg,#ffffff 0%,#eef2f9 60%,#e4ebf6 100%)}
 [data-theme="light"] .topbar::before{background:radial-gradient(ellipse at 20% 0%,rgba(255,107,26,.10),transparent 60%)}
 [data-theme="light"] .topbar h2{color:#182234}
+[data-theme="light"] h1,[data-theme="light"] h2,[data-theme="light"] h3{color:#182234}
 [data-theme="light"] .modal-overlay{background:rgba(24,34,52,.45)}
 [data-theme="light"] .img-zoom-hint{background:rgba(24,34,52,.75)}
 [data-theme="light"] .lightbox-close{background:rgba(24,34,52,.55)}
@@ -299,50 +300,6 @@ function ccShouldReloadForBuild(current, fetched, alreadyReloadedFor){
 #compMap .leaflet-popup-tip{background:rgba(7,17,38,.97);border:1px solid rgba(34,211,238,.55)}
 #compMap .leaflet-popup-content{color:#eaf2ff;margin:12px 14px}
 #compMap .leaflet-popup-close-button{color:#9fc7e8!important}
-
-/* ==== Comp PIN map (Dec 27, 2026, local copy only) ====
-   Photo CARDS on the map are replaced by map pins whose tip sits on the
-   house. The house photo moves into the click detail. Colors:
-   orange = subject, cyan = selected comp (in analysis), navy = other comp,
-   amber = pending. Nothing here changes comps math or approval gates. */
-.comp-pin-marker{position:relative;width:0;height:0;line-height:1}
-.comp-pin{position:absolute;left:0;top:0;transform:translate(calc(-50% + var(--dx,0px)),calc(-100% + var(--dy,0px)));display:flex;flex-direction:column;align-items:center;cursor:pointer;filter:drop-shadow(0 3px 5px rgba(2,8,23,.45))}
-.comp-pin .cpn-label{background:#0b1a36;color:#fff;font-weight:800;font-size:12px;line-height:1;padding:4px 7px;border-radius:7px;border:1.5px solid #fff;white-space:nowrap;margin-bottom:3px}
-.comp-pin .cpn-body{position:relative;width:26px;height:26px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:#1e3a8a;border:2.5px solid #fff;box-sizing:border-box}
-.comp-pin .cpn-body::after{content:'';position:absolute;left:50%;top:50%;width:9px;height:9px;margin:-4.5px 0 0 -4.5px;border-radius:50%;background:#fff}
-.comp-pin.picked .cpn-body{background:#0891b2}
-.comp-pin.picked .cpn-label{background:#0e7490}
-.comp-pin.pending .cpn-body{background:#b45309}
-.comp-pin.subject .cpn-body{width:36px;height:36px;background:#ff6b1a;border-width:3px}
-.comp-pin.subject .cpn-body::after{width:18px;height:18px;margin:-9px 0 0 -9px;background:#fff;content:'\2605';color:#ff6b1a;font-size:13px;line-height:18px;text-align:center;transform:rotate(45deg)}
-.comp-pin.subject .cpn-label{background:#ff6b1a;font-size:12px;letter-spacing:.04em}
-.comp-pin.comp-pin-open .cpn-body{box-shadow:0 0 0 4px rgba(250,204,21,.85)}
-.comp-pin-anchor{position:absolute;left:-4px;top:-4px;width:8px;height:8px;border-radius:50%;background:#0b1a36;border:2px solid #fff}
-#compMapLegend{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin:0 0 10px;font-size:12px;font-weight:700;color:#c7dcf5}
-#compMapLegend .cml-item{display:inline-flex;align-items:center;gap:6px}
-#compMapLegend .cml-dot{width:14px;height:14px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);border:2px solid #fff;display:inline-block}
-#compMapLegend .cml-subject{background:#ff6b1a;width:17px;height:17px}
-#compMapLegend .cml-picked{background:#0891b2}
-#compMapLegend .cml-comp{background:#1e3a8a}
-#compMapLegend .cml-pending{background:#b45309}
-.comp-detail-card .cdc-facts{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px 10px;margin-top:8px}
-.comp-detail-card .cdc-fact{background:rgba(255,255,255,.05);border:1px solid rgba(148,197,255,.22);border-radius:9px;padding:6px 8px;min-width:0}
-.comp-detail-card .cdc-fact span{display:block;color:#9fc7e8;font-size:11px;font-weight:700}
-.comp-detail-card .cdc-fact b{display:block;font-size:14px;overflow-wrap:anywhere}
-.comp-detail-card .cdc-fact b.cdc-unknown{color:#ffcc66;font-weight:700}
-.comp-detail-card .cdc-kind{display:inline-block;font-size:11px;font-weight:900;letter-spacing:.04em;border-radius:99px;padding:2px 8px;margin-bottom:4px}
-.comp-detail-card .cdc-kind.subject{background:#ff6b1a;color:#fff}
-.comp-detail-card .cdc-kind.picked{background:#0e7490;color:#fff}
-.comp-detail-card .cdc-kind.comp{background:#1e3a8a;color:#fff}
-/* Detail card: facts first, compact photo under them so both are visible without scrolling. */
-.comp-detail-card .cdc-facts{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px 6px;margin-top:6px}
-.comp-detail-card .cdc-fact{padding:4px 7px}
-.comp-detail-card .cdc-photo{margin-top:8px}
-.comp-detail-card .cdc-photo img[data-cc-main-photo]{aspect-ratio:auto!important;height:120px!important;object-fit:cover}
-.cdc-photo:not(:has(img[data-cc-main-photo])) .cdc-photo-kind{display:none}
-.comp-detail-card .cdc-photo-kind{display:inline-block;font-size:11px;font-weight:800;color:#a5f3fc;border:1px solid rgba(34,211,238,.55);border-radius:99px;padding:1px 8px;margin-top:4px}
-@media(max-width:700px){.comp-detail-card .cdc-photo img[data-cc-main-photo]{height:110px!important}}
-@media(max-width:700px){.comp-detail-card .cdc-facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .comp-photo-marker{position:relative;width:0;height:0;line-height:1}
 .comp-photo-card{position:absolute;left:0;top:0;width:84px;transform:translate(calc(-50% + var(--dx,0px)),calc(-100% + var(--dy,0px)));background:#0b1a36;border:2px solid rgba(148,197,255,.75);border-radius:12px;overflow:hidden;box-shadow:0 8px 22px rgba(0,0,0,.55);text-align:center}
 .comp-photo-card img{width:100%;height:52px;object-fit:cover;display:block;background:#10264d}
@@ -443,8 +400,7 @@ body.cc-comps-active #sb3Fab{display:none!important}
 /* Mobile popup fit (Dec 19 night, Troy): detail card was clipped on
    the right with close/controls cut off. Popup is capped to the map,
    content scrolls, close sits INSIDE the card, big and visible. */
-/* Dec 27 pin map: Leaflet panes are 0px wide, so a percentage max-width collapsed the detail popup to 0 (invisible). Cap against the viewport instead. */
-#compMap .leaflet-popup{max-width:calc(100vw - 16px)}
+#compMap .leaflet-popup{max-width:calc(100% - 16px)}
 #compMap .leaflet-popup-content-wrapper{box-sizing:border-box;max-width:100%;overflow:hidden}
 #compMap .leaflet-popup-content{box-sizing:border-box;max-width:calc(100vw - 64px);overflow-x:hidden;overflow-wrap:anywhere}
 #compMap .leaflet-popup-scrolled .leaflet-popup-content{overflow-y:auto;-webkit-overflow-scrolling:touch}
@@ -458,7 +414,7 @@ body.cc-comps-active #sb3Fab{display:none!important}
 .comp-detail-actions button{flex:1 1 150px}
 @media(max-width:600px){#compMap .leaflet-popup-content{margin:10px 12px;max-width:calc(100vw - 56px)}#compMap .leaflet-popup-close-button{width:38px!important;height:38px!important;line-height:36px!important}}
 #compMap{position:relative}
-#compMapMobileSheet{position:fixed;left:8px;right:8px;bottom:8px;max-height:calc(100% - 16px);overflow-y:auto;-webkit-overflow-scrolling:touch;z-index:1200;background:rgba(7,17,38,.98);color:#eaf2ff;border:1px solid rgba(34,211,238,.65);border-radius:16px;box-shadow:0 18px 44px rgba(0,0,0,.6);padding:14px 44px 14px 14px;box-sizing:border-box;z-index:99995}
+#compMapMobileSheet{position:absolute;left:8px;right:8px;bottom:8px;max-height:calc(100% - 16px);overflow-y:auto;-webkit-overflow-scrolling:touch;z-index:1200;background:rgba(7,17,38,.98);color:#eaf2ff;border:1px solid rgba(34,211,238,.65);border-radius:16px;box-shadow:0 18px 44px rgba(0,0,0,.6);padding:14px 44px 14px 14px;box-sizing:border-box}
 #compMapMobileSheet .cpm-sheet-close{position:absolute;top:8px;right:8px;width:38px;height:38px;border-radius:50%;border:1px solid rgba(34,211,238,.7);background:rgba(11,26,54,.95);color:#fff;font-size:24px;font-weight:900;line-height:34px;cursor:pointer;z-index:2}
 @media(max-width:600px){.comp-photo-card{width:76px}.comp-photo-card img,.comp-photo-card .cpm-photo-wrap{height:50px}.comp-photo-card.subject{width:96px}.comp-photo-card.subject img,.comp-photo-card.subject .cpm-photo-wrap{height:64px}.comp-photo-card .cpm-price{font-size:12px;padding:4px 1px}#compMapToolbar button{padding:7px 10px;font-size:12px}}
 /* Holographic marker-cluster overrides (cyan glass, matching theme) */
@@ -1340,6 +1296,22 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
             <button class="btn" id="mbHedgeBtn" aria-pressed="false" onclick="mbToggleHedgeFund()" title="Hedge funds only — big portfolio / institutional buyers: 100+ properties, or 50+ properties with $5M+ portfolio value. Separate from regular buyers.">🏦 Hedge Funds</button>
             <button class="btn primary" onclick="searchMasterBuyers()">🔍 Search</button>
           </div>
+          <div style="display:flex;gap:8px;margin-bottom:12px;align-items:center;flex-wrap:wrap" id="mbAddRow">
+            <input class="field" id="mbAddName" placeholder="Add buyer — name" style="width:180px" />
+            <input class="field" id="mbAddCompany" placeholder="Company" style="width:150px" />
+            <input class="field" id="mbAddPhone" placeholder="Cell phone" style="width:150px" />
+            <input class="field" id="mbAddEmail" placeholder="Email" style="width:200px" />
+            <input class="field" id="mbAddMarkets" placeholder="Markets (NC, SC)" style="width:140px" />
+            <input class="field" id="mbAddNotes" placeholder="Notes — buy box, track record" style="flex:1;min-width:200px" />
+            <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);white-space:nowrap;cursor:pointer" title="Pin to top of Master Buyers">
+              <input type="checkbox" id="mbAddPinned" checked style="width:16px;height:16px;accent-color:#22c55e" /> 📌 Top buyer
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);white-space:nowrap;cursor:pointer" title="Mark ✅ Verified">
+              <input type="checkbox" id="mbAddVerified" checked style="width:16px;height:16px;accent-color:#22c55e" /> ✅ Verified
+            </label>
+            <button class="btn primary" onclick="addManualBuyer()">➕ Add buyer</button>
+            <span id="mbAddMsg" style="font-size:12px;color:var(--muted)"></span>
+          </div>
           <div style="display:flex;gap:8px;margin-bottom:12px;align-items:center;flex-wrap:wrap">
             <input class="field" id="mbVerifyPhone" placeholder="Verify a buyer — phone number" style="width:210px" />
             <select class="field" id="mbVerifyHow" style="width:200px" title="How was this buyer verified?">
@@ -1647,7 +1619,6 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
             <span class="cmt-group"><button type="button" onclick="compMapZoomBy(1)" aria-label="Zoom in">＋</button><button type="button" onclick="compMapZoomBy(-1)" aria-label="Zoom out">－</button></span>
             <span class="cmt-group"><button type="button" onclick="compMapToggleCoverage()">Photo coverage</button><button type="button" onclick="compMapResetView()">Reset map</button></span>
           </div>
-          <div id="compMapLegend" aria-label="Map pin legend"><span class="cml-item"><i class="cml-dot cml-subject"></i>Subject property</span><span class="cml-item"><i class="cml-dot cml-picked"></i>Selected comp (in analysis)</span><span class="cml-item"><i class="cml-dot cml-comp"></i>Other comparable sale</span><span class="cml-item"><i class="cml-dot cml-pending"></i>Pending</span><span class="cml-item">Click any pin to see that house</span></div>
           <div id="compMapLayout">
             <div style="min-width:0">
               <div id="compMap" style="z-index:0"></div>
@@ -5826,6 +5797,7 @@ function loadMasterBuyers(){
    A buyer is ✅ Verified when they made an offer in a deal room, confirmed
    their buy box, or have proof of funds on file. Views never verify. */
 let _verifiedMap = null;
+let _manualBuyers = null; /* manual Master Buyer records (Dec 29, 2026) */
 function mbDigits(p){
   const d = String(p||'').replace(/\D/g,'');
   return (d.length === 11 && d.startsWith('1')) ? d.slice(1) : d;
@@ -5836,8 +5808,60 @@ async function loadVerifiedMap(){
     const r = await fetch('/.netlify/functions/buyer-verify?action=list', {cache:'no-store'});
     const j = await r.json();
     _verifiedMap = (j && j.verified) || {};
-  }catch(e){ _verifiedMap = {}; }
+    _manualBuyers = (j && Array.isArray(j.manual)) ? j.manual : [];
+  }catch(e){ _verifiedMap = {}; _manualBuyers = _manualBuyers || []; }
   return _verifiedMap;
+}
+/* Manual buyer -> Master Buyers row shape. Pinned = 📌 TOP, renders
+   first; verified shows ✅. No invented stats: props/flips stay 0/—,
+   score badge reads TOP instead of a fake %. */
+function mbManualRow(m){
+  const states = String(m.markets||'').split(/[,/ ]+/).filter(x => /^[A-Za-z]{2}$/.test(x)).map(x => x.toUpperCase());
+  return {
+    n: m.name || '—', p: mbDigits(m.phone), c: m.markets || '', s: states[0] || '', z: '',
+    pc: 0, st: '', ap: 0, pv: 0, w: 0, sc: 100, ti: 'A - Top buyer', fl: 0,
+    src: 'Manual', manual: true, pinned: m.pinned !== false, verifiedManual: m.verified !== false,
+    company: m.company || '', email: m.email || '', markets: m.markets || '', notes: m.notes || '',
+  };
+}
+function mbManualRows(){ return (_manualBuyers || []).map(mbManualRow); }
+async function addManualBuyer(){
+  const msg = document.getElementById('mbAddMsg');
+  const val = id => (document.getElementById(id).value || '').trim();
+  const buyer = {
+    name: val('mbAddName'), company: val('mbAddCompany'), phone: val('mbAddPhone'),
+    email: val('mbAddEmail'), markets: val('mbAddMarkets'), notes: val('mbAddNotes'),
+    pinned: document.getElementById('mbAddPinned').checked,
+    verified: document.getElementById('mbAddVerified').checked,
+  };
+  if(!buyer.name){ msg.textContent = 'Enter the buyer name first.'; return; }
+  if(mbDigits(buyer.phone).length !== 10){ msg.textContent = 'Enter a valid 10-digit cell number.'; return; }
+  msg.textContent = 'Saving…';
+  try{
+    const r = await fetch('/.netlify/functions/buyer-verify', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({action:'add-manual', buyer})});
+    const j = await r.json();
+    if(!r.ok) throw new Error(j.error || 'Failed');
+    _manualBuyers = Array.isArray(j.manual) ? j.manual : (_manualBuyers || []).concat([j.buyer]);
+    if(buyer.verified){ _verifiedMap = await loadVerifiedMap(); _verifiedMap[mbDigits(buyer.phone)] = {name: buyer.name, how:'confirmed', at: Date.now()}; }
+    ['mbAddName','mbAddCompany','mbAddPhone','mbAddEmail','mbAddMarkets','mbAddNotes'].forEach(id => document.getElementById(id).value = '');
+    msg.textContent = '✅ Saved — ' + buyer.name + (buyer.pinned ? ' pinned on top.' : ' added.');
+    searchMasterBuyers();
+  }catch(e){ msg.textContent = 'Could not save: ' + e.message; }
+}
+async function mbManualAction(action, phone, pinned){
+  try{
+    const r = await fetch('/.netlify/functions/buyer-verify', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({action, phone, pinned})});
+    const j = await r.json();
+    if(!r.ok) throw new Error(j.error || 'Failed');
+    if(Array.isArray(j.manual)) _manualBuyers = j.manual;
+    searchMasterBuyers();
+  }catch(e){ toast('⚠️ ' + e.message); }
+}
+function mbTogglePin(phone, pinned){ mbManualAction('pin-manual', phone, !pinned); }
+function mbRemoveManual(phone, nameEnc){
+  let name = ''; try{ name = decodeURIComponent(nameEnc||''); }catch(e){}
+  if(!confirm('Remove manual buyer ' + (name || phone) + ' from Master Buyers?')) return;
+  mbManualAction('remove-manual', phone);
 }
 function mbVerifiedBadge(b){
   // TOP TIER buyers (Troy, Dec 15, 2026): big green-yellow check so top
@@ -5846,6 +5870,10 @@ function mbVerifiedBadge(b){
   // CALL THESE FIRST (Troy, Dec 15, 2026): five fresh Jacksonville buyers
   // Troy has not called — click and call tomorrow.
   const prio=buyerPriorityBadge(b); if(prio) return prio;
+  if(b.manual){
+    return (b.pinned ? ' <span title="📌 TOP BUYER — pinned by Troy" style="display:inline-flex;align-items:center;gap:4px;background:linear-gradient(135deg,#22c55e,#eab308);color:#052e16;font-weight:900;font-size:13px;padding:2px 10px;border-radius:999px;vertical-align:middle">📌 TOP BUYER</span>' : '')
+      + (b.verifiedManual ? ' <span title="✅ Verified buyer" style="cursor:help">✅</span>' : '');
+  }
   const v = (_verifiedMap||{})[mbDigits(b.p)];
   if(!v) return '';
   const howLabel = {confirmed:'Confirmed buy box', pof:'Proof of funds', 'deal-offer':'Made an offer on a deal'}[v.how] || 'Verified';
@@ -6031,6 +6059,27 @@ async function searchMasterBuyers(){
       return n.includes('land') && !n.includes('landlord') && (b.p||'').length >= 7;
     });
   }
+  /* Manual buyers (Dec 29, 2026): merged ahead of the static file,
+     pinned first. Same search/tier/verified filters; hedge/land/
+     market-click filters are portfolio filters manual rows skip. */
+  if(!mbHedgeOnly && !landOnly && !_mbMarketFilter){
+    let manual = mbManualRows();
+    const inFile = new Set(data.map(b => mbDigits(b.p)));
+    manual = manual.filter(m => !inFile.has(m.p));
+    if(q){
+      const qn=buyerNorm(q), qd=q.replace(/\D/g,'');
+      manual = manual.filter(m =>
+        buyerNorm(m.n).includes(qn) || buyerNorm(m.company).includes(qn) ||
+        buyerNorm(m.email).includes(qn) || buyerNorm(m.markets).includes(qn) ||
+        buyerNorm(m.notes).includes(qn) ||
+        (qd.length>=7 && m.p.includes(qd.slice(-10))));
+    }
+    if(tier) manual = manual.filter(m => (m.ti||'').charAt(0) === tier);
+    if(type && type !== '__none') manual = [];
+    if(verifiedOnly) manual = manual.filter(m => m.verifiedManual || vmap[m.p]);
+    manual.sort((a,b) => (b.pinned - a.pinned) || String(a.n).localeCompare(String(b.n)));
+    results = manual.concat(results);
+  }
   mbPage = 0;
   window._mbSortDir = 1; /* reset to score-desc on new search */
   if(typeof mbResetDraw === 'function') mbResetDraw(); /* a new search clears any drawn-area filter */
@@ -6082,6 +6131,8 @@ function mbClearMarketFilter(){
   searchMasterBuyers();
 }
 function mbScoreBadge(b){
+  if(b.manual && b.pinned) return '<span title="📌 Top buyer — pinned by Troy" style="display:inline-block;min-width:52px;text-align:center;font-weight:900;font-size:12px;padding:3px 8px;border-radius:10px;color:#052e16;background:linear-gradient(135deg,#22c55e,#eab308)">📌 TOP</span>';
+  if(b.manual) return '<span title="Manual buyer" style="display:inline-block;min-width:52px;text-align:center;font-weight:700;font-size:12px;padding:3px 8px;border-radius:10px;color:#fff;background:#22c55e">MANUAL</span>';
   const sc = (b.sc == null ? 0 : b.sc);
   const t = (b.ti||'').charAt(0);
   const colors = { A:'#22c55e', B:'#3b82f6', C:'#f59e0b', D:'#9ca3af' };
@@ -6091,7 +6142,7 @@ function mbScoreBadge(b){
 function mbToggleSort(){
   window._mbSortDir = (window._mbSortDir === 1) ? -1 : 1;
   const r = (window._mbResults || []).slice();
-  r.sort((a,b) => ((b.sc||0) - (a.sc||0)) * window._mbSortDir);
+  r.sort((a,b) => (((b.manual && b.pinned) ? 1 : 0) - ((a.manual && a.pinned) ? 1 : 0)) || (((b.sc||0) - (a.sc||0)) * window._mbSortDir));
   mbPage = 0;
   renderMasterBuyers(r);
 }
@@ -6118,7 +6169,9 @@ function renderMasterBuyers(results){
     const propsCell = (typeof BuyerDetail !== 'undefined')
       ? (BuyerDetail.count(b.pc) + ' · ' + BuyerDetail.shortMoney(b.pv))
       : ((b.pc||0) + ' · ' + (b.pv ? '$' + Math.round(b.pv/1000) + 'K' : '—'));
-    html += `<tr id="mbRow-${ri}" data-mb-phone="${mbDigits(b.p)}" style="border-bottom:1px solid var(--line)"><td style="padding:8px">${mbScoreBadge(b)}</td><td style="padding:8px"><span style="cursor:pointer;color:#00d4ff" onclick="mbOpenDetail(${gi})" title="Open buyer detail">${esc(b.n||'—')}</span>${buyerAliasHtml(b)}${mbVerifiedBadge(b)}${hedgeFundBadge(b)}${pills ? ' ' + pills : ''}<span class="mb-called-slot"></span></td><td style="padding:8px">${b.p?esc(formatPhone(b.p)):'—'}</td><td style="padding:8px">${esc(buyBox||'—')}</td><td style="padding:8px">${flipsCell}</td><td style="padding:8px">${esc(b.c||'—')}</td><td style="padding:8px">${esc(b.s||'—')}</td><td style="padding:8px;white-space:nowrap">${propsCell}</td><td style="padding:8px"><button class="btn small" onclick="mbOpenDetail(${gi})" title="Open buyer detail">👁 View</button></td></tr>`;
+    const manualSub = b.manual ? `<div style="font-size:12px;color:var(--muted)">${esc([b.company, b.email, b.markets].filter(Boolean).join(' · '))}${b.notes ? '<br>' + esc(b.notes) : ''}</div>` : '';
+    const manualBtns = b.manual ? ` <button class="btn small ghost" onclick="mbTogglePin('${mbDigits(b.p)}',${!!b.pinned})" title="${b.pinned ? 'Unpin from top' : 'Pin to top'}">${b.pinned ? '📌 Unpin' : '📌 Pin top'}</button> <button class="btn small ghost" onclick="mbRemoveManual('${mbDigits(b.p)}','${encodeURIComponent(b.n||'').replace(/'/g,'%27')}')" title="Remove manual buyer">✕</button>` : '';
+    html += `<tr id="mbRow-${ri}" data-mb-phone="${mbDigits(b.p)}" style="border-bottom:1px solid var(--line)${b.manual && b.pinned ? ';background:rgba(34,197,94,.08)' : ''}"><td style="padding:8px">${mbScoreBadge(b)}</td><td style="padding:8px"><span style="cursor:pointer;color:#00d4ff" onclick="mbOpenDetail(${gi})" title="Open buyer detail">${esc(b.n||'—')}</span>${buyerAliasHtml(b)}${mbVerifiedBadge(b)}${hedgeFundBadge(b)}${pills ? ' ' + pills : ''}<span class="mb-called-slot"></span>${manualSub}</td><td style="padding:8px">${b.p?esc(formatPhone(b.p)):'—'}</td><td style="padding:8px">${esc(b.manual ? (b.notes || '—') : (buyBox||'—'))}</td><td style="padding:8px">${b.manual ? '—' : flipsCell}</td><td style="padding:8px">${esc(b.c||'—')}</td><td style="padding:8px">${esc(b.s||'—')}</td><td style="padding:8px;white-space:nowrap">${b.manual ? '—' : propsCell}</td><td style="padding:8px;white-space:nowrap"><button class="btn small" onclick="mbOpenDetail(${gi})" title="Open buyer detail">👁 View</button>${manualBtns}</td></tr>`;
   }
   html += '</tbody></table>';
   box.innerHTML = html;
@@ -7625,11 +7678,7 @@ function compScreenTrioHtml(d, dispArv, dispMao, dispLao, repairs){
      otherwise — same rule as the panel (panelScreenTrioHtml). */
   if(!d || d.quarantineHold) return compUnapprovedHoldHtml();
   if((typeof compListingBlocked === 'function' && compListingBlocked(d.listing))
-      || (typeof compManualListingBlocked === 'function' && compManualListingBlocked())) {
-    const _li = (d && d.listing) || (typeof geminiListingState !== 'undefined' && geminiListingState && geminiListingState.li) || null;
-    const _lst = String((_li && (_li.listingStatus || _li.status)) || (typeof compStatus === 'function' ? compStatus() : '') || 'ACTIVE').toUpperCase();
-    return '<div data-listed-pass="1" style="background:#3d0d0d;border:1px solid #ff4d4d;border-radius:8px;padding:8px 10px;margin-top:6px;font-size:13px;font-weight:800;color:#ff8080">⛔ LISTED ON MARKET (' + esc(_lst) + ') — PASS — do not offer.</div>' + compUnapprovedHoldHtml();
-  }
+      || (typeof compManualListingBlocked === 'function' && compManualListingBlocked())) return compUnapprovedHoldHtml();
   if(!(+dispArv > 0) || !(compScreenEvidenceShape(d, dispArv) || (typeof compSeedScreen==='function' && compSeedScreen(d, compScreenPayloadAddr || compLoadedAddr, dispArv)))) {
     /* Dec 23: exact INSUFFICIENT reason (same as Conversations). */
     const why = d.insufficientReason || 'INSUFFICIENT — 0 qualified anchors and no county appraised fallback for this address; no ARV/MAO/LAO until evidence exists.';
@@ -9312,7 +9361,7 @@ function compDetailViewData(){
   try{
     const _truth = (typeof compListingTruth==='function') ? compListingTruth(addr) : null;
     const _li = _truth && _truth.li;
-    if(_li && _li.listed){ const _st = String(_li.listingStatus || _li.status || 'ACTIVE').toUpperCase(); listing.status='active'; listing.price=_li.price||listing.price; listing.mls=_li.mls||listing.mls; listing.label='LISTED ON MARKET (' + _st + ') — PASS (exact check)' + (_li.source?' · '+_li.source:''); }
+    if(_li && _li.listed){ listing.status='active'; listing.price=_li.price||listing.price; listing.mls=_li.mls||listing.mls; listing.label='LISTED — PASS (exact check)' + (_li.source?' · '+_li.source:''); }
     else if(_li && _li.status==='not-found'){ listing.status=''; listing.price=0; listing.mls=''; listing.label=_li.label||'Listing check: no listing found — not verified clear'; }
     else if(_li && _li.status==='not-checked'){ listing.label=_li.label||'Listing not checked — hand-check before offering'; if(_truth.stalePass){ listing.status=''; listing.price=0; listing.mls=''; listing.label += ' · stale status on file not verified'; } }
     else if(_truth && _truth.stalePass){ listing.label='Stale listing status on file — not verified; exact check pending'; listing.status=''; listing.price=0; listing.mls=''; }
@@ -10381,8 +10430,7 @@ function calcComp(){
     const sdt = (document.getElementById('compListStatusDate')||{}).value || '';
     const reason = compPassReason();
     const sdtLabel = window.ListingInsights ? window.ListingInsights.statusDateLabel(compStatus()).toLowerCase() : 'status change';
-    const _lstCode = String(compStatus() || 'ACTIVE').toUpperCase();
-    if(gate) gate.innerHTML = '<div style="background:#3d0d0d;border:1px solid #ff4d4d;border-radius:8px;padding:10px;font-size:13px;font-weight:800;color:#ff8080">⛔ LISTED ON MARKET (' + esc(_lstCode) + ') — PASS — ' + esc(reason) + (agent ? ' · ' + esc(agent) : '') + (lp ? ' · list $' + Number(lp).toLocaleString() : '') + (dom ? ' · ' + dom + ' days on market' : '') + (dt ? ' · listed ' + compFmtDate(dt) : '') + (sdt ? ' · ' + esc(sdtLabel) + ' ' + compFmtDate(sdt) : '') + '<br><span style="font-weight:400;color:var(--muted)">No MAO, no LAO, no offer. Move on.</span></div>';
+    if(gate) gate.innerHTML = '<div style="background:#3d0d0d;border:1px solid #ff4d4d;border-radius:8px;padding:10px;font-size:13px;font-weight:800;color:#ff8080">⛔ PASS — ' + esc(reason) + (agent ? ' · ' + esc(agent) : '') + (lp ? ' · list $' + Number(lp).toLocaleString() : '') + (dom ? ' · ' + dom + ' days on market' : '') + (dt ? ' · listed ' + compFmtDate(dt) : '') + (sdt ? ' · ' + esc(sdtLabel) + ' ' + compFmtDate(sdt) : '') + '<br><span style="font-weight:400;color:var(--muted)">No MAO, no LAO, no offer. Move on.</span></div>';
     if(el) el.innerHTML = '';
     renderCompInsights();
     const tt = document.getElementById('compTierTable'); if(tt) tt.innerHTML = '';
@@ -10976,70 +11024,28 @@ function priceTagIcon(label, bg, dx, dy){
 const compGeocodeCache = new Map();   // lowercased address -> {latitude, longitude} | null
 let compGeocodeRunning = false;
 function compGeocodeDelay(ms){ return new Promise(r => setTimeout(r, ms)); }
-function compGeocodeStreetParts(address){
-  const dirs = {NORTH:'N', SOUTH:'S', EAST:'E', WEST:'W', NORTHEAST:'NE', NORTHWEST:'NW', SOUTHEAST:'SE', SOUTHWEST:'SW'};
-  const suffixes = {STREET:'ST', AVENUE:'AVE', ROAD:'RD', DRIVE:'DR', LANE:'LN', BOULEVARD:'BLVD', COURT:'CT', PLACE:'PL', TERRACE:'TER', CIRCLE:'CIR', HIGHWAY:'HWY', PARKWAY:'PKWY', TRAIL:'TRL', PIKE:'PIKE'};
-  const parts = String(address || '').toUpperCase().split(',').map(x => x.trim()).filter(Boolean);
-  let street = parts[0] || '';
-  if(/^\d+[A-Z]?$/.test(street.replace(/[^A-Z0-9 ]+/g, ' ').trim()) && parts[1]) street = street + ' ' + parts[1];
-  const raw = street.replace(/[^A-Z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
-  const toks = raw.split(' ').filter(Boolean).map(t => dirs[t] || suffixes[t] || t);
-  if(!toks.length || !/^\d+[A-Z]?$/.test(toks[0])) return null;
-  const dirSet = new Set(['N','S','E','W','NE','NW','SE','SW']);
-  const sufSet = new Set(Object.values(suffixes).concat(['ST','AVE','RD','DR','LN','BLVD','CT','PL','TER','CIR','HWY','PKWY','TRL','WAY','PIKE','SQ','PLZ','ALY']));
-  let dir = null, suffix = null;
-  const name = [];
-  for(let i = 1; i < toks.length; i++){
-    const t = toks[i];
-    if(dirSet.has(t) && !name.length && dir == null){ dir = t; continue; }
-    if(sufSet.has(t)){ suffix = t; continue; }
-    if(dirSet.has(t) && suffix == null){ dir = t; continue; }
-    name.push(t);
-  }
-  const zipm = String(address || '').match(/\b(\d{5})(?:-\d{4})?\b/);
-  return { num: toks[0], dir, name: name.join(' '), suffix, zip: zipm ? zipm[1] : null };
-}
-function compGeocodeSameStreet(query, matched){
-  const a = compGeocodeStreetParts(query), b = compGeocodeStreetParts(matched);
-  if(!a || !b) return false;
-  if(a.num !== b.num) return false;
-  if(!a.name || a.name !== b.name) return false;
-  if((a.suffix || '') !== (b.suffix || '')) return false;
-  if((a.dir || '') !== (b.dir || '')) return false;
-  if(a.zip && b.zip && a.zip !== b.zip) return false;
-  return true;
-}
 async function geocodeCompAddress(query){
   const key = String(query || '').trim().toLowerCase();
   if(!key) return null;
   if(compGeocodeCache.has(key)) return compGeocodeCache.get(key);
   try{
-    const url = 'https://nominatim.openstreetmap.org/search?format=json&limit=5&addressdetails=1&q=' + encodeURIComponent(query);
+    const url = 'https://nominatim.openstreetmap.org/search?format=json&limit=1&addressdetails=0&q=' + encodeURIComponent(query);
     // Browsers send their own User-Agent + Referer automatically (both are
     // forbidden headers for fetch); Nominatim's policy is satisfied by the
     // browser's real UA/Referer.
     const resp = await ccFetchTimeout(url, { headers: { 'Accept': 'application/json' } }, 8000);
     if(!resp.ok) throw new Error('HTTP ' + resp.status);
     const arr = await resp.json();
-    let out = null;
-    for(const hit of (Array.isArray(arr) ? arr : [])){
-      if(!hit || hit.lat == null || hit.lon == null) continue;
-      const matched = (hit.address && hit.address.house_number && hit.address.road) ? (hit.address.house_number + ' ' + hit.address.road + (hit.address.postcode ? ', ' + hit.address.postcode : '')) : (hit.display_name || '');
-      if(!compGeocodeSameStreet(query, matched)) continue;
-      out = { latitude: Number(hit.lat), longitude: Number(hit.lon) };
-      break;
-    }
-    if(!out){ /* Census fallback only when the matched street is the requested street. */
+    const hit = (Array.isArray(arr) && arr[0]) || null;
+    let out = (hit && hit.lat != null && hit.lon != null)
+      ? { latitude: Number(hit.lat), longitude: Number(hit.lon) }
+      : null;
+    if(!out){ /* Census geocoder fallback (free, CORS) — pins must land */
       try{
         const cr = await ccFetchTimeout('https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?benchmark=Public_AR_Current&format=json&address=' + encodeURIComponent(query), {}, 8000);
         const cj = await cr.json();
-        const matches = (cj && cj.result && cj.result.addressMatches) || [];
-        for(const m of matches){
-          if(!m || !m.coordinates) continue;
-          if(!compGeocodeSameStreet(query, m.matchedAddress || '')) continue;
-          out = { latitude: Number(m.coordinates.y), longitude: Number(m.coordinates.x) };
-          break;
-        }
+        const m = cj && cj.result && cj.result.addressMatches && cj.result.addressMatches[0];
+        if(m && m.coordinates) out = { latitude: Number(m.coordinates.y), longitude: Number(m.coordinates.x) };
       }catch(e2){}
     }
     compGeocodeCache.set(key, out);
@@ -11062,10 +11068,6 @@ function mergeCanonicalAnchorsToMap(d){
     const k=String(a.address).toLowerCase();
     if(have.has(k)){ const ex=compRows.find(r=>String(r.address||'').toLowerCase()===k);
       if(ex && !ex.factorBreakdown && a.factorBreakdown){ ex.factorBreakdown=a.factorBreakdown; ex.missingFactors=a.missingFactors||ex.missingFactors; ex.evidenceClass=a.evidenceClass||ex.evidenceClass; ex.evidenceLabel=a.evidenceLabel||ex.evidenceLabel; }
-      if(ex && (ex.latitude == null || ex.longitude == null)){
-        const alat = a.latitude ?? a.lat ?? null, alng = a.longitude ?? a.lng ?? a.lon ?? null;
-        if(alat != null && alng != null && isFinite(Number(alat)) && isFinite(Number(alng))){ ex.latitude = Number(alat); ex.longitude = Number(alng); }
-      }
       return; }
     have.add(k);
     const _solid = a.solidExact===true && a.accuracyScore!=null;
@@ -11534,23 +11536,16 @@ function compMapPhotoThumbHtml(photo, address, opts){
     + '</div>';
 }
 function compPhotoMarkerIcon(o){
-  /* Dec 27, 2026 pin map (local copy): a map PIN whose tip sits on the
-     house, with a small price label above it. The house photo is shown in
-     the click detail, not on the marker. Same call signature as before. */
   o = o || {};
   const dx = o.dx || 0, dy = o.dy || 0;
-  const kind = o.subject ? 'subject' : (o.pending ? 'pending' : (o.picked ? 'picked' : 'comp'));
-  const moved = Math.abs(dx) > 4 || Math.abs(dy) > 4;
-  const leader = moved
-    ? '<div class="comp-pin-leader" style="position:absolute;left:0;top:0;width:' + Math.round(Math.sqrt(dx*dx + dy*dy)) + 'px;height:2px;background:#0b1a36;opacity:.6;transform-origin:0 50%;transform:rotate(' + (Math.atan2(dy, dx)*180/Math.PI).toFixed(1) + 'deg)"></div>'
-      + '<div class="comp-pin-anchor"></div>'
-    : '';
-  const role = o.subject ? 'Subject property' : (o.picked ? 'Selected comparable' : 'Comparable');
-  return L.divIcon({ className: 'comp-pin-icon', iconSize: [0, 0], iconAnchor: [0, 0],
-    html: '<div class="comp-pin-marker">' + leader
-      + '<div class="comp-pin ' + kind + '" data-pin-kind="' + kind + '" style="--dx:' + dx + 'px;--dy:' + dy + 'px" role="button" aria-label="' + esc(role + ': ' + (o.address || '') + (o.label ? ', ' + o.label : '')) + '" title="' + esc(o.address || '') + '">'
-      + '<span class="cpn-label">' + esc(o.label || '') + '</span><span class="cpn-body" aria-hidden="true"></span>'
-      + '</div></div>' });
+  const cls = 'comp-photo-card' + (o.subject ? ' subject' : '') + (o.picked ? ' picked' : '') + (o.pending ? ' pending' : '');
+  const img = compMapPhotoThumbHtml(o.photo || null, o.address || '');
+  const leader = (Math.abs(dx) > 60 || Math.abs(dy) > 60)
+    ? '<div style="position:absolute;left:-4px;top:-4px;width:9px;height:9px;border-radius:50%;background:' + (o.subject ? '#ff6b1a' : '#22d3ee') + ';border:2px solid #fff"></div>' : '';
+  return L.divIcon({ className: '', iconSize: [0, 0], iconAnchor: [0, 0],
+    html: '<div class="comp-photo-marker">' + leader
+      + '<div class="' + cls + '" style="--dx:' + dx + 'px;--dy:' + dy + 'px" title="' + esc(o.address || '') + '">'
+      + img + '<div class="cpm-price">' + esc(o.label || '') + '</div></div></div>' });
 }
 function compMapTogglePick(address){
   const i = compRows.findIndex(r => r.address === address);
@@ -11717,101 +11712,14 @@ function compMapClampPopup(e){
 }
 function compMapIsMobile(){ const el=document.getElementById('compMap'); return (window.innerWidth&&window.innerWidth<=700)||(el&&el.clientWidth&&el.clientWidth<560); }
 function compMapCloseMobileSheet(){ const s=document.getElementById('compMapMobileSheet'); if(s)s.remove(); window._compMapOpenDetailAddr=null; window._compMapDesiredPopupAddr=null; }
-function compMapPlaceMobileSheet(sheet, mapEl){
-  const mr = mapEl.getBoundingClientRect();
-  const bottomLimit = mr.bottom; /* sheet paints above the phone prompt, so it keeps the full map height */
-  const top = Math.max(mr.top, 0) + 8;
-  const bottom = Math.min(bottomLimit, window.innerHeight) - 8;
-  sheet.style.left = Math.round(mr.left + 8) + 'px';
-  sheet.style.right = Math.round(Math.max(0, window.innerWidth - mr.right + 8)) + 'px';
-  sheet.style.top = Math.round(top) + 'px';
-  sheet.style.bottom = 'auto';
-  sheet.style.maxHeight = Math.max(160, Math.round(bottom - top)) + 'px';
-}
 function compMapShowMobileSheet(address, html){
   const mapEl=document.getElementById('compMap'); if(!mapEl||!html)return false;
   let sheet=document.getElementById('compMapMobileSheet');
   if(!sheet){ sheet=document.createElement('div'); sheet.id='compMapMobileSheet'; sheet.setAttribute('role','dialog'); sheet.setAttribute('aria-label','Property detail');
     ['pointerdown','touchstart','wheel','dblclick'].forEach(ev=>sheet.addEventListener(ev,e=>e.stopPropagation(),{passive:true}));
-    /* On <body>, fixed over the map: inside #compMap (z-index 0) the sheet sat
-       under the phone install/alerts prompt (z-index 99990), which covered it. */
-    document.body.appendChild(sheet); }
-  compMapPlaceMobileSheet(sheet, mapEl);
+    mapEl.appendChild(sheet); }
   sheet.innerHTML='<button type="button" class="cpm-sheet-close" aria-label="Close detail" onclick="compMapCloseMobileSheet()">×</button>'+html;
   sheet.scrollTop=0; window._compMapOpenDetailAddr=address; window._compMapDesiredPopupAddr=null; return true;
-}
-/* Pin-map detail facts (Dec 27, 2026, local copy). Missing values read
-   "Unknown" — never guessed. Beds/baths of 0 are the feed's "not on
-   record" (see isMissingCount on the server). Distance >= 99 is the
-   feed's no-distance placeholder (same rule the comp sort uses). */
-function compMapFactUnknown(v){ return v == null || v === '' || (typeof v === 'number' && !isFinite(v)); }
-function compMapSaleDateText(d){
-  if(compMapFactUnknown(d)) return null;
-  const m = String(d).match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if(m) return Number(m[2]) + '/' + Number(m[3]) + '/' + m[1]; /* calendar date as recorded, no timezone shift */
-  const t = new Date(d); return isNaN(t.getTime()) ? null : t.toLocaleDateString();
-}
-function compMapDistanceText(d){
-  if(compMapFactUnknown(d) || isNaN(Number(d)) || Number(d) < 0 || Number(d) >= 99) return null;
-  return Number(d).toFixed(2) + ' mi';
-}
-function compMapRowDistanceMi(r){
-  if(!r) return null;
-  if(!compMapFactUnknown(r.distance) && !isNaN(Number(r.distance)) && Number(r.distance) >= 0 && Number(r.distance) < 99) return Number(r.distance);
-  if(r.seed) return null;
-  const sLat = (typeof compSubjectLat !== 'undefined' && compSubjectLat != null && compSubjectLat !== '') ? Number(compSubjectLat) : null;
-  const sLng = (typeof compSubjectLng !== 'undefined' && compSubjectLng != null && compSubjectLng !== '') ? Number(compSubjectLng) : null;
-  const cLat = (r.latitude != null && r.latitude !== '') ? Number(r.latitude) : null;
-  const cLng = (r.longitude != null && r.longitude !== '') ? Number(r.longitude) : null;
-  const okLL = (la, lo) => la != null && lo != null && isFinite(la) && isFinite(lo) && Math.abs(la) <= 90 && Math.abs(lo) <= 180 && !(la === 0 && lo === 0);
-  if(!okLL(sLat, sLng) || !okLL(cLat, cLng)) return null;
-  const mi = compMapSvDistanceM(sLat, sLng, cLat, cLng) / 1609.344;
-  return (isFinite(mi) && mi >= 0 && mi < 99) ? mi : null;
-}
-function compMapCountText(v){ return (compMapFactUnknown(v) || isNaN(Number(v)) || Number(v) <= 0) ? null : String(Number(v)); }
-function compMapFactsHtml(f){
-  const cell = (k, v, key)=> '<div class="cdc-fact" data-fact="' + key + '"><span>' + k + '</span>'
-    + (v == null ? '<b class="cdc-unknown">Unknown</b>' : '<b>' + esc(v) + '</b>') + '</div>';
-  return '<div class="cdc-facts">'
-    + cell('Price', f.price, 'price')
-    + cell('Sale date', f.date, 'date')
-    + cell('Beds', f.beds, 'beds')
-    + cell('Baths', f.baths, 'baths')
-    + cell('Sqft', f.sqft, 'sqft')
-    + cell('Distance', f.distance, 'distance')
-    + '</div>';
-}
-function compMapSubjectFactsHtml(){
-  const sq = (typeof compSubjectSqft !== 'undefined') ? compSubjectSqft : null;
-  return compMapFactsHtml({
-    price: null, /* subject is not a sale on this map; ARV lives in the panel with its approval label */
-    date: null,
-    beds: compMapCountText(typeof compSubjectBeds !== 'undefined' ? compSubjectBeds : null),
-    baths: compMapCountText(typeof compSubjectBaths !== 'undefined' ? compSubjectBaths : null),
-    sqft: (sq != null && Number(sq) > 0) ? Number(sq).toLocaleString() : null,
-    distance: null
-  }).replace('data-fact="price"><span>Price</span><b class="cdc-unknown">Unknown</b>', 'data-fact="price"><span>Price</span><b class="cdc-unknown">Not a sale</b>')
-    .replace('data-fact="date"><span>Sale date</span><b class="cdc-unknown">Unknown</b>', 'data-fact="date"><span>Sale date</span><b class="cdc-unknown">Not a sale</b>')
-    .replace('data-fact="distance"><span>Distance</span><b class="cdc-unknown">Unknown</b>', 'data-fact="distance"><span>Distance</span><b>Subject</b>');
-}
-/* Detail photo under the facts (Dec 27). Uses the existing photo popup
-   markup, minus its repeated address chip (the title already shows it).
-   A street-level image is labeled "Street photo"; no image is invented. */
-function compMapStreetLevelPhoto(p){
-  if(!p || !p.src) return false;
-  const src = String(p.source || '').toLowerCase(), label = String(p.label || '').toLowerCase();
-  return !!(p.sv || ['streetview','kartaview','mapillary'].includes(src) || /street view|street photo/.test(label));
-}
-function compMapDetailPhotoHtml(photos, address, lat, lng){
-  return compMapDetailPhotoFromHtml(compPhotoPopupHtml(photos, address, lat, lng), photos);
-}
-function compMapDetailPhotoFromHtml(photoHtml, photos){
-  let html = photoHtml;
-  html = html.replace(/<div style="display:inline-block;[^"]*background:rgba\(0,212,255,\.12\)[^>]*>📍[^<]*<\/div>/, '');
-  const main = (photos || []).filter(p => p && p.src)[0];
-  /* Label only when an image is actually rendered in the card. */
-  const tag = (main && /<img\b/.test(html) && compMapStreetLevelPhoto(main)) ? '<div class="cdc-photo-kind">Street photo</div>' : '';
-  return '<div class="cdc-photo">' + tag + html + '</div>';
 }
 function compMapDetailHtml(r, picked, exclReason){
   const allPhotos = compHousePhotoList(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address);
@@ -11820,20 +11728,18 @@ function compMapDetailHtml(r, picked, exclReason){
   const ppsf = r.ppsf || (r.amount && r.sqft ? Math.round(r.amount / r.sqft) : null);
   const fld = (k, v)=> '<div><span style="color:#9fc7e8">' + k + ':</span> <b>' + esc(v == null || v === '' ? '—' : v) + '</b></div>';
   const inRows = compRows.some(x => x.address === r.address);
-  const withheld = !!(r.seed && !compValuationApproved(r.address, r.amount));
-  const priceText = withheld ? 'Withheld — valuation not approved'
-    : ((r.amount != null && r.amount !== '' && Number(r.amount) > 0) ? '$' + Number(r.amount).toLocaleString() : null);
-  const kindLabel = r.subjectSeed ? 'SUBJECT PROPERTY' : (picked ? 'SELECTED COMP' : (exclReason ? 'EXCLUDED COMP' : 'COMPARABLE'));
   return '<div class="comp-detail-card">'
-    + '<div class="cdc-kind ' + (r.subjectSeed ? 'subject' : (picked ? 'picked' : 'comp')) + '">' + kindLabel + '</div>'
-    + '<div class="comp-detail-title" style="font-weight:900;font-size:15px">' + esc(r.address || 'Unknown address') + '</div>'
-    + compMapFactsHtml({ price: priceText, date: compMapSaleDateText(r.date), beds: compMapCountText(r.beds), baths: compMapCountText(r.baths),
-        sqft: (r.sqft != null && Number(r.sqft) > 0) ? Number(r.sqft).toLocaleString() : null, distance: compMapDistanceText(compMapRowDistanceMi(r)) })
-    + compMapDetailPhotoHtml(photos, r.address, r.latitude, r.longitude)
+    + '<div class="comp-detail-title" style="font-weight:900;font-size:15px">' + esc(r.address || '') + '</div>'
+    + compPhotoPopupHtml(photos, r.address, r.latitude, r.longitude)
     + '<div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:2px 12px;margin-top:8px">'
+    + fld('Sold price', (r.seed && !compValuationApproved(r.address, r.amount)) ? 'withheld — valuation not approved' : (r.amount != null ? '$' + Number(r.amount).toLocaleString() : null))
+    + fld('Sold date', r.date ? fmtDate(r.date) : null)
+    + fld('Sqft', r.sqft ? Number(r.sqft).toLocaleString() : null)
+    + fld('Beds / Baths', (r.beds != null ? r.beds : '—') + ' / ' + (r.baths != null ? r.baths : '—'))
     + fld('Year built', r.yearBuilt || r.year || null)
     + fld('Lot size', r.lotSize || r.lot || null)
     + fld('$/sqft', ppsf ? '$' + Number(ppsf).toLocaleString() : null)
+    + fld('Distance', r.distance != null ? Number(r.distance).toFixed(2) + ' mi' : null)
     + fld('Status', ((typeof compRowEvidenceLabel === 'function') ? compRowEvidenceLabel(r) : {status:'Unverified — status unavailable'}).status)
     + fld('Selection', picked ? '⭐ Selected — in analysis' : (exclReason ? 'Excluded' : 'Not selected — context'))
     + fld('Accuracy',(r.accuracyScore!=null?r.accuracyScore+'/100 ('+(r.accuracyGrade||'')+')':'—'))
@@ -11949,7 +11855,7 @@ function renderCompMapPanel(allRows, useSeed){
   const ordered = allRows.slice().sort((a, b)=>{
     const pa = compPicks.indexOf(a.address) >= 0 ? 0 : (a.exactMatch ? 1 : 2);
     const pb = compPicks.indexOf(b.address) >= 0 ? 0 : (b.exactMatch ? 1 : 2);
-    const da = (typeof compMapRowDistanceMi === 'function') ? compMapRowDistanceMi(a) : a.distance, db = (typeof compMapRowDistanceMi === 'function') ? compMapRowDistanceMi(b) : b.distance; return (pa - pb) || ((da != null ? da : 99) - (db != null ? db : 99));
+    return (pa - pb) || ((a.distance != null ? a.distance : 99) - (b.distance != null ? b.distance : 99));
   });
   let html = '<div class="cmp-h">Subject property</div>'
     + compMapPhotoThumbHtml(sPhoto, subjAddr, { wrapClass:'cpm-subject-wrap' })
@@ -11985,7 +11891,7 @@ function renderCompMapPanel(allRows, useSeed){
       + '<br><span style="font-weight:700">' + esc(r.address || '') + '</span>'
       + '<br><span style="color:#9fc7e8">' + (r.date ? ((((typeof compRowEvidenceLabel === 'function') && compRowEvidenceLabel(r).verified) ? 'sold ' : 'sale date ') + fmtDate(r.date) + (((typeof compRowEvidenceLabel === 'function') && !compRowEvidenceLabel(r).verified) ? ' (sale evidence unverified)' : '')) : 'sale date —')
       + (r.sqft ? ' · ' + Number(r.sqft).toLocaleString() + ' sqft' : '')
-      + (((typeof compMapRowDistanceMi === 'function') ? compMapRowDistanceMi(r) : r.distance) != null ? ' · ' + Number((typeof compMapRowDistanceMi === 'function') ? compMapRowDistanceMi(r) : r.distance).toFixed(2) + ' mi' : '')
+      + (r.distance != null ? ' · ' + Number(r.distance).toFixed(2) + ' mi' : '')
       + (ppsf ? ' · $' + Number(ppsf).toLocaleString() + '/sqft' : '') + '</span>'
       + (excl ? '<br><span style="color:#ffcc66">Why: ' + esc(excl) + '</span>' : (r.reason && !isPicked ? '<br><span style="color:#ffcc66">' + esc(r.reason) + '</span>' : ''))
       + '</div>'
@@ -12031,11 +11937,6 @@ function renderCompMap(opts){
   if(typeof L === 'undefined'){ if(note) note.textContent = 'Map needs an internet connection to load.'; return; }
   const listed = compPassStatus();
   const num = (v)=> (v != null && v !== '' && !isNaN(Number(v))) ? Number(v) : null;
-  /* Pin map: a coordinate is usable only if it is a real lat/lng.
-     Out-of-range values and 0,0 (a common "missing" placeholder) are
-     treated as NO coordinates — the row gets no pin, nothing is guessed. */
-  const validLL = (la, lo)=> la != null && lo != null && Math.abs(la) <= 90 && Math.abs(lo) <= 180 && !(la === 0 && lo === 0);
-  const hasLL = (r)=> validLL(num(r.latitude), num(r.longitude));
   /* Troy Dec 17 night: big price pins ALWAYS — default view shows our
      live houses (real ARVs, click runs comps); after a run, subject +
      every sold row (picked, context, excluded) pins big, NO clustering
@@ -12078,11 +11979,11 @@ function renderCompMap(opts){
       .concat((typeof compExcludedRows!=='undefined'?compExcludedRows:[]).filter(r=>r&&r.amount>0).map(r=>({r:r, excl:true})))
   ).filter(r=>!subjKey || normAddr(r.address) !== subjKey);
   const useSeed = !compRows.length && !compLoadedAddr && !(window._compExplicitAddr || ((document.getElementById('compListAddr')||{}).value||'').trim()); /* explicit/blocked search never seeds Hillside panel */
-  const pinnedAll = useSeed ? seedPins : allRows.filter(hasLL);
+  const pinnedAll = useSeed ? seedPins : allRows.filter(r => num(r.latitude) != null && num(r.longitude) != null);
   const pinned = (window._compMapFilter === 'selected' && !useSeed) ? pinnedAll.filter(r => compPicks.indexOf(r.address) >= 0) : pinnedAll;
   const noCoords = useSeed ? 0 : allRows.length - pinned.length;
   if(!useSeed && noCoords > 0 && typeof geocodeMissingCompRows === 'function' && !compGeocodeRunning) setTimeout(geocodeMissingCompRows, 50);
-  const subjLat = validLL(num(compSubjectLat), num(compSubjectLng)) ? num(compSubjectLat) : (useSeed ? seedPins[0].latitude : null), subjLng = validLL(num(compSubjectLat), num(compSubjectLng)) ? num(compSubjectLng) : (useSeed ? seedPins[0].longitude : null);
+  const subjLat = num(compSubjectLat) != null ? num(compSubjectLat) : (useSeed ? seedPins[0].latitude : null), subjLng = num(compSubjectLng) != null ? num(compSubjectLng) : (useSeed ? seedPins[0].longitude : null);
   if(!compMap){
     compMap = L.map('compMap', { scrollWheelZoom: false, doubleClickZoom: false, closePopupOnClick: false }); /* detail closes via its X, never the same tap that opened it */
     compMap.on('focus', ()=> compMap.scrollWheelZoom.enable());
@@ -12178,7 +12079,7 @@ function renderCompMap(opts){
     compPhotoList(subjLat, subjLng, null, addr).forEach(p => {
       if(!subjPhotos.some(x => x.src === p.src)) subjPhotos.push(p);
     });
-    m._compPopupHtml=('<div class="comp-detail-card" style="line-height:1.7"><div class="cdc-kind subject">SUBJECT PROPERTY</div><div class="comp-detail-title"><b>' + esc(addr) + '</b></div><div>Subject property · ' + pinned.length + ' comparable sale(s) on this map</div>' + compMapSubjectFactsHtml() + compMapDetailPhotoFromHtml(compPhotoPopupHtml(subjPhotos, addr, null, null), subjPhotos) + '<div style="margin-top:6px">' + aerialLinkHtml(addr, subjLat, subjLng) + '</div><div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml(addr, subjLat, subjLng) + lidarLinkHtml(addr, subjLat, subjLng) + truliaLinkHtml(addr) + countyGisLinkHtml(subjLat, subjLng, { address: addr }) + '</div></div>'); m.bindPopup(m._compPopupHtml, popupOpts);
+    m._compPopupHtml=('<div class="comp-detail-card" style="line-height:1.7"><div class="comp-detail-title"><b>' + esc(addr) + '</b></div><div>Subject property · ' + pinned.length + ' comparable sale(s) on this map</div>' + compPhotoPopupHtml(subjPhotos, addr, null, null) + '<div style="margin-top:6px">' + aerialLinkHtml(addr, subjLat, subjLng) + '</div><div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + earthLinkHtml(addr, subjLat, subjLng) + lidarLinkHtml(addr, subjLat, subjLng) + truliaLinkHtml(addr) + countyGisLinkHtml(subjLat, subjLng, { address: addr }) + '</div></div>'); m.bindPopup(m._compPopupHtml, popupOpts);
     m._compAddr = addr; m._compPhoto = compMapSubjectPhoto(subjLat, subjLng, compLoadedAddr || '');
     coveragePhotos.push({ address: addr, photo: m._compPhoto });
     compMapBindDetailTracking(m); compMapBindHouseClick(m); window._compMapMarkerByAddr[addr] = m; compMapMarkers.push(m); bounds.extend([subjLat, subjLng]); hasPin = true;
@@ -12222,8 +12123,7 @@ function renderCompMap(opts){
          taller — reserving comp size for the subject let comps overlap
          its edges. Houses spread, never stacked, subject never covered. */
       const phoneCards = mapW < 560;
-      /* Pin footprint: label + pin body (subject larger). */
-      const w = subject ? (phoneCards ? 76 : 84) : (phoneCards ? 58 : 64), h = subject ? 62 : 50;
+      const w = subject ? (phoneCards ? 104 : 128) : (phoneCards ? 84 : 104), h = subject ? (phoneCards ? 104 : 118) : (phoneCards ? 90 : 102);
       return { x: px[0] + dx - w/2, y: px[1] + dy - h + 2, w: w, h: h };
     };
     const overlap = (a, b)=>{
@@ -12326,12 +12226,9 @@ function renderCompMap(opts){
     if(hasPin){
       parts.push(useSeed ? 'Loading sold comps…' : pinned.length + ' sold comp' + (pinned.length === 1 ? '' : 's') + (window._compMapFilter==='selected' ? ' selected' : '') + ' shown');
       
-      if(noCoords) parts.push(compGeocodeRunning
-        ? 'locating ' + noCoords + ' more'
-        : noCoords + ' comp' + (noCoords === 1 ? '' : 's') + ' not pinned — no coordinates found (none invented); still in the list and panel');
-      if(subjLat == null || subjLng == null) parts.push('subject not pinned — subject coordinates unavailable');
+      if(noCoords) parts.push('locating ' + noCoords + ' more');
     }else if(compRows.length){
-      parts.push(compRows.length + ' comp' + (compRows.length === 1 ? '' : 's') + ' loaded, none pinned — no coordinates found (none invented). The list below still works.');
+      parts.push('Map pins need coordinates — the comp feed does not include them yet, so no comp pins can be placed. The list below still works.');
     }else if(useSeed){
       parts.push('3638 Hillside Ave SUBJECT house — loading ALL its sold comps, actual house photos on the map');
     }else{
@@ -12862,7 +12759,7 @@ let geminiListingState = null; /* {addr, li|null} */
 function geminiListingLineHtml(li){
   const money = n => (n != null && Number(n) > 0) ? '$' + Number(n).toLocaleString() : 'withheld'; /* never $0/negative */
   if(!li) return '<div id="geminiListingLine" style="color:var(--muted);font-size:13px;margin-top:6px">🔎 Checking listing…</div>';
-  if(li.listed) return '<div id="geminiListingLine" style="color:#ff8080;font-weight:800;font-size:14px;margin-top:6px">⛔ ' + esc(li.label || ('LISTED ON MARKET (' + String(li.listingStatus || 'ACTIVE').toUpperCase() + ') — PASS (listed-first)')) + ' · ' + money(li.price)
+  if(li.listed) return '<div id="geminiListingLine" style="color:#ff8080;font-weight:800;font-size:14px;margin-top:6px">⛔ LISTED — PASS (listed-first) · ' + money(li.price)
     + (li.mls ? ' · MLS#' + esc(li.mls) : '') + (li.listDate ? ' · listed ' + esc(li.listDate) : '')
     + (li.dom != null ? ' · ' + esc(li.dom) + ' DOM' : '') + (li.source ? ' · ' + esc(li.source) : '') + '</div>';
   return '<div id="geminiListingLine" style="color:#e6a200;font-size:13px;margin-top:6px">⚠️ ' + esc(li.label || 'Listing not checked — hand-check before offering') + '</div>';
@@ -12939,7 +12836,7 @@ function geminiCacheGet(addr, repairs){
     const raw = localStorage.getItem(geminiCacheKey(addr, repairs));
     if(!raw) return null;
     const c = JSON.parse(raw);
-    if(!c || !c.d || c.d.status !== 'ok' || !(+c.d.arv > 0) || c.d.stampable !== true || (c.d.engineVersion && c.d.engineVersion !== 'p0-14') || Date.now() - c.ts > 24*60*60*1000) return null; /* P0 withheld/thin/pool + pre-canonical poison never serves */
+    if(!c || !c.d || c.d.status !== 'ok' || !(+c.d.arv > 0) || c.d.stampable !== true || (c.d.engineVersion && c.d.engineVersion !== 'p0-13') || Date.now() - c.ts > 24*60*60*1000) return null; /* P0 withheld/thin/pool + pre-canonical poison never serves */
     /* B2: legacy stampable cache with <3 evidence-verified selected
        sales never serves as exact3 (troy-edit/2224-seed excepted). */
     if(typeof compGeminiPayloadEvidenceOk === 'function' && !compGeminiPayloadEvidenceOk(addr, c.d)) return null;
@@ -13140,14 +13037,6 @@ async function runGeminiComps(){
         if(_rec && (!compDetailData || !compDetailData.property)) compDetailData = {property:_rec, avm:null, linkedProperties:[], address:addr, matchedAddress:addr};
         if(typeof renderCompMap === 'function') renderCompMap({preserveView:true});
         if(typeof calcComp === 'function') calcComp(); } }
-    { const sf = (d && d.subject) || {};
-      const cf = (d && d.countyEvidence && d.countyEvidence.subjectFacts) || {};
-      const lat = sf.latitude != null ? Number(sf.latitude) : (cf.latitude != null ? Number(cf.latitude) : null);
-      const lng = sf.longitude != null ? Number(sf.longitude) : (cf.longitude != null ? Number(cf.longitude) : null);
-      if(lat != null && lng != null && isFinite(lat) && isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && !(lat === 0 && lng === 0)){
-        compSubjectLat = lat; compSubjectLng = lng;
-      }
-    }
     mergeCanonicalAnchorsToMap(d); /* pins from canonical anchors even if paid feed disconnected */
     const listingLine = geminiListingLineHtml(geminiListingState && geminiListingState.addr === addr ? geminiListingState.li : null);
     /* Dec 19 sweep: Gemini adjusted must reconcile with the table —
