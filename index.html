@@ -7435,15 +7435,21 @@ function compPayloadServerApproved(d){
 /* Dec27 Screen cache: valid Screen (NOT APPROVED) survives repeat load;
    empty/insufficient/timeout never replaces it. Listed/quarantine excluded. */
 let compPriorScreenByAddr = {}; /* Dec27 gates patch */
-function compScreenCacheKey(addr){ return 'ccScreenCacheV1:' + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,'-'); }
+function compPayloadMatchesAddr(d, addr){
+  if(!d || !addr) return false;
+  const sa = d.subject && d.subject.address;
+  if(!sa) return true;
+  return (typeof compAddrSameHouse === 'function') ? compAddrSameHouse(sa, addr) : String(sa).trim().toLowerCase() === String(addr).trim().toLowerCase();
+}
+function compScreenCacheKey(addr){ return 'ccScreenCacheV2:p0-15:' + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,'-'); }
 function compScreenCacheSet(addr,d){
-  try{ if(!addr||!d||!(+d.arv>0)||d.insufficientReason||d.quarantineHold||compListingBlocked(d.listing)) return;
+  try{ if(!addr||!d||!(+d.arv>0)||d.insufficientReason||d.quarantineHold||compListingBlocked(d.listing)||!compPayloadMatchesAddr(d,addr)) return;
     localStorage.setItem(compScreenCacheKey(addr), JSON.stringify({ts:Date.now(),d:Object.assign({},d,{valuationApproved:false,serverApproved:false,panelStatus:'REVIEW — NOT APPROVED',screenCached:true})})); if(typeof compScreenRemember==='function') compScreenRemember(addr,d);
   }catch(e){}
 }
 function compScreenCacheGet(addr){
   try{ const c=JSON.parse(localStorage.getItem(compScreenCacheKey(addr))||'null');
-    if(!c||!c.d||!(+c.d.arv>0)||Date.now()-c.ts>24*60*60*1000) return null; return c.d;
+    if(!c||!c.d||!(+c.d.arv>0)||(c.d.engineVersion && c.d.engineVersion !== 'p0-15')||!compPayloadMatchesAddr(c.d,addr)||Date.now()-c.ts>24*60*60*1000) return null; return c.d;
   }catch(e){ return null; }
 }
 /* Dec27 gates patch: cold ccScreenCacheV1 (first post-deploy load)
@@ -7458,17 +7464,17 @@ function compScreenSanitizePrior(d){
   return Object.assign({},d,{valuationApproved:false,serverApproved:false,underwritingApproved:false,panelStatus:'REVIEW — NOT APPROVED',screenCached:true,priorScreen:true,cached:true});
 }
 function compScreenRemember(addr,d){
-  const clean=compScreenSanitizePrior(d); if(!addr||!clean) return null;
+  const clean=compScreenSanitizePrior(d); if(!addr||!clean||!compPayloadMatchesAddr(clean,addr)) return null;
   const k=compScreenCacheKey(addr); compPriorScreenByAddr[k]=clean;
-  try{ sessionStorage.setItem('ccScreenPriorV1:'+k,JSON.stringify({ts:Date.now(),d:clean})); }catch(e){}
+  try{ sessionStorage.setItem('ccScreenPriorV2:'+k,JSON.stringify({ts:Date.now(),d:clean})); }catch(e){}
   return clean;
 }
 function compScreenPriorGet(addr){
   if(!addr) return null;
   const k=compScreenCacheKey(addr);
-  if(compPriorScreenByAddr[k]) return compScreenSanitizePrior(compPriorScreenByAddr[k]);
-  try{ const c=JSON.parse(sessionStorage.getItem('ccScreenPriorV1:'+k)||'null');
-    if(c&&c.d&&Date.now()-c.ts<=24*60*60*1000){ const clean=compScreenSanitizePrior(c.d); if(clean){ compPriorScreenByAddr[k]=clean; return clean; } }
+  if(compPriorScreenByAddr[k] && compPayloadMatchesAddr(compPriorScreenByAddr[k],addr)) return compScreenSanitizePrior(compPriorScreenByAddr[k]);
+  try{ const c=JSON.parse(sessionStorage.getItem('ccScreenPriorV2:'+k)||'null');
+    if(c&&c.d&&(!c.d.engineVersion||c.d.engineVersion==='p0-15')&&compPayloadMatchesAddr(c.d,addr)&&Date.now()-c.ts<=24*60*60*1000){ const clean=compScreenSanitizePrior(c.d); if(clean){ compPriorScreenByAddr[k]=clean; return clean; } }
   }catch(e){}
   const direct=compScreenCacheGet(addr); if(direct) return compScreenRemember(addr,direct);
   /* Cold new key: recover a valid prior Screen from shared cache. */
@@ -7480,14 +7486,15 @@ function compScreenPriorGet(addr){
         if(!key||key.indexOf('ccGeminiCompsCacheV20shared:')!==0) continue;
         if(key.split(':').slice(2).join(':').split('|')[0]!==norm) continue;
         const c=JSON.parse(localStorage.getItem(key)||'null');
-        if(c&&c.d&&Date.now()-c.ts<=24*60*60*1000){ const clean=compScreenSanitizePrior(c.d); if(clean) return compScreenRemember(addr,clean); }
+        if(c&&c.d&&(!c.d.engineVersion||c.d.engineVersion==='p0-15')&&compPayloadMatchesAddr(c.d,addr)&&Date.now()-c.ts<=24*60*60*1000){ const clean=compScreenSanitizePrior(c.d); if(clean) return compScreenRemember(addr,clean); }
       }
     }
   }catch(e){}
   /* In-memory payload for this same house is a prior valid Screen. */
   try{
     if(typeof compScreenPayload!=='undefined'&&compScreenPayload&&compScreenPayloadAddr
-      &&((typeof compAddrSameHouse==='function')?compAddrSameHouse(compScreenPayloadAddr,addr):compScreenPayloadAddr===addr)){
+      &&((typeof compAddrSameHouse==='function')?compAddrSameHouse(compScreenPayloadAddr,addr):compScreenPayloadAddr===addr)
+      &&compPayloadMatchesAddr(compScreenPayload,addr)){
       const clean=compScreenSanitizePrior(compScreenPayload); if(clean) return compScreenRemember(addr,clean);
     }
   }catch(e){}
@@ -8995,8 +9002,10 @@ function compExplicitSubject(addr){
 function compPersistState(){
   try{
     if(compRestoring) return;
-    const addr = compLoadedAddr || ((document.getElementById('compListAddr')||{}).value || '').trim();
-    if(!addr) return;
+    const boxVal = ((document.getElementById('compListAddr')||{}).value || '').trim();
+    if(!compLoadedAddr) return; /* p0-15: never persist while a new house is still loading */
+    if(boxVal && typeof compAddrSameHouse === 'function' && !compAddrSameHouse(boxVal, compLoadedAddr)) return; /* p0-15: typed house differs from loaded house */
+    const addr = compLoadedAddr;
     /* Explicit new subject pending: never re-persist the old house. */
     if(window._compExplicitAddr && typeof compAddrSameHouse === 'function' && !compAddrSameHouse(window._compExplicitAddr, addr)) return;
     const fields = {};
@@ -9011,7 +9020,7 @@ function compPersistState(){
        snapshot that card under the new address. */
     if(!compLoadedAddr || !(typeof compAddrSameHouse === 'function' && compAddrSameHouse(compLoadedAddr, addr))) html.compSubjectCard = '';
     const head = document.getElementById('compSubjectHead');
-    const snap = { v:8, /* v8 0028: Realie disconnected — v7 snapshots carry Realie rows, orphaned */ addr:addr, /* v6: v5 could restore a stale searched card under a new house */ ts:Date.now(), fields:fields, html:html,
+    const snap = { v:9, /* v9 p0-15: subject-checked snapshot — orphans pre-p0-15 cross-house snapshots */ addr:addr, /* v6: v5 could restore a stale searched card under a new house */ ts:Date.now(), fields:fields, html:html,
       subjectHead: '📍 ' + addr, /* derived from snapshot house, never a lagging heading */
       subjectCardShown: !!(document.getElementById('compSubjectCard') && document.getElementById('compSubjectCard').style.display !== 'none'),
       loadMsg: ((document.getElementById('compLoadMsg')||{}).textContent || ''),
@@ -9044,7 +9053,7 @@ function compRestoreState(){
     const raw = sessionStorage.getItem('ccCompsStateV1');
     if(!raw) return false;
     const s = JSON.parse(raw);
-    if(!s || !s.addr || s.v !== 8){ try{ sessionStorage.removeItem('ccCompsStateV1'); }catch(e){} return false; } /* stale snapshot: re-pull */
+    if(!s || !s.addr || s.v !== 9){ try{ sessionStorage.removeItem('ccCompsStateV1'); }catch(e){} return false; } /* stale snapshot: re-pull */
     const _snapPicked = (s.rows || []).filter(r => (s.picks || []).indexOf(r.address) >= 0 || r.starred);
     if(_snapPicked.some(r => r.accuracyScore == null)){ try{ sessionStorage.removeItem('ccCompsStateV1'); }catch(e){} return false; } /* unscored picks never restore */
     /* Explicit new subject wins: a different-house snapshot is dead. */
@@ -9052,9 +9061,17 @@ function compRestoreState(){
       try{ sessionStorage.removeItem('ccCompsStateV1'); }catch(e){}
       return false;
     }
+    const _boxAddr = ((document.getElementById('compListAddr')||{}).value || '').trim();
+    if(_boxAddr && typeof compAddrSameHouse === 'function' && !compAddrSameHouse(_boxAddr, s.addr)){
+      try{ sessionStorage.removeItem('ccCompsStateV1'); }catch(e){}
+      return false;
+    }
     const hashAddr = (location.hash || '').indexOf('#comps/') === 0
       ? decodeURIComponent(location.hash.slice(7)) : '';
-    if(hashAddr && hashAddr !== s.addr && !(typeof compAddrSameHouse === 'function' && compAddrSameHouse(hashAddr, s.addr))) return false; /* hash names another house */
+    if(hashAddr && hashAddr !== s.addr && !(typeof compAddrSameHouse === 'function' && compAddrSameHouse(hashAddr, s.addr))){
+      try{ sessionStorage.removeItem('ccCompsStateV1'); }catch(e){}
+      return false; /* hash names another house */
+    }
     compRestoring = true;
     compClearServerApproved(); /* restored/cached state never approves */
     compRows = s.rows || []; compPicks = s.picks || []; compExcludedRows = s.excluded || [];
@@ -11059,6 +11076,7 @@ async function geocodeCompAddress(query){
    re-rendering the map as pins land. Fire-and-forget: safe to call right
    after any comps load. Never touches the subject. */
 function mergeCanonicalAnchorsToMap(d){
+  if(compLoadedAddr && typeof compPayloadMatchesAddr === 'function' && !compPayloadMatchesAddr(d, compLoadedAddr)) return; /* p0-15: never plot another house's anchors */
   /* Realie capped => compRows empty, but canonical county/Gemini anchors
      (d.best3) exist. Map must use them — pins always, never empty. */
   const anchors=(d&&d.best3)||[]; if(!anchors.length) return 0;
@@ -12531,7 +12549,7 @@ function compCountyLegalCached(addr){
 }
 function compMergeCountyLegal(addr, cl){
   if(!cl || !(cl.county || (cl.found && (cl.apn || cl.legal)))) return false; /* county-only answer still fills county */
-  if(!compDetailData) compDetailData={property:null,avm:null,linkedProperties:[],address:addr,matchedAddress:addr};
+  if(!compDetailData || (compDetailData.address && typeof compAddrSameHouse === 'function' && !compAddrSameHouse(compDetailData.address, addr))) compDetailData={property:null,avm:null,linkedProperties:[],address:addr,matchedAddress:addr};
   const prop=compDetailData.property||{address:addr};
   let changed=false;
   if(cl.apn && prop.apn!==cl.apn){ prop.apn=cl.apn; changed=true; } /* Dec24: county wins stale overview */
@@ -12547,7 +12565,8 @@ function compMergeCountyLegal(addr, cl){
    stale legal (never invented). House-bound via caller stale guard. */
 function compMergePayloadSubject(addr, d){
   const sj = d && d.subject; if(!sj) return false;
-  if(!compDetailData) compDetailData={property:null,avm:null,linkedProperties:[],address:addr,matchedAddress:addr};
+  if(typeof compPayloadMatchesAddr === 'function' && !compPayloadMatchesAddr(d, addr)) return false;
+  if(!compDetailData || (compDetailData.address && typeof compAddrSameHouse === 'function' && !compAddrSameHouse(compDetailData.address, addr))) compDetailData={property:null,avm:null,linkedProperties:[],address:addr,matchedAddress:addr};
   const prop=compDetailData.property||{address:addr}; let changed=false;
   if(sj.apn && sj.apn!=='NOT FOUND' && prop.apn!==sj.apn){ prop.apn=sj.apn; changed=true; }
   if(sj.legal && sj.legal!=='NOT FOUND' && prop.legalDescription!==sj.legal){ prop.legalDescription=sj.legal; changed=true; }
@@ -12586,9 +12605,9 @@ function compFetchCountyLegal(addr){
     delete window._compCountyLegalPending[key];
     window._compCountyLegal[key]=cl||{found:false};
     if(!cl || !(cl.found || cl.county)) return;
-    compMergeCountyLegal(addr,cl);
     const cur=((document.getElementById('compListAddr')||{}).value||'').trim();
-    if(cur && compCountyLegalKey(cur)!==key && compCountyLegalKey(compLoadedAddr||'')!==key) return; /* stale house */
+    if(cur && compCountyLegalKey(cur)!==key && compCountyLegalKey(compLoadedAddr||'')!==key) return; /* p0-15: check stale house BEFORE mutating compDetailData */
+    compMergeCountyLegal(addr,cl);
     const prop=(compDetailData&&compDetailData.property)||null;
     if(prop) renderCompSubjectCard(prop,addr,(compDetailData&&compDetailData.matchedAddress)||addr,null,(compDetailData&&compDetailData.linkedProperties)||[]);
     renderCompInsights();
@@ -12836,7 +12855,7 @@ function geminiCacheGet(addr, repairs){
     const raw = localStorage.getItem(geminiCacheKey(addr, repairs));
     if(!raw) return null;
     const c = JSON.parse(raw);
-    if(!c || !c.d || c.d.status !== 'ok' || !(+c.d.arv > 0) || c.d.stampable !== true || (c.d.engineVersion && c.d.engineVersion !== 'p0-13') || Date.now() - c.ts > 24*60*60*1000) return null; /* P0 withheld/thin/pool + pre-canonical poison never serves */
+    if(!c || !c.d || c.d.status !== 'ok' || !(+c.d.arv > 0) || c.d.stampable !== true || (c.d.engineVersion && c.d.engineVersion !== 'p0-15') || (typeof compPayloadMatchesAddr === 'function' && !compPayloadMatchesAddr(c.d, addr)) || Date.now() - c.ts > 24*60*60*1000) return null; /* P0 withheld/thin/pool + pre-canonical/cross-house poison never serves */
     /* B2: legacy stampable cache with <3 evidence-verified selected
        sales never serves as exact3 (troy-edit/2224-seed excepted). */
     if(typeof compGeminiPayloadEvidenceOk === 'function' && !compGeminiPayloadEvidenceOk(addr, c.d)) return null;
@@ -12921,17 +12940,17 @@ async function runGeminiComps(){
               baths: (compBedBathMatch && compBedBathMatch.subjectBaths != null) ? compBedBathMatch.subjectBaths
                 : (typeof compSubjectBaths !== 'undefined' ? compSubjectBaths : null),
               sqft: compSubjectSqft, isLot: !!compSubjectIsLot,
-              apn: (compDetailData && compDetailData.property && compDetailData.property.apn) || null,
-              county: (compDetailData && compDetailData.property && compDetailData.property.county) || null,
-              subdivision: (compDetailData && compDetailData.property && compDetailData.property.subdivision) || null,
-              neighborhood: (compDetailData && compDetailData.property && compDetailData.property.neighborhood) || null,
-              lotSizeSqft: (compDetailData && compDetailData.property && (compDetailData.property.lotSizeSqft != null ? compDetailData.property.lotSizeSqft : compDetailData.property.lotSqft)) || null,
-              lotAcres: (compDetailData && compDetailData.property && compDetailData.property.lotAcres) || null,
-              style: (compDetailData && compDetailData.property && compDetailData.property.style) || null,
-              yearBuilt: (compDetailData && compDetailData.property && compDetailData.property.yearBuilt) || null,
-              propertyType: (compDetailData && compDetailData.property && compDetailData.property.propertyType) || null,
-              units: (compDetailData && compDetailData.property && compDetailData.property.units) || null,
-              conditionText: (compDetailData && compDetailData.property && (compDetailData.property.conditionText || compDetailData.property.condition)) || null },
+              apn: (compDetailData && compDetailData.property && (!compDetailData.address || compAddrSameHouse(compDetailData.address, addr)) && compDetailData.property.apn) || null,
+              county: (compDetailData && compDetailData.property && (!compDetailData.address || compAddrSameHouse(compDetailData.address, addr)) && compDetailData.property.county) || null,
+              subdivision: (compDetailData && compDetailData.property && (!compDetailData.address || compAddrSameHouse(compDetailData.address, addr)) && compDetailData.property.subdivision) || null,
+              neighborhood: (compDetailData && compDetailData.property && (!compDetailData.address || compAddrSameHouse(compDetailData.address, addr)) && compDetailData.property.neighborhood) || null,
+              lotSizeSqft: (compDetailData && compDetailData.property && (!compDetailData.address || compAddrSameHouse(compDetailData.address, addr)) && (compDetailData.property.lotSizeSqft != null ? compDetailData.property.lotSizeSqft : compDetailData.property.lotSqft)) || null,
+              lotAcres: (compDetailData && compDetailData.property && (!compDetailData.address || compAddrSameHouse(compDetailData.address, addr)) && compDetailData.property.lotAcres) || null,
+              style: (compDetailData && compDetailData.property && (!compDetailData.address || compAddrSameHouse(compDetailData.address, addr)) && compDetailData.property.style) || null,
+              yearBuilt: (compDetailData && compDetailData.property && (!compDetailData.address || compAddrSameHouse(compDetailData.address, addr)) && compDetailData.property.yearBuilt) || null,
+              propertyType: (compDetailData && compDetailData.property && (!compDetailData.address || compAddrSameHouse(compDetailData.address, addr)) && compDetailData.property.propertyType) || null,
+              units: (compDetailData && compDetailData.property && (!compDetailData.address || compAddrSameHouse(compDetailData.address, addr)) && compDetailData.property.units) || null,
+              conditionText: (compDetailData && compDetailData.property && (!compDetailData.address || compAddrSameHouse(compDetailData.address, addr)) && (compDetailData.property.conditionText || compDetailData.property.condition)) || null },
             sales: sales, repairs: geminiRepairs, budgetMs: 14000, systemArv: arvNow, systemArvProvenance: (typeof compHeadlineAssertionProvenance === 'function') ? compHeadlineAssertionProvenance(addr, arvNow) : null, /* B2: stampable/legacy alone asserts no exact3 */
           }),
         }, 24000).then(r => r.json().catch(() => null)); /* round4 serial budget */
@@ -12960,9 +12979,10 @@ async function runGeminiComps(){
     } else if(geminiFallback || cached.fallback){
       d = Object.assign({}, d, { confidence: 'low' });
     }
-    if((!d || !(+d.arv>0) || d.insufficientReason) && !(d && d.quarantineHold) && !compListingBlocked(d && d.listing)){ const _sc = compScreenCacheGet(addr) || compScreenPriorGet(addr); if(_sc) d = _sc; } /* Dec27 empty/insufficient/timeout + cold ccScreenCacheV1 never replaces prior valid Screen (sanitized NOT APPROVED) */
-    if(d && +d.arv>0) compScreenCacheSet(addr,d);
-    if(geminiStale()) return; /* stale answer — another house owns the panel */
+    if(d && !compPayloadMatchesAddr(d, addr)) d = null; /* p0-15: never accept or cache another house's response */
+    if(geminiStale()) return; /* p0-15: check stale house BEFORE caching or restoring screen */
+    if((!d || !(+d.arv>0) || d.insufficientReason) && !(d && d.quarantineHold) && !compListingBlocked(d && d.listing)){ const _sc = compScreenCacheGet(addr) || compScreenPriorGet(addr); if(_sc && compPayloadMatchesAddr(_sc, addr)) d = _sc; } /* Dec27 empty/insufficient/timeout + cold ccScreenCacheV2 never replaces prior valid Screen (sanitized NOT APPROVED) */
+    if(d && +d.arv>0 && compPayloadMatchesAddr(d, addr)) compScreenCacheSet(addr,d);
     if(d && (d.status === 'ok' || (+d.arv > 0 && !d.insufficientReason && ((d.best3 && d.best3.length) || d.ownedFallback || (d.anchorPool && d.anchorPool.length) || (d.deterministicRefactor && d.deterministicRefactor.surviving && d.deterministicRefactor.surviving.length))))){ compScreenPayload = d; compScreenRemember(addr,d); compScreenPayloadAddr = addr; if(typeof compMergePayloadSubject==='function') compMergePayloadSubject(addr, d); } /* Dec24 Greenville: norecord/no_sales Screen payload must not blank main vs prior trio */
     compSetServerApproved(addr, d, _fromCache); /* ONLY fresh server flag approves; cached/client never */
     if(!compServerApproved && !compPendingApproved && d && d.status === 'ok') compClearStaleTrio(addr); /* r15: SCREEN/QUARANTINE/INSUFFICIENT/cached final = blank client/cache/copy; pending listing approval untouched */

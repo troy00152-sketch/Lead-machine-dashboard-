@@ -1291,7 +1291,7 @@ function normApn(v) {
   const a = String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   return /\d/.test(a) && a.length >= 5 ? a : '';
 }
-const ENGINE_VERSION = 'p0-14'; /* Dec28: orphan pre-78c1da1 p0-13 freeze/cache/pool (Birmingham Dec25 $171,403 Redfin freeze) */ /* Dec24: orphan freeze/cache/headline/pool/legal written by unbounded-legal build */ /* r13 underwriting hardening: orphan pre-r13 freeze/cache/headline */ /* Dec20 P1 sold-only: orphan p0-10 freeze/cache (active/pending/appraised qualified) */ /* Dec20 enrichment: assessor characteristics joined APN-first; orphan p0-7 freeze/cache */ /* Dec20 root-cause qualification gate: orphan p0-6 freeze/cache (2224 vacant/new-build/5bd selected set) */ /* r7 live-fix: orphan pre-county freeze/cache/headline keys (2224 verified0 live) */ /* Dec18 round2: canonical result every surface; p0-3 same-day poison (Hillside $156,479 / 2224 $204,688 / PI $190k surface-local reads) orphaned */ /* Dec17 Garrie: canonical identity no surface facts, NC TRIM/Brook Haven */ /* Dec17 fresh: exhausted-credit cache invalidated */ /* P0 canonical identity version */
+const ENGINE_VERSION = 'p0-15'; /* Dec28: orphan pre-78c1da1 p0-13 freeze/cache/pool (Birmingham Dec25 $171,403 Redfin freeze) */ /* Dec24: orphan freeze/cache/headline/pool/legal written by unbounded-legal build */ /* r13 underwriting hardening: orphan pre-r13 freeze/cache/headline */ /* Dec20 P1 sold-only: orphan p0-10 freeze/cache (active/pending/appraised qualified) */ /* Dec20 enrichment: assessor characteristics joined APN-first; orphan p0-7 freeze/cache */ /* Dec20 root-cause qualification gate: orphan p0-6 freeze/cache (2224 vacant/new-build/5bd selected set) */ /* r7 live-fix: orphan pre-county freeze/cache/headline keys (2224 verified0 live) */ /* Dec18 round2: canonical result every surface; p0-3 same-day poison (Hillside $156,479 / 2224 $204,688 / PI $190k surface-local reads) orphaned */ /* Dec17 Garrie: canonical identity no surface facts, NC TRIM/Brook Haven */ /* Dec17 fresh: exhausted-credit cache invalidated */ /* P0 canonical identity version */
 const COUNTY_BY_CITY = { 'birmingham-al':'jefferson','jacksonville-fl':'duval','indianapolis-in':'marion',
   'kinston-nc':'lenoir','pantego-nc':'beaufort','greenville-nc':'pitt','washington-nc':'beaufort','chocowinity-nc':'beaufort','bath-nc':'beaufort','belhaven-nc':'beaufort','waterbury-ct':'new-haven','aurora-nc':'beaufort','plantation-fl':'broward',
   'cleveland-oh':'cuyahoga','kansas-city-mo':'jackson','middletown-ct':'middlesex','fort-lauderdale-fl':'broward','ft-lauderdale-fl':'broward',
@@ -1383,6 +1383,19 @@ function compsCacheKeys(subject, now) {
     (id.countyAliases || []).forEach((c) => keys.push('v14:' + ENGINE_VERSION + ':' + day + ':apn-' + id.apn + '-' + c)); }
   return keys;
 }
+function cachedSubjectMatches(cachedSubject, reqSubject) {
+  /* p0-15 Bug 2 guard: an APN-keyed or aliased cache entry must belong to the
+     SAME house (street + city + state + ZIP when known). Never serve another
+     house (e.g. Dayton $140,900) under a different subject (Greenville). */
+  const a = canonicalIdentity(cachedSubject || {});
+  const b = canonicalIdentity(reqSubject || {});
+  if (!a.street || !b.street) return true;
+  if (a.street !== b.street) return false;
+  if (a.city && b.city && a.city !== b.city) return false;
+  if (a.state && b.state && a.state !== b.state) return false;
+  if (a.zip && b.zip && a.zip !== 'nozip' && b.zip !== 'nozip' && a.zip !== b.zip) return false;
+  return true;
+}
 const memCompsCache = new Map(); /* warm-lambda first-result hold: Blobs lag must not flip a repeat */
 function payloadAnchorsRevalidate(v) {
   const anchors = (v && v.best3) || [];
@@ -1450,12 +1463,12 @@ function freezePayloadValid(v) {
 async function canonicalFreezeGet(event, subject) {
   for (const k of canonicalFreezeKeys(subject)) {
     const m = memCompsCache.get(k);
-    if (freezePayloadValid(m)) return m;
+    if (freezePayloadValid(m) && cachedSubjectMatches(m.subject, subject)) return m;
   }
   const store = compsCacheStore(event); if (!store) return null;
   for (const k of canonicalFreezeKeys(subject)) {
     try { const v = await store.get(k, { type: 'json' });
-      if (freezePayloadValid(v)) { memCompsCache.set(k, v); return v; } } catch (e) {}
+      if (freezePayloadValid(v) && cachedSubjectMatches(v.subject, subject)) { memCompsCache.set(k, v); return v; } } catch (e) {}
   }
   return null;
 }
@@ -1464,7 +1477,7 @@ async function compsCacheGet(event, subject) {
   if (frozen) return frozen;
   for (const k of compsCacheKeys(subject)) {
     const m = memCompsCache.get(k);
-    if (cachePayloadValid(m)) return m;
+    if (cachePayloadValid(m) && cachedSubjectMatches(m.subject, subject)) return m;
   }
   const store = compsCacheStore(event); if (!store) return null;
   for (const k of compsCacheKeys(subject)) {
@@ -1474,7 +1487,7 @@ async function compsCacheGet(event, subject) {
          Troy: same house same day repeat identical). Thin used to
          expire after 30m / never cache, so repeats re-rolled
          Gemini and flipped. Fresh pull next ET day. */
-      if (cachePayloadValid(v)) { memCompsCache.set(k, v); return v; }
+      if (cachePayloadValid(v) && cachedSubjectMatches(v.subject, subject)) { memCompsCache.set(k, v); return v; }
     } catch (e) {}
   }
   return null;
@@ -1586,12 +1599,12 @@ async function screenFallbackSet(event, subject, payload) {
 async function screenFallbackGet(event, subject) {
   for (const k of screenFallbackKeys(subject)) {
     const m = memCompsCache.get(k);
-    if (m && +m.arv > 0 && normApn(m.subject && m.subject.apn) && !screenFallbackBlocked(m)) return m;
+    if (m && +m.arv > 0 && normApn(m.subject && m.subject.apn) && !screenFallbackBlocked(m) && cachedSubjectMatches(m.subject, subject)) return m;
   }
   const store = compsCacheStore(event); if (!store) return null;
   for (const k of screenFallbackKeys(subject)) {
     try { const v = await store.get(k, { type: 'json' });
-      if (v && +v.arv > 0 && normApn(v.subject && v.subject.apn) && !screenFallbackBlocked(v)) {
+      if (v && +v.arv > 0 && normApn(v.subject && v.subject.apn) && !screenFallbackBlocked(v) && cachedSubjectMatches(v.subject, subject)) {
         memCompsCache.set(k, v); return v; } } catch (e) {}
   }
   return null;
@@ -1669,7 +1682,7 @@ async function anchorPoolGet(event, subject) {
   const keys = anchorPoolKeys(subject).concat(compsCacheKeys(subject).map(k => 'anchors:' + k));
   let pooled = [];
   for (const k of keys) {
-    try { const v = await store.get(k, { type: 'json' }); if (v && Array.isArray(v.anchors)) pooled = mergeAnchorPool([{ best3: pooled }, { best3: v.anchors }]); } catch (e) {}
+    try { const v = await store.get(k, { type: 'json' }); if (v && Array.isArray(v.anchors) && (!v.subjectAddress || cachedSubjectMatches({ address: v.subjectAddress }, subject))) pooled = mergeAnchorPool([{ best3: pooled }, { best3: v.anchors }]); } catch (e) {}
   }
   return pooled;
 }
@@ -1690,7 +1703,7 @@ async function anchorPoolSet(event, subject, anchors) {
     .map(a => Object.assign({}, a, { evidenceVerified: auditSaleEvidence(a).verified }));
   let ok = false;
   for (const k of anchorPoolKeys(subject)) {
-    try { await store.setJSON(k, { anchors: merged, cachedAt: Date.now() }); ok = true; } catch (e) {}
+    try { await store.setJSON(k, { anchors: merged, subjectAddress: (subject && subject.address) || null, cachedAt: Date.now() }); ok = true; } catch (e) {}
   }
   await marketPoolWrite(event, merged); /* round8 owned market pool */
   return ok;
@@ -1900,7 +1913,10 @@ async function marketPoolGet(event, subject, scope) {
 async function headlineGet(event, subject) {
   const store = compsCacheStore(event); if (!store) return null;
   for (const k of headlineKeys(subject)) {
-    try { const v = await store.get(k, { type: 'json' }); if (v && v.arv > 0) return v; } catch (e) {}
+    try {
+      const v = await store.get(k, { type: 'json' });
+      if (v && v.arv > 0 && (!v.subjectAddress || cachedSubjectMatches({ address: v.subjectAddress }, subject))) return v;
+    } catch (e) {}
   }
   return null;
 }
@@ -1910,9 +1926,10 @@ async function headlineSet(event, subject, rec) {
      evidence-complete anchors) is ever written as a headline. */
   if (!headlineTrusted(rec)) return false;
   const store = compsCacheStore(event); if (!store || !rec || !(rec.arv > 0)) return false;
+  const storedRec = Object.assign({}, rec, { subjectAddress: (subject && subject.address) || rec.subjectAddress || null });
   let ok = false;
   for (const k of headlineKeys(subject)) {
-    try { await store.setJSON(k, rec); ok = true; } catch (e) {}
+    try { await store.setJSON(k, storedRec); ok = true; } catch (e) {}
   }
   return ok;
 }
@@ -3202,23 +3219,31 @@ function deterministicCompsInner(subject, sales, priorArv) {
      bed/bath cluster, distressed/subject still never anchor.
      Close-match LOW lowest anchor, doNotStamp — never blank. */
   if (fed.length && best3.filter(a=>auditSaleEvidence(a).verified).length < 3 && fed.filter(r=>auditSaleEvidence(r).verified).length >= 3) {
+    const _widenedLegConflict = (r) => {
+      /* p0-15 Bug 1 guard: a known bed or bath mismatch (e.g. 3bd comp for
+         4bd subject) must NEVER be selected via widened/ultra fallback.
+         Missing beds/baths (null on county deeds) remains allowed for verified sales. */
+      if (subject.beds != null && r.beds != null && Number(r.beds) !== Number(subject.beds)) return true;
+      if (subject.baths != null && r.baths != null && Number(r.baths) !== Number(subject.baths)) return true;
+      return false;
+    };
     const widenedPool = fed.filter(r => {
       const t = r.date ? Date.parse(r.date) : NaN;
       if (!isFinite(t) || t > now + 31 * 864e5 || now - t > 36 * 30.44 * 864e5) return false;
+      if (_widenedLegConflict(r)) return false;
       if (subject.sqft && r.sqft && Math.abs(r.sqft - subject.sqft) > 0.5 * subject.sqft) return false;
       if (r.distance != null && Number(r.distance) > 15) return false;
       if (r.distressed === true || r.excluded === true) return false;
       if (/distress|fixer|as-is|fire|foreclos|auction|low outlier|flagged transfer|non-arm/i.test(String(r.why || r.condition || r.note || r.reason || ''))) return false;
       return r.amount >= 5000;
     });
-    /* Round7 fresh (Ya Chen withheld x2, legal/APN found): anchors
-       existed but every one sat outside 36mo/sqft±50%/15mi. Second
-       labeled widen tier — 60mo, any sqft, <=25mi, bed/bath cluster,
-       distressed/subject/nominal still never anchor. Numbers LOW
-       close-match, never blank when verified anchors exist. */
+    /* p0-15 Bug 1 guard: cap ultraPool at 60 months (never 120 months / 10 years,
+       so stale 2017 sales can never anchor) and enforce _widenedLegConflict so
+       known bed/bath mismatches can never be selected through any fallback path. */
     const ultraPool = widenedPool.filter(r => auditSaleEvidence(r).verified).length >= 3 ? widenedPool : fed.filter(r => {
       const t = r.date ? Date.parse(r.date) : NaN;
-      if (!isFinite(t) || t > now + 31 * 864e5 || now - t > (auditSaleEvidence(r).verified ? 120 : 60) * 30.44 * 864e5) return false;
+      if (!isFinite(t) || t > now + 31 * 864e5 || now - t > 60 * 30.44 * 864e5) return false;
+      if (_widenedLegConflict(r)) return false;
       if (r.distance != null && Number(r.distance) > 25) return false;
       if (r.distressed === true || r.excluded === true) return false;
       if (/distress|fixer|as-is|fire|foreclos|auction|low outlier|flagged transfer|non-arm/i.test(String(r.why || r.condition || r.note || r.reason || ''))) return false;
@@ -3239,12 +3264,9 @@ function deterministicCompsInner(subject, sales, priorArv) {
     const wCluster = clusterRetail(dropLowOutliers(clusterPool))
       .slice().sort((a, b) => (anchorWeight(subject, b) - anchorWeight(subject, a)) ||
         String(b.date || '').localeCompare(String(a.date || '')) || (a.amount - b.amount) || anchorTie(a, b));
-    /* Label honesty: verified ultra-widen reaches 120mo — a 2020 sale
-       must not read as inside a 60mo widen. */
     const _wOldestMo = Math.max.apply(null, wCluster.slice(0, 3)
       .map(r => r.date ? (now - Date.parse(r.date)) / (30.44 * 864e5) : 0).concat([0]));
-    const _wLabel = _wOldestMo > 60 ? '120mo verified/any sqft/25mi'
-      : ((_wOldestMo > 36 || !widenedPool.length) ? '60mo/any sqft/25mi' : '36mo/sqft \u00b150%');
+    const _wLabel = (_wOldestMo > 36 || !widenedPool.length) ? '60mo/any sqft/25mi' : '36mo/sqft \u00b150%';
     if (wCluster.length) {
       const wBest = wCluster.slice(0, 3).map(r => { const ev = auditSaleEvidence(r); return { address: r.address, amount: Math.round(r.amount),
         date: r.date || null, beds: r.beds != null ? r.beds : null, baths: r.baths != null ? r.baths : null,
@@ -4264,4 +4286,4 @@ exports.handler = async (event) => {
   return json(200, corsHeaders, payload);
 };
 
-exports._test = { attachAiReader, cleanSubjectAddress, valuationApprovedFor, listingBlocksApproval, stripValuationApproval, anchorTie, effectiveNowMs, stableRowKey, propertyClassOf, compQualification, saleClassification, trustedSaleSource, payloadAnchorsRevalidate, freezePayloadValid, guardRead, verifiedSelectedDistinct, distinctAnchors, attachFactorBreakdowns, canonicalAuditTrail, auditSaleEvidence, compEvidenceClass, compFactorBreakdown, compMissingFactors, compMarketContext, compSelectionExplanation, COMP_EVIDENCE_LABEL, exact3EvidenceComplete, isTroyEditRecord, provenanceClaimTrusted, historicalHeadline, downgradeServedProvenance, ensureCanonicalAudit, auditAddrKey, subjectVerificationFor, priorVerifiedFacts, ENGINE_VERSION, cachePayloadValid, canonicalIdentity, countyForCityZip, COUNTY_BY_ZIP, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, screenFallbackKeys, screenFallbackRecord, screenFallbackSet, screenFallbackGet, applyScreenFallback, screenFallbackBlocked, canonicalFreezeKeys, canonicalFreezeGet, freezePayloadValid, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, tryListing, tryListingGrok, grokListingLabel, tierAnchors, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, parseCityState, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { cachedSubjectMatches, attachAiReader, cleanSubjectAddress, valuationApprovedFor, listingBlocksApproval, stripValuationApproval, anchorTie, effectiveNowMs, stableRowKey, propertyClassOf, compQualification, saleClassification, trustedSaleSource, payloadAnchorsRevalidate, freezePayloadValid, guardRead, verifiedSelectedDistinct, distinctAnchors, attachFactorBreakdowns, canonicalAuditTrail, auditSaleEvidence, compEvidenceClass, compFactorBreakdown, compMissingFactors, compMarketContext, compSelectionExplanation, COMP_EVIDENCE_LABEL, exact3EvidenceComplete, isTroyEditRecord, provenanceClaimTrusted, historicalHeadline, downgradeServedProvenance, ensureCanonicalAudit, auditAddrKey, subjectVerificationFor, priorVerifiedFacts, ENGINE_VERSION, cachePayloadValid, canonicalIdentity, countyForCityZip, COUNTY_BY_ZIP, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, screenFallbackKeys, screenFallbackRecord, screenFallbackSet, screenFallbackGet, applyScreenFallback, screenFallbackBlocked, canonicalFreezeKeys, canonicalFreezeGet, freezePayloadValid, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, tryListing, tryListingGrok, grokListingLabel, tierAnchors, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, parseCityState, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };

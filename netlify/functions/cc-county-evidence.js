@@ -63,6 +63,7 @@ function etDayOf(ms) {
    Greenville NC' vs street/city/state fields) must hit ONE entry,
    or each form re-fetches flaky GIS and re-rolls the anchor set. */
 const _SUF = { street:'st', avenue:'ave', road:'rd', drive:'dr', lane:'ln', court:'ct', place:'pl', boulevard:'blvd', circle:'cir', trail:'trl', parkway:'pkwy', highway:'hwy', terrace:'ter', west:'w', east:'e', north:'n', south:'s', northwest:'nw', northeast:'ne', southwest:'sw', southeast:'se' };
+const EVIDENCE_CACHE_VERSION = 'ev9-p0-15';
 function evidenceCacheKey(query) {
   const q = Object.assign({}, query || {});
   if (!q.street && q.address) Object.assign(q, parseAddress(q.address));
@@ -72,7 +73,7 @@ function evidenceCacheKey(query) {
   const city = norm(q.city), state = String(q.state || '').toLowerCase().trim();
   const zip = String(q.zip || '').replace(/\D/g, '').slice(0, 5);
   const county = norm(String(q.county || '').replace(/\bcounty\b/i, ''));
-  return 'ev8-density2:' + [street, city, state, zip || 'nozip', county || 'nocounty'].join('-'); /* Dec21: orphan sets enriched under arbitrary cap order */
+  return EVIDENCE_CACHE_VERSION + ':' + [street, city, state, zip || 'nozip', county || 'nocounty'].join('-'); /* p0-15: versioned cache key so stale 7-day Blobs pools never override fresh code */
 }
 async function fetchJson(url, opts, fetchFn, timeoutMs) {
   const f = fetchFn || fetch;
