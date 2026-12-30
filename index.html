@@ -3359,9 +3359,10 @@ function refreshBuyerStat(){
 }
 function updateStats(){
   var _visibleLeads = ccVisibleLeads();
-  document.getElementById('statLeads').textContent = _visibleLeads.length;
-  document.getElementById('leadCountNav').textContent = _visibleLeads.length;
-  document.getElementById('leadCountBadge').textContent = _visibleLeads.length;
+  var _leadTotal = (window.MarcusLeadsClient && window.MarcusLeadsClient.combinedLeadCount) ? window.MarcusLeadsClient.combinedLeadCount(_visibleLeads) : _visibleLeads.length;
+  document.getElementById('statLeads').textContent = _leadTotal;
+  document.getElementById('leadCountNav').textContent = _leadTotal;
+  document.getElementById('leadCountBadge').textContent = _leadTotal;
   refreshBuyerStat();
   /* Dec 10, 2026 audit: HEDGE_FUNDS is defined nowhere in the
      dashboard or its assets, so this tile printed a fake 0 forever.
@@ -15134,7 +15135,7 @@ document.addEventListener('DOMContentLoaded', function(){
   updateProviderStatus();
   document.querySelectorAll('.defview-btn').forEach(b=>b.classList.toggle('active', b.dataset.mode===getDefaultImgView()));
   buildSignalFilter(); renderSignalChips(); renderLeads(); renderRecentLeads(); renderRecentSearches(); renderTraceHistory(); updateStats();
-  if(window.MarcusLeadsClient){ window.MarcusLeadsClient.syncExisting(leads); window.MarcusLeadsClient.loadPage({ page: 1 }).then(function(){ buildSignalFilter(); renderLeads(); }); }
+  if(window.MarcusLeadsClient){ window.MarcusLeadsClient.syncExisting(leads); window.MarcusLeadsClient.loadPage({ page: 1 }).then(function(){ buildSignalFilter(); renderLeads(); }); if(window.MarcusLeadsClient.loadBadgeCounts) window.MarcusLeadsClient.loadBadgeCounts().then(function(){ updateStats(); }); }
   // Bell opens the alerts panel IN PLACE (Nov 28, 2026 — sweep
   // defect 5): it must NEVER navigate to Conversations. Close paths:
   // bell toggle, the panel header row, the panel ✕, Escape, or a click

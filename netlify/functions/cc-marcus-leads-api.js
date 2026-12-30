@@ -30,9 +30,8 @@ async function loadMarketShards(accStore, marketFilter) {
   const marketIds = mId ? [mId] : Object.keys(lib.MARKETS);
   const shards = await Promise.all(
     marketIds.map(async (id) => {
-      const data = await lib.readStoreJsonStrict(accStore, lib.MARKET_KEY_PREFIX + id);
-      const arr = Array.isArray(data) ? data : data && Array.isArray(data.leads) ? data.leads : [];
-      return { id, leads: arr };
+      const merged = await lib.loadMarketLeadsMerged(accStore, id);
+      return { id, leads: merged.marketLeads };
     })
   );
   return shards;
@@ -91,6 +90,26 @@ async function triggerProtectedIndexBuild(event, accStore, deps) {
   }
 }
 
+// Shared by import-seed and verify-seed so both derive the same lookup keys.
+function seedToStacked(l, mId) {
+  return {
+    marketId: mId, market: lib.MARKETS[mId].label, county: lib.MARKETS[mId].county,
+    street: l.address || l.street, city: l.city, state: l.state, zip: l.zip,
+    parcel: l.apn || l.parcel || '', owner: typeof l.owner === 'string' ? l.owner : '',
+    motivations: Array.isArray(l.distressLists) ? l.distressLists : [], sources: Array.isArray(l.marcusSources) ? l.marcusSources : [],
+    details: Array.isArray(l.notes) ? l.notes : [], recordDate: l.recordDate || '',
+  };
+}
+
+// Returns null for seed entries that both import-seed and verify-seed skip.
+function usableSeedEntry(l, mId) {
+  if (!l || typeof l !== 'object' || Array.isArray(l)) return null;
+  const stacked = seedToStacked(l, mId);
+  const record = lib.buildAccLeadRecord(stacked);
+  const keys = lib.recordLookupKeys(record);
+  return keys.length ? { stacked, record, keys } : null;
+}
+
 async function handleRequest(event, deps = {}) {
   /* Allister admin token: import-seed/summary/verify-run ONLY (seed import
      runs outside browser, no lm_auth cookie). Full session still works all. */
@@ -100,7 +119,7 @@ async function handleRequest(event, deps = {}) {
   if(!_act&&_m==='POST'){try{_act=String(JSON.parse(event.body||'{}').action||'').toLowerCase();}catch(e){}}
   const _tok=(deps.env||process.env).ALLISTER_INBOX_TOKEN||'';
   const _given=String(((event&&event.headers)&&(event.headers.authorization||event.headers.Authorization))||'').replace(/^Bearer\s+/i,'');
-  const _adminOk=!!_tok&&_given===_tok&&['import-seed','summary','verify-run'].includes(_act);
+  const _adminOk=!!_tok&&_given===_tok&&['import-seed','summary','verify-run','verify-seed'].includes(_act);
   if (_adminOk) { /* fall through, scoped */ }
   else if (deps.requireFull) {
     const auth = deps.requireFull(event);
@@ -121,7 +140,7 @@ async function handleRequest(event, deps = {}) {
     if (action === 'summary') {
       const [shards, manifest, pidx] = await Promise.all([
         loadMarketShards(accStore, ''),
-        lib.readStoreJsonStrict(accStore, lib.MANIFEST_KEY),
+        lib.loadManifestMerged(accStore),
         lib.readStoreJsonStrict(accStore, lib.PROTECTED_INDEX_KEY),
       ]);
       const byMarket = {};
@@ -136,7 +155,15 @@ async function handleRequest(event, deps = {}) {
         superStack += ss;
         lowPriorityFire += lf;
       }
-      return json(200, { ok: true, total, superStack, lowPriorityFire, byMarket, manifest: manifest || { runs: {} }, protectedIndex: pidx ? { complete: !!pidx.complete, builtAt: pidx.builtAt || null, updatedAt: pidx.updatedAt || null, stores: Object.fromEntries(Object.entries(pidx.stores || {}).map(([k, v]) => [k, { keyCount: v.keyCount || 0, indexed: Object.keys(v.entries || {}).length }])) } : null });
+      // Optional dedupe keys so the My Leads badges can add Marcus leads
+      // without counting a house that is also a local lead.
+      let lookupKeys;
+      if (String(qs.keys || '') === '1') {
+        const set = new Set();
+        for (const sh of shards) for (const l of sh.leads) for (const k of lib.recordLookupKeys(l)) set.add(k);
+        lookupKeys = [...set];
+      }
+      return json(200, { ok: true, total, superStack, lowPriorityFire, byMarket, lookupKeys, manifest: manifest || { runs: {} }, protectedIndex: pidx ? { complete: !!pidx.complete, builtAt: pidx.builtAt || null, updatedAt: pidx.updatedAt || null, stores: Object.fromEntries(Object.entries(pidx.stores || {}).map(([k, v]) => [k, { keyCount: v.keyCount || 0, indexed: Object.keys(v.entries || {}).length }])) } : null });
     }
 
     if (action === 'list') {
@@ -232,9 +259,7 @@ async function handleRequest(event, deps = {}) {
       let sealedMarkets = [];
 
       for (const mkId of targetMarkets) {
-        const marketKey = lib.MARKET_KEY_PREFIX + mkId;
-        const shard = await lib.readStoreJsonStrict(accStore, marketKey);
-        const arr = Array.isArray(shard) ? shard : shard && Array.isArray(shard.leads) ? shard.leads : [];
+        const arr = (await lib.loadMarketLeadsMerged(accStore, mkId)).marketLeads;
         let matchedLead = null;
         const kept = [];
         for (const l of arr) {
@@ -249,14 +274,15 @@ async function handleRequest(event, deps = {}) {
           }
         }
         if (matchedLead) {
-          await lib.writeStoreJson(accStore, marketKey, kept);
+          // Append-only tombstone: never rewrites the shared shard.
+          await lib.appendMarketDelta(accStore, mkId, { deletes: [{ id: String(matchedLead.id || ''), keys: lib.recordLookupKeys(matchedLead) }] });
         }
         // Always seal in marcus-seen:<mkId> if matched OR if this is the lead's declared market
         if (matchedLead || (mId && mkId === mId)) {
-          const seenKey = lib.SEEN_KEY_PREFIX + mkId;
-          const ledger = (await lib.readStoreJsonStrict(accStore, seenKey)) || { version: 1, updatedAt: nowIso, count: 0, keys: {} };
+          const ledger = (await lib.loadSeenLedgerMerged(accStore, mkId)) || { version: 1, updatedAt: nowIso, count: 0, keys: {} };
+          const before = JSON.parse(JSON.stringify(ledger));
           lib.registerInSeenLedger(ledger, matchedLead || body, nowIso, { deletedAt: nowIso });
-          await lib.writeStoreJson(accStore, seenKey, ledger);
+          await lib.appendSeenDelta(accStore, mkId, before, ledger);
           sealedMarkets.push(mkId);
         }
       }
@@ -302,13 +328,11 @@ async function handleRequest(event, deps = {}) {
       const mId = lib.resolveMarketId(body.market || '');
       const targets = mId ? [mId] : Object.keys(lib.MARKETS);
       for (const mk of targets) {
-        const key = lib.MARKET_KEY_PREFIX + mk;
-        const shard = await lib.readStoreJsonStrict(accStore, key);
-        const arr = Array.isArray(shard) ? shard : shard && Array.isArray(shard.leads) ? shard.leads : [];
+        const arr = (await lib.loadMarketLeadsMerged(accStore, mk)).marketLeads;
         const i = arr.findIndex((l) => l && String(l.id || '') === id);
         if (i === -1) continue;
         arr[i] = Object.assign({}, arr[i], patch, { updatedAt: new Date().toISOString() });
-        await lib.writeStoreJson(accStore, key, arr);
+        await lib.appendMarketDelta(accStore, mk, { patches: [{ id, fields: Object.assign({}, patch, { updatedAt: arr[i].updatedAt }) }] });
         return json(200, { ok: true, lead: Object.assign({}, arr[i], { dedupeKeys: lib.recordLookupKeys(arr[i]) }) });
       }
       return json(404, { ok: false, error: 'lead not found' });
@@ -324,7 +348,7 @@ async function handleRequest(event, deps = {}) {
       const nowMs = Date.now();
       const [{ marketLeads, existingLeads }, seenLedger, manual, contactsStore, convStore] = await Promise.all([
         lib.loadExistingAccLeadsStrict(accStore, mId),
-        lib.readStoreJsonStrict(accStore, lib.SEEN_KEY_PREFIX + mId),
+        lib.loadSeenLedgerMerged(accStore, mId),
         lib.readStoreJsonStrict(accStore, lib.MANUAL_LEADS_KEY),
         Promise.resolve(deps.contactsStore !== undefined ? deps.contactsStore : lib.openBlobStore(lib.CONTACTS_STORE, event)),
         Promise.resolve(deps.convStore !== undefined ? deps.convStore : lib.openBlobStore(lib.CONVERSATIONS_STORE, event)),
@@ -372,17 +396,30 @@ async function handleRequest(event, deps = {}) {
       }
       const contacts = lib.protectedRecordsFromIndex(idxRes.index);
       // Seed records are already acc_leads shaped; feed them through the same planner.
-      const asStacked = incoming.filter((l) => l && typeof l === 'object').map((l) => ({
-        marketId: mId, market: lib.MARKETS[mId].label, county: lib.MARKETS[mId].county,
-        street: l.address || l.street, city: l.city, state: l.state, zip: l.zip,
-        parcel: l.apn || l.parcel || '', owner: typeof l.owner === 'string' ? l.owner : '',
-        motivations: Array.isArray(l.distressLists) ? l.distressLists : [], sources: Array.isArray(l.marcusSources) ? l.marcusSources : [],
-        details: Array.isArray(l.notes) ? l.notes : [], recordDate: l.recordDate || '',
-      }));
-      const plan = lib.planAccLeadsStaging(asStacked, { existingLeads, contacts, seenLedger, nowMs });
+      const asStacked = incoming.map((l) => usableSeedEntry(l, mId)).filter(Boolean).map((n) => n.stacked);
+      const recover = body.recoverLostSeed === true;
+      let plannerSeen = seenLedger;
+      let recoverable = 0;
+      if (recover) {
+        // Recovery of seed leads lost to earlier lost updates. A seen entry
+        // marked deletedAt is a real deletion and stays gone. An entry with no
+        // deletedAt whose house is not stored now was lost, so it may be staged
+        // again. Protected contacts are still skipped by the planner first.
+        const present = new Set();
+        for (const l of existingLeads) for (const k of lib.recordLookupKeys(l)) present.add(k);
+        const keys = Object.assign({}, (seenLedger && seenLedger.keys) || {});
+        for (const [k, v] of Object.entries(keys)) {
+          if (v && v.deletedAt) continue;
+          if (present.has(k)) continue;
+          delete keys[k];
+          recoverable += 1;
+        }
+        plannerSeen = Object.assign({}, seenLedger || {}, { keys });
+      }
+      const plan = lib.planAccLeadsStaging(asStacked, { existingLeads, contacts, seenLedger: plannerSeen, nowMs });
       // Keep seed ids stable: reuse the seed record's id when provided and unused.
       const usedIds = new Set(marketLeads.map((l) => String(l.id || '')));
-      const byAddr = new Map(incoming.map((l) => [lib.addressKeyOf(l.address || l.street, l.city, l.zip, l.state), l]));
+      const byAddr = new Map(incoming.filter((l) => usableSeedEntry(l, mId)).map((l) => [lib.addressKeyOf(l.address || l.street, l.city, l.zip, l.state), l]));
       for (const c of plan.create) {
         const src = byAddr.get(lib.addressKeyOf(c.address, c.city, c.zip, c.state));
         if (src && src.id && !usedIds.has(String(src.id))) { c.id = String(src.id); usedIds.add(c.id); }
@@ -395,21 +432,84 @@ async function handleRequest(event, deps = {}) {
           const present = new Set(nextLeads.map((l) => String(l.id || '')));
           for (const m of plan.merge) if (!present.has(String(m.id))) { nextLeads.push(m.after); present.add(String(m.id)); }
           for (const c of plan.create) if (!present.has(String(c.id))) { nextLeads.push(c); present.add(String(c.id)); }
-          await lib.writeStoreJson(accStore, lib.MARKET_KEY_PREFIX + mId, nextLeads);
+          await lib.appendMarketDelta(accStore, mId, { upserts: plan.merge.map((m) => m.after).concat(plan.create) });
         }
-        await lib.writeStoreJson(accStore, lib.SEEN_KEY_PREFIX + mId, plan.seenLedger);
-        const manifest = (await lib.readStoreJsonStrict(accStore, lib.MANIFEST_KEY)) || { runs: {} };
-        manifest.seedImport = manifest.seedImport || {};
-        const prev = manifest.seedImport[mId] || { created: 0, merged: 0, chunks: 0 };
-        manifest.seedImport[mId] = { created: prev.created + plan.create.length, merged: prev.merged + plan.merge.length, chunks: prev.chunks + 1, lastChunk: body.chunk || null, totalChunks: body.totalChunks || null, updatedAt: new Date(nowMs).toISOString() };
-        await lib.writeStoreJson(accStore, lib.MANIFEST_KEY, manifest);
+        await lib.appendSeenDelta(accStore, mId, seenLedger, plan.seenLedger);
+        await lib.appendManifestEvent(accStore, { kind: 'seedImport', market: mId, created: plan.create.length, merged: plan.merge.length, chunk: body.chunk || null, totalChunks: body.totalChunks || null });
       }
       return json(200, {
         ok: true, dryRun, market: mId, chunk: body.chunk || null, received: incoming.length,
         created: plan.create.length, merged: plan.merge.length, unchanged: plan.unchanged,
-        skippedProtected: plan.skippedProtected, skippedPreviouslySeen: plan.skippedPreviouslySeen,
+        skippedProtected: plan.skippedProtected, skippedPreviouslySeen: plan.skippedPreviouslySeen, recoverLostSeed: recover, recoverableSeenKeys: recoverable,
         manualLeadsKnown: Array.isArray(manual) ? manual.length : 0,
       });
+    }
+
+    if (action === 'verify-seed') {
+      // Read-only check: which of these seed leads are stored now?
+      const mId = lib.resolveMarketId(body.market || '');
+      if (!mId) return json(400, { ok: false, error: 'valid market required' });
+      const incoming = Array.isArray(body.leads) ? body.leads : [];
+      if (incoming.length > 1000) return json(413, { ok: false, error: 'max 1000 leads per chunk' });
+      const [{ marketLeads, existingLeads }, seen, pidx] = await Promise.all([
+        lib.loadExistingAccLeadsStrict(accStore, mId),
+        lib.loadSeenLedgerMerged(accStore, mId),
+        lib.readStoreJsonStrict(accStore, lib.PROTECTED_INDEX_KEY),
+      ]);
+      const present = new Set();
+      for (const l of existingLeads) for (const k of lib.recordLookupKeys(l)) present.add(k);
+      const seenKeys = (seen && seen.keys) || {};
+      const contactByKey = new Map();
+      for (const c of lib.protectedRecordsFromIndex(pidx)) {
+        for (const k of lib.recordLookupKeys(c)) {
+          const prev = contactByKey.get(k);
+          if (!prev || (lib.protectedReason(c) && !lib.protectedReason(prev))) contactByKey.set(k, c);
+        }
+      }
+      // A collapsed duplicate may carry an extra key that was not copied onto
+      // the stored lead. Map such keys to a representative that is stored.
+      const aliases = new Map();
+      const context = Array.isArray(body.previousSeedKeys) ? body.previousSeedKeys : [];
+      for (const pair of context) {
+        if (Array.isArray(pair) && pair.length === 2 && typeof pair[0] === 'string' && typeof pair[1] === 'string') aliases.set(pair[0], pair[1]);
+      }
+      const seedKeys = new Set(aliases.keys());
+      let stored = 0;
+      let invalid = 0;
+      let duplicates = 0;
+      const missing = [];
+      const missingDeleted = [];
+      const missingProtected = [];
+      const newAliases = [];
+      for (const l of incoming) {
+        const n = usableSeedEntry(l, mId);
+        if (!n) { invalid += 1; continue; }
+        const candidate = n.record;
+        const ks = n.keys;
+        if (ks.some((k) => seedKeys.has(k))) duplicates += 1;
+        for (const k of ks) seedKeys.add(k);
+
+        let representative = ks.find((k) => present.has(k));
+        if (!representative) {
+          const aliasKey = ks.find((k) => aliases.has(k) && present.has(aliases.get(k)));
+          if (aliasKey) representative = aliases.get(aliasKey);
+        }
+        if (representative) {
+          stored += 1;
+          for (const k of ks) {
+            if (!present.has(k) && !aliases.has(k)) {
+              aliases.set(k, representative);
+              newAliases.push([k, representative]);
+            }
+          }
+          continue;
+        }
+        if (ks.some((k) => seenKeys[k] && seenKeys[k].deletedAt)) { missingDeleted.push(candidate.address); continue; }
+        const ck = ks.find((k) => contactByKey.has(k));
+        if (ck && lib.protectedReason(contactByKey.get(ck))) { missingProtected.push(candidate.address); continue; }
+        missing.push(candidate.address);
+      }
+      return json(200, { ok: true, market: mId, checked: incoming.length, stored, invalid, duplicates, missing: missing.length, missingDeleted: missingDeleted.length, missingProtected: missingProtected.length, missingSample: missing.slice(0, 10), marketStored: marketLeads.length, aliases: newAliases });
     }
 
     if (action === 'verify-run') {

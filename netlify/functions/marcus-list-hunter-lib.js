@@ -1288,13 +1288,13 @@ async function writeStoreJson(store, key, obj) {
 
 async function loadExistingAccLeadsStrict(accStore, marketId) {
   const marketKey = MARKET_KEY_PREFIX + marketId;
-  const [shard, manual, shared] = await Promise.all([
-    readStoreJsonStrict(accStore, marketKey),
+  const [mergedShard, manual, shared] = await Promise.all([
+    loadMarketLeadsMerged(accStore, marketId),
     readStoreJsonStrict(accStore, MANUAL_LEADS_KEY),
     readStoreJsonStrict(accStore, 'leads'),
   ]);
 
-  const marketLeads = Array.isArray(shard) ? shard : shard && Array.isArray(shard.leads) ? shard.leads : [];
+  const marketLeads = mergedShard.marketLeads;
   const manualLeads = Array.isArray(manual) ? manual : manual && Array.isArray(manual.leads) ? manual.leads : [];
   const sharedLeads = Array.isArray(shared) ? shared : shared && Array.isArray(shared.leads) ? shared.leads : [];
 
@@ -1472,6 +1472,157 @@ async function releaseProtectedIndexLock(accStore, owner) {
   if (cur && cur.owner === owner) await writeStoreJson(accStore, PROTECTED_INDEX_LOCK_KEY, { owner: null, releasedAt: Date.now() });
 }
 
+
+// ---------- Append-only Marcus storage (Dec 30, 2026 lost-update fix) ----------
+// Production Lambda-compat Blobs cannot use strong reads, so a read right
+// after another call's write can return the older copy. Read-modify-write of
+// one shared key (market shard, seen ledger, manifest) then loses the earlier
+// write. Instead every change is written to its own new key and readers merge
+// the base key with all delta keys. No writer ever rewrites another writer's key.
+const BATCH_PREFIX = 'marcus-batch:';
+const SEEN_DELTA_PREFIX = 'marcus-seen-delta:';
+const MANIFEST_EVENT_PREFIX = 'marcus-manifest-event:';
+
+function newDeltaId() {
+  return Date.now().toString(36).padStart(9, '0') + '-' + Math.random().toString(36).slice(2, 10);
+}
+
+async function listKeysWithPrefix(store, prefix) {
+  const keys = [];
+  let cursor;
+  do {
+    const opts = cursor ? { prefix, cursor } : { prefix };
+    const page = await store.list(opts);
+    if (!page || !Array.isArray(page.blobs)) throw new Error('Fail-closed: store list returned no blob list');
+    for (const b of page.blobs) {
+      const k = typeof b === 'string' ? b : b && b.key;
+      if (k && k.startsWith(prefix)) keys.push(k);
+    }
+    cursor = page.cursor || undefined;
+  } while (cursor);
+  return keys.sort();
+}
+
+async function readManyJson(store, keys) {
+  const out = new Array(keys.length);
+  let next = 0;
+  async function worker() {
+    while (next < keys.length) {
+      const i = next++;
+      out[i] = await readStoreJsonStrict(store, keys[i]);
+    }
+  }
+  const ws = [];
+  for (let w = 0; w < Math.min(20, Math.max(1, keys.length)); w += 1) ws.push(worker());
+  await Promise.all(ws);
+  return out;
+}
+
+function leadMatchesDelete(l, d) {
+  if (!l || !d) return false;
+  if (d.id && String(l.id || '') === String(d.id)) return true;
+  if (Array.isArray(d.keys) && d.keys.length) {
+    const ks = recordLookupKeys(l);
+    return ks.some((k) => d.keys.includes(k));
+  }
+  return false;
+}
+
+// Returns { marketLeads, deltaCount }.
+async function loadMarketLeadsMerged(accStore, marketId) {
+  const base = await readStoreJsonStrict(accStore, MARKET_KEY_PREFIX + marketId);
+  let leads = Array.isArray(base) ? base.slice() : base && Array.isArray(base.leads) ? base.leads.slice() : [];
+  const keys = await listKeysWithPrefix(accStore, BATCH_PREFIX + marketId + ':');
+  const deltas = await readManyJson(accStore, keys);
+  for (const d of deltas) {
+    if (!d || typeof d !== 'object') continue;
+    for (const del of Array.isArray(d.deletes) ? d.deletes : []) {
+      leads = leads.filter((l) => !leadMatchesDelete(l, del));
+    }
+    for (const u of Array.isArray(d.upserts) ? d.upserts : []) {
+      if (!u || typeof u !== 'object') continue;
+      const id = String(u.id || '');
+      const i = id ? leads.findIndex((l) => l && String(l.id || '') === id) : -1;
+      if (i >= 0) leads[i] = u;
+      else leads.push(u);
+    }
+    for (const p of Array.isArray(d.patches) ? d.patches : []) {
+      if (!p || !p.id) continue;
+      const i = leads.findIndex((l) => l && String(l.id || '') === String(p.id));
+      if (i >= 0) leads[i] = Object.assign({}, leads[i], p.fields || {});
+    }
+  }
+  return { marketLeads: leads, deltaCount: keys.length };
+}
+
+async function appendMarketDelta(accStore, marketId, delta) {
+  const key = BATCH_PREFIX + marketId + ':' + newDeltaId();
+  await writeStoreJson(accStore, key, Object.assign({ v: 1, at: new Date().toISOString() }, delta));
+  return key;
+}
+
+async function loadSeenLedgerMerged(accStore, marketId) {
+  const base = await readStoreJsonStrict(accStore, SEEN_KEY_PREFIX + marketId);
+  const ledger = base && typeof base === 'object' ? JSON.parse(JSON.stringify(base)) : null;
+  const keys = await listKeysWithPrefix(accStore, SEEN_DELTA_PREFIX + marketId + ':');
+  if (!keys.length) return ledger;
+  const out = ledger || { version: 1, keys: {} };
+  out.keys = out.keys && typeof out.keys === 'object' ? out.keys : {};
+  const deltas = await readManyJson(accStore, keys);
+  for (const d of deltas) {
+    if (!d || !d.keys) continue;
+    for (const [k, v] of Object.entries(d.keys)) {
+      const prev = out.keys[k];
+      // A deletion mark is never cleared by a later non-deletion entry.
+      out.keys[k] = prev ? Object.assign({}, prev, v, prev.deletedAt && !v.deletedAt ? { deletedAt: prev.deletedAt } : {}) : v;
+    }
+  }
+  out.count = Object.keys(out.keys).length;
+  return out;
+}
+
+async function appendSeenDelta(accStore, marketId, before, after) {
+  const prevKeys = (before && before.keys) || {};
+  const changed = {};
+  for (const [k, v] of Object.entries((after && after.keys) || {})) {
+    if (JSON.stringify(prevKeys[k]) !== JSON.stringify(v)) changed[k] = v;
+  }
+  if (!Object.keys(changed).length) return null;
+  const key = SEEN_DELTA_PREFIX + marketId + ':' + newDeltaId();
+  await writeStoreJson(accStore, key, { v: 1, at: new Date().toISOString(), keys: changed });
+  return key;
+}
+
+async function appendManifestEvent(accStore, event) {
+  const key = MANIFEST_EVENT_PREFIX + newDeltaId();
+  await writeStoreJson(accStore, key, Object.assign({ v: 1, at: new Date().toISOString() }, event));
+  return key;
+}
+
+async function loadManifestMerged(accStore) {
+  const base = await readStoreJsonStrict(accStore, MANIFEST_KEY);
+  const manifest = base && typeof base === 'object' ? JSON.parse(JSON.stringify(base)) : { runs: {} };
+  manifest.runs = manifest.runs || {};
+  const keys = await listKeysWithPrefix(accStore, MANIFEST_EVENT_PREFIX);
+  const events = await readManyJson(accStore, keys);
+  for (const e of events) {
+    if (!e) continue;
+    if (e.kind === 'seedImport') {
+      manifest.seedImport = manifest.seedImport || {};
+      const prev = manifest.seedImport[e.market] || { created: 0, merged: 0, chunks: 0 };
+      manifest.seedImport[e.market] = { created: prev.created + (e.created || 0), merged: prev.merged + (e.merged || 0), chunks: prev.chunks + 1, lastChunk: e.chunk || null, totalChunks: e.totalChunks || null, updatedAt: e.at };
+    } else if (e.kind === 'run' && e.sourceId) {
+      manifest.runs[e.sourceId] = e.entry;
+      if (e.entry && e.entry.ok === false) {
+        manifest.failures = Array.isArray(manifest.failures) ? manifest.failures : [];
+        manifest.failures.push(Object.assign({ sourceId: e.sourceId }, e.entry));
+        manifest.failures = manifest.failures.slice(-50);
+      }
+    }
+  }
+  return manifest;
+}
+
 // Flatten the index into pseudo-records the planner understands.
 function protectedRecordsFromIndex(idx) {
   const out = [];
@@ -1490,15 +1641,8 @@ function protectedRecordsFromIndex(idx) {
 
 async function recordRunStatus(accStore, sourceId, entry) {
   try {
-    const manifest = (await readStoreJsonStrict(accStore, MANIFEST_KEY)) || { runs: {} };
-    manifest.runs = manifest.runs || {};
-    manifest.runs[sourceId] = Object.assign({}, manifest.runs[sourceId] || {}, entry);
-    if (entry.ok === false) {
-      manifest.failures = Array.isArray(manifest.failures) ? manifest.failures : [];
-      manifest.failures.push(Object.assign({ sourceId }, entry));
-      manifest.failures = manifest.failures.slice(-50);
-    }
-    await writeStoreJson(accStore, MANIFEST_KEY, manifest);
+    // Append-only: never rewrite the shared manifest key.
+    await appendManifestEvent(accStore, { kind: 'run', sourceId, entry });
   } catch (e) { /* status recording must never mask the original error */ }
 }
 
@@ -1534,7 +1678,7 @@ async function runSource(sourceId, opts = {}) {
     try {
       const [{ marketLeads, existingLeads, marketKey }, seenLedger] = await Promise.all([
         loadExistingAccLeadsStrict(accStore, src.market),
-        readStoreJsonStrict(accStore, SEEN_KEY_PREFIX + src.market),
+        loadSeenLedgerMerged(accStore, src.market),
       ]);
       indexInfo = await refreshProtectedIndex(
         accStore,
@@ -1559,11 +1703,11 @@ async function runSource(sourceId, opts = {}) {
         for (const c of plan.create) {
           if (!presentIds.has(String(c.id))) { nextLeads.push(c); presentIds.add(String(c.id)); }
         }
-        await writeStoreJson(accStore, marketKey, nextLeads);
+        await appendMarketDelta(accStore, src.market, { upserts: plan.merge.map((m) => m.after).concat(plan.create) });
         wroteLiveData = true;
       }
       if (live && (plan.create.length > 0 || plan.merge.length > 0 || (!seenLedger && Object.keys(plan.seenLedger.keys).length > 0))) {
-        await writeStoreJson(accStore, SEEN_KEY_PREFIX + src.market, plan.seenLedger);
+        await appendSeenDelta(accStore, src.market, seenLedger, plan.seenLedger);
         wroteLiveData = true;
       }
       if (live) {
@@ -1714,6 +1858,13 @@ module.exports = {
   MARKET_KEY_PREFIX,
   MANUAL_LEADS_KEY,
   MANIFEST_KEY,
+  BATCH_PREFIX,
+  loadMarketLeadsMerged,
+  appendMarketDelta,
+  loadSeenLedgerMerged,
+  appendSeenDelta,
+  appendManifestEvent,
+  loadManifestMerged,
   SOURCE_TAG,
   STAGED_STATUS,
   MARKETS,

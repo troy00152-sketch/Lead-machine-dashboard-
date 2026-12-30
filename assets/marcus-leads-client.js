@@ -145,6 +145,45 @@
 
   // Merge local browser leads with the current server page; no duplicates by
   // id or by ANY shared normalized key (address+zip, address+city+state, parcel).
+  var badge = { loaded: false, total: 0, keys: new Set() };
+  async function loadBadgeCounts() {
+    var f = getFetch();
+    if (!f) return badge;
+    try {
+      var res = await f(API + '?action=summary&keys=1', { credentials: 'same-origin' });
+      var data = res ? await parseJson(res) : null;
+      if (res && res.ok && data && data.ok) {
+        badge.total = Number(data.total) || 0;
+        badge.keys = new Set(Array.isArray(data.lookupKeys) ? data.lookupKeys : []);
+        badge.loaded = true;
+      }
+    } catch (e) { /* keep last known counts */ }
+    return badge;
+  }
+  // Local visible leads + stored Marcus leads, counting a house once.
+  function combinedLeadCount(localLeads) {
+    var local = (Array.isArray(localLeads) ? localLeads : []).filter(function (l) { return l && typeof l === 'object'; });
+    var extra = 0;
+    if (badge.loaded) {
+      var localKeys = new Set();
+      local.forEach(function (l) { dedupeKeys(l).forEach(function (k) { localKeys.add(k); }); });
+      // badge.total counts Marcus leads; subtract those already present locally.
+      var overlap = 0;
+      var counted = new Set();
+      // We only have Marcus keys, not per-lead grouping; count overlap by
+      // local leads that share any key with a stored Marcus lead.
+      local.forEach(function (l) {
+        if (isMarcus(l)) return;
+        var ks = dedupeKeys(l);
+        if (ks.some(function (k) { return badge.keys.has(k); })) overlap += 1;
+      });
+      void counted; void localKeys;
+      extra = Math.max(0, badge.total - overlap);
+    }
+    var localNonMarcus = local.filter(function (l) { return !isMarcus(l); }).length;
+    return localNonMarcus + extra;
+  }
+
   function mergeForRender(localLeads) {
     var out = [];
     var seenIds = new Set();
@@ -296,7 +335,7 @@
 
   return {
     API: API, setFetch: setFetch, resetState: resetState, getState: getState, loadPage: loadPage,
-    mergeForRender: mergeForRender, findById: findById, isMarcus: isMarcus, dedupeKeys: dedupeKeys, signals: signals,
+    mergeForRender: mergeForRender, loadBadgeCounts: loadBadgeCounts, combinedLeadCount: combinedLeadCount, findById: findById, isMarcus: isMarcus, dedupeKeys: dedupeKeys, signals: signals,
     deleteLead: deleteLead, updateLead: updateLead, syncExisting: syncExisting, scheduleSync: scheduleSync,
     onFilterChange: onFilterChange, renderPager: renderPager,
   };

@@ -247,7 +247,7 @@ test('5. Fail-closed: Blobs read failure NEVER treated as empty and NEVER overwr
   );
   assert.deepStrictEqual(failingAccStore.data.get('market:birmingham'), existingShard, 'failed read must never overwrite the shard');
   assert.ok(!failingAccStore.data.has('marcus-seen:birmingham'), 'failed read must not write the seen ledger');
-  const failManifest = failingAccStore.data.get('marcus-manifest');
+  const failManifest = (await require('../netlify/functions/marcus-list-hunter-lib').loadManifestMerged(failingAccStore));
   assert.ok(failManifest && failManifest.runs['bham-burned'].ok === false, 'failure must be recorded in marcus-manifest');
 
   // Case B: cc-conversations list fails -> must throw, 0 writes
@@ -258,7 +258,7 @@ test('5. Fail-closed: Blobs read failure NEVER treated as empty and NEVER overwr
   );
   assert.deepStrictEqual(safeAccStore.data.get('market:birmingham'), existingShard, 'failed conversations scan must never overwrite the shard');
   assert.ok(!safeAccStore.data.has('marcus-seen:birmingham'));
-  const convManifest = safeAccStore.data.get('marcus-manifest');
+  const convManifest = (await require('../netlify/functions/marcus-list-hunter-lib').loadManifestMerged(safeAccStore));
   assert.ok(convManifest && convManifest.runs['bham-burned'].ok === false, 'scan failure recorded in marcus-manifest');
 });
 
@@ -369,7 +369,12 @@ test('10. sync-existing union-merges and skips empty syncs (second/empty browser
 
   // Client slims and skips empty syncs without calling the server
   let calls = 0;
-  client.setFetch
+  client.setFetch(async () => { calls += 1; return { ok: true, status: 200, async json() { return { ok: true }; } }; });
+  const e = await client.syncExisting([]);
+  assert.strictEqual(e.skipped, true);
+  assert.strictEqual(calls, 0);
+});
+
 test('17. Regression Dec 30 503: dry-run import-seed saves protected-index progress and repeated calls finish', async () => {
   const contacts = {};
   for (let i = 0; i < 120; i += 1) contacts['c' + i] = { address1: (1000 + i) + ' Slow St', city: 'INDIANAPOLIS', state: 'IN', postalCode: '46201' };
@@ -509,10 +514,104 @@ test('22. Incomplete index triggers background builder once; while it runs impor
   assert.strictEqual(calls.length, 1, 'no second trigger while running');
 });
 
-(async () => { calls += 1; return { ok: true, status: 200, async json() { return { ok: true }; } }; });
-  const e = await client.syncExisting([]);
-  assert.strictEqual(e.skipped, true);
-  assert.strictEqual(calls, 0);
+
+function makeEventualStore(initial = {}) {
+  // Eventual consistency model: a reader sees the state as of lag writes ago
+  // unless it asks for strong consistency, which production Lambda-compat throws on.
+  const versions = [new Map(Object.entries(initial).map(([k, v]) => [k, JSON.parse(JSON.stringify(v))]))];
+  const lag = 2;
+  const snap = () => versions[Math.max(0, versions.length - 1 - lag)];
+  const cur = () => versions[versions.length - 1];
+  return {
+    versions,
+    current: cur,
+    async get(key, o) {
+      if (o && o.consistency === 'strong') throw new Error('Netlify Blobs has failed to perform a read using strong consistency');
+      const m = snap();
+      if (!m.has(key)) return null;
+      const v = m.get(key);
+      return o && o.type === 'json' ? JSON.parse(JSON.stringify(v)) : JSON.stringify(v);
+    },
+    async setJSON(key, val) { const n = new Map(cur()); n.set(key, JSON.parse(JSON.stringify(val))); versions.push(n); },
+    async set(key, val) { const n = new Map(cur()); n.set(key, typeof val === 'string' ? JSON.parse(val) : val); versions.push(n); },
+    async list(o) {
+      const m = snap();
+      const prefix = (o && o.prefix) || '';
+      return { blobs: [...m.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key })) };
+    },
+  };
+}
+function seedLead(i) { return { id: 'seed_' + i, address: (100 + i) + ' Lost St', city: 'Indianapolis', state: 'IN', zip: '46201', distressLists: ['Code Violations'] }; }
+
+test('23. Eventual consistency: back-to-back import chunks, delete and manifest lose nothing', async () => {
+  const lib = require('../netlify/functions/marcus-list-hunter-lib');
+  const accStore = makeEventualStore({});
+  const deps = { accStore, contactsStore: makeMemStore({}), convStore: makeMemStore({}), requireFull: () => ({ ok: true }) };
+  const chunk = (a, b) => Array.from({ length: b - a }, (_, i) => seedLead(a + i));
+  for (let c = 0; c < 6; c += 1) {
+    const r = await api.handleRequest({ httpMethod: 'POST', headers: {}, body: JSON.stringify({ action: 'import-seed', market: 'indianapolis', leads: chunk(c * 10, c * 10 + 10), chunk: c + 1, totalChunks: 6 }) }, deps);
+    assert.strictEqual(r.statusCode, 200, r.body);
+  }
+  for (let i = 0; i < 3; i += 1) await accStore.setJSON('noop', i);
+  const merged = await lib.loadMarketLeadsMerged(accStore, 'indianapolis');
+  assert.strictEqual(merged.marketLeads.length, 60, 'all 6 chunks stored');
+  const man = await lib.loadManifestMerged(accStore);
+  assert.strictEqual(man.seedImport.indianapolis.chunks, 6, 'manifest counted every chunk');
+  assert.strictEqual(man.seedImport.indianapolis.created, 60);
+  const seen = await lib.loadSeenLedgerMerged(accStore, 'indianapolis');
+  assert.ok(Object.keys(seen.keys).length >= 60, 'seen ledger kept every chunk');
+  const victim = merged.marketLeads[0];
+  const d = await api.handleRequest({ httpMethod: 'POST', headers: {}, body: JSON.stringify({ action: 'delete', id: victim.id, market: 'indianapolis' }) }, deps);
+  assert.strictEqual(JSON.parse(d.body).removed, 1);
+  const r7 = await api.handleRequest({ httpMethod: 'POST', headers: {}, body: JSON.stringify({ action: 'import-seed', market: 'indianapolis', leads: chunk(60, 70), chunk: 7, totalChunks: 7 }) }, deps);
+  assert.strictEqual(r7.statusCode, 200);
+  for (let i = 0; i < 3; i += 1) await accStore.setJSON('noop', 10 + i);
+  const after = await lib.loadMarketLeadsMerged(accStore, 'indianapolis');
+  assert.strictEqual(after.marketLeads.length, 69);
+  assert.ok(!after.marketLeads.some((l) => l.id === victim.id), 'deleted lead stays deleted');
+  const base = makeEventualStore({ 'market:greenville': [{ id: 'old1', address: '1 Old St', city: 'Greenville', state: 'NC', zip: '27834' }] });
+  await lib.appendMarketDelta(base, 'greenville', { upserts: [{ id: 'new1', address: '2 New St', city: 'Greenville', state: 'NC', zip: '27834' }] });
+  for (let i = 0; i < 3; i += 1) await base.setJSON('noop', i);
+  assert.strictEqual((await lib.loadMarketLeadsMerged(base, 'greenville')).marketLeads.length, 2);
+});
+
+test('24. Recovery restores lost seed leads, keeps deleted leads gone, skips protected; verify-seed reports mismatch', async () => {
+  const lib = require('../netlify/functions/marcus-list-hunter-lib');
+  const leads = Array.from({ length: 6 }, (_, i) => seedLead(i));
+  const mk = (l) => lib.buildAccLeadRecord({ marketId: 'indianapolis', market: 'Indianapolis', street: l.address, city: l.city, state: l.state, zip: l.zip, motivations: l.distressLists });
+  const stored = leads.slice(0, 3).map(mk);
+  const seen = { version: 1, keys: {} };
+  leads.forEach((l, i) => lib.registerInSeenLedger(seen, mk(l), new Date().toISOString(), i === 4 ? { deletedAt: new Date().toISOString() } : {}));
+  const contactsStore = makeMemStore({ p1: { address1: leads[5].address, city: 'Indianapolis', state: 'IN', postalCode: '46201', dnd: true } });
+  const accStore = makeMemStore({ 'market:indianapolis': stored, 'marcus-seen:indianapolis': seen });
+  const deps = { accStore, contactsStore, convStore: makeMemStore({}), requireFull: () => ({ ok: true }) };
+  const v0 = JSON.parse((await api.handleRequest({ httpMethod: 'POST', headers: {}, body: JSON.stringify({ action: 'verify-seed', market: 'indianapolis', leads }) }, deps)).body);
+  assert.strictEqual(v0.stored, 3, JSON.stringify(v0));
+  assert.strictEqual(v0.missingDeleted, 1, JSON.stringify(v0));
+  assert.strictEqual(v0.missing, 2, JSON.stringify(v0));
+  await api.handleRequest({ httpMethod: 'POST', headers: {}, body: JSON.stringify({ action: 'import-seed', market: 'indianapolis', leads }) }, deps);
+  assert.strictEqual((await lib.loadMarketLeadsMerged(accStore, 'indianapolis')).marketLeads.length, 3, 'plain rerun does not restore');
+  const rr = JSON.parse((await api.handleRequest({ httpMethod: 'POST', headers: {}, body: JSON.stringify({ action: 'import-seed', market: 'indianapolis', leads, recoverLostSeed: true }) }, deps)).body);
+  assert.strictEqual(rr.created, 1, JSON.stringify(rr));
+  const now = (await lib.loadMarketLeadsMerged(accStore, 'indianapolis')).marketLeads;
+  assert.strictEqual(now.length, 4);
+  assert.ok(now.some((l) => l.address === leads[3].address), 'lost lead restored');
+  assert.ok(!now.some((l) => l.address === leads[4].address), 'deleted lead stays gone');
+  assert.ok(!now.some((l) => l.address === leads[5].address), 'protected contact skipped');
+});
+
+test('25. My Leads badges count local + Marcus staged leads once, independent of filters', async () => {
+  const client = require('../assets/marcus-leads-client.js');
+  client.resetState();
+  client.setFetch(async (url) => {
+    if (String(url).includes('action=summary')) return { ok: true, status: 200, async json() { return { ok: true, total: 8909, lookupKeys: [] }; } };
+    return { ok: true, status: 200, async json() { return { ok: true, leads: [], total: 5, page: 1, totalPages: 1 }; } };
+  });
+  await client.loadBadgeCounts();
+  const local = [{ id: 'a', address: '1 Local St', city: 'Indianapolis', state: 'IN', zip: '46201' }];
+  assert.strictEqual(client.combinedLeadCount(local), 8910);
+  await client.loadPage({ page: 1, status: 'Contacted' });
+  assert.strictEqual(client.combinedLeadCount(local), 8910, 'filter does not change badge');
 });
 
 test('11. One normalization on both sides: client keys equal server keys; format variants dedupe in My Leads merge', () => {
@@ -546,7 +645,7 @@ test('12. Seed import is chunked + idempotent; verify-run dry-run reads real sto
     created += r.created;
   }
   assert.strictEqual(created, bham.length - 1, 'DND contact in cc-enrollments must not be seeded');
-  assert.strictEqual(accStore.data.get('market:birmingham').length, bham.length - 1);
+  assert.strictEqual((await require('../netlify/functions/marcus-list-hunter-lib').loadMarketLeadsMerged(accStore, 'birmingham')).marketLeads.length, bham.length - 1);
   // Re-import: idempotent
   let created2 = 0; let merged2 = 0;
   for (let i = 0; i < bham.length; i += 500) {
@@ -555,7 +654,7 @@ test('12. Seed import is chunked + idempotent; verify-run dry-run reads real sto
   }
   assert.strictEqual(created2, 0);
   assert.strictEqual(merged2, 0);
-  assert.strictEqual(accStore.data.get('market:birmingham').length, bham.length - 1);
+  assert.strictEqual((await require('../netlify/functions/marcus-list-hunter-lib').loadMarketLeadsMerged(accStore, 'birmingham')).marketLeads.length, bham.length - 1);
   assert.strictEqual(contactsStore.writes, 0);
 
   // verify-run dry-run against real stores: no lead writes
@@ -563,14 +662,14 @@ test('12. Seed import is chunked + idempotent; verify-run dry-run reads real sto
     if (url.includes('returnCountOnly=true')) return { count: 1 };
     return { features: [{ attributes: { CaseNo: 'C9', ParcelID: 'P9', Address: '77 Verify Ln 35203', Burned_Percentage: 10, CaseStatus: 'OPEN' } }] };
   } });
-  const before = JSON.stringify(accStore.data.get('market:birmingham'));
+  const before = JSON.stringify((await require('../netlify/functions/marcus-list-hunter-lib').loadMarketLeadsMerged(accStore, 'birmingham')).marketLeads);
   const wBefore = accStore.writes;
   const vr = await api.handleRequest({ httpMethod: 'POST', body: JSON.stringify({ action: 'verify-run', sourceId: 'bham-burned', mode: 'dry-run' }) }, Object.assign({}, deps, { fetchFn: mockFetch }));
   const vb = JSON.parse(vr.body);
   assert.strictEqual(vr.statusCode, 200, vr.body);
   assert.strictEqual(vb.readRealStores, true);
   assert.strictEqual(vb.wroteLiveData, false);
-  assert.strictEqual(JSON.stringify(accStore.data.get('market:birmingham')), before);
+  assert.strictEqual(JSON.stringify((await require('../netlify/functions/marcus-list-hunter-lib').loadMarketLeadsMerged(accStore, 'birmingham')).marketLeads), before);
   assert.strictEqual(accStore.writes, wBefore, 'dry-run verify writes nothing');
   // live refused while flag off
   const lv = await api.handleRequest({ httpMethod: 'POST', body: JSON.stringify({ action: 'verify-run', sourceId: 'bham-burned', mode: 'live' }) }, Object.assign({}, deps, { fetchFn: mockFetch }));
@@ -597,7 +696,7 @@ test('13. Protected index: incremental by etag, incomplete index fails closed wi
   // Budget already exhausted for scanning -> incomplete -> fail closed
   await assert.rejects(() => lib.runSource('bham-burned', { live: true, accStore, contactsStore, convStore, fetchFn: mockFetch, deadlineMs: 1 }), /protected-contact index incomplete/);
   assert.ok(!accStore.data.has('market:birmingham'), 'no leads written while index incomplete');
-  assert.strictEqual(accStore.data.get('marcus-manifest').runs['bham-burned'].ok, false);
+  assert.strictEqual((await require('../netlify/functions/marcus-list-hunter-lib').loadManifestMerged(accStore)).runs['bham-burned'].ok, false);
   // Next run with full budget completes the index and stages
   const r2 = await lib.runSource('bham-burned', { live: true, accStore, contactsStore, convStore, fetchFn: mockFetch });
   assert.strictEqual(r2.protectedIndex.complete, true);
@@ -628,7 +727,7 @@ test('15. update action persists status/notes for Marcus leads (server-side)', a
   const accStore = makeMemStore({ 'market:greenville': [rec] });
   const r = await api.handleRequest({ httpMethod: 'POST', body: JSON.stringify({ action: 'update', id: rec.id, market: 'Greenville', fields: { status: 'Contacted', propNotes: 'called', phones: ['x'] } }) }, { requireFull: () => ({ ok: true }), accStore });
   assert.strictEqual(r.statusCode, 200);
-  const saved = accStore.data.get('market:greenville')[0];
+  const saved = (await require('../netlify/functions/marcus-list-hunter-lib').loadMarketLeadsMerged(accStore, 'greenville')).marketLeads[0];
   assert.strictEqual(saved.status, 'Contacted');
   assert.strictEqual(saved.propNotes, 'called');
   assert.deepStrictEqual(saved.phones, [], 'phones cannot be set through update');
