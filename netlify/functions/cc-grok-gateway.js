@@ -12,6 +12,7 @@ exports.handler=async(event)=>{
  if(!auth.ok)return{statusCode:401,body:JSON.stringify({error:auth.error})};
  if(!rateOk(auth.identity,now))return{statusCode:429,body:JSON.stringify({error:'rate limited'})};
  let body={};try{body=JSON.parse(event.body||'{}');}catch(e){return{statusCode:400,body:JSON.stringify({error:'bad json'})};}
+ if(body.tool==='handoff_ping'){const st=require('@netlify/blobs').getStore('cc-allister-inbox');const {blobs}=await st.list();let latest=null;for(const b of blobs){const r=await st.get(b.key,{type:'json'});if(r&&(!latest||r.createdAt>latest.createdAt))latest={id:r.id,createdAt:r.createdAt,status:r.status};}return{statusCode:200,body:JSON.stringify({count:blobs.length,latest})};}
  const store=()=>require('@netlify/blobs').getStore('cc-allister-inbox');
  // Allister-only inbox tools (separate token, never Grok's)
  if(body.tool==='inbox_list'||body.tool==='inbox_update'){
