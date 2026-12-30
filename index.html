@@ -41,7 +41,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-30.p0-20-live-fix';
+window.CC_BUILD_STAMP = '2026-12-30.dec30-crosshouse-clear';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -7483,7 +7483,12 @@ let compPriorScreenByAddr = {}; /* Dec27 gates patch */
 function compPayloadMatchesAddr(d, addr){
   if(!d || !addr) return false;
   const sa = d.subject && d.subject.address;
-  if(!sa) return true;
+  /* Dec30 daily: identity unproven = no match. A payload without a
+     subject address was treated as matching ANY house, so a prior
+     house Screen could be cached/restored under the next house
+     (live Dec30: Birmingham transiently showed 2224 $110,900,
+     Greenville showed Birmingham $74,323 during loading). */
+  if(!sa) return false;
   return (typeof compAddrSameHouse === 'function') ? compAddrSameHouse(sa, addr) : String(sa).trim().toLowerCase() === String(addr).trim().toLowerCase();
 }
 function compScreenCacheKey(addr){ return 'ccScreenCacheV2:p0-15:' + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,'-'); }
@@ -13798,7 +13803,13 @@ async function loadCompsForAddressInner(retryAttempt){
   const loadSeq = (typeof compPanelSeq !== 'undefined') ? ++compPanelSeq : null;
   if(typeof geminiPanelSeq !== 'undefined') geminiPanelSeq++; /* previous house Gemini dies too */
   function loadStale(){ return typeof compPanelStale === 'function' && compPanelStale(loadSeq, addr); }
-  if(compLoadedAddr && !(typeof compAddrSameHouse === 'function' && compAddrSameHouse(compLoadedAddr, addr))){
+  if(((compLoadedAddr && !(typeof compAddrSameHouse === 'function' && compAddrSameHouse(compLoadedAddr, addr)))
+      /* Dec30 daily: prior load withheld/failed leaves compLoadedAddr
+         blank while compScreenPayload still holds the PREVIOUS house;
+         that payload rendered transiently under the next house during
+         loading. Clear on payload-address mismatch too, every search. */
+      || (typeof compScreenPayloadAddr !== 'undefined' && compScreenPayloadAddr
+          && !(typeof compAddrSameHouse === 'function' && compAddrSameHouse(compScreenPayloadAddr, addr))))){
     /* Different house than the one on screen: clear its legal/APN/
        numbers now, not when this load lands. Same-address re-runs keep
        the panel (and the ARV headline field) untouched. */

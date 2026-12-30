@@ -568,7 +568,10 @@ async function handle(req: Request, context: any) {
     url.pathname === "/.netlify/functions/cc-sam-number-import" ||
     // Grok gateway (Dec 29, 2026): verifies GROK_GATEWAY_TOKEN
     // in-function, fail-closed when unset. Read/proposal only.
-    url.pathname === "/.netlify/functions/cc-grok-gateway"
+    url.pathname === "/.netlify/functions/cc-grok-gateway" ||
+    // Marcus leads API (Dec 30, 2026): full session OR Allister inbox
+    // token for import-seed/summary/verify-run, enforced in-function.
+    url.pathname === "/.netlify/functions/cc-marcus-leads-api"
   ) {
     const res = await context.next();
     res.headers.set("x-robots-tag", "noindex, nofollow");
