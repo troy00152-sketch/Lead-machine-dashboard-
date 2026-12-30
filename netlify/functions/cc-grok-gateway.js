@@ -12,7 +12,9 @@ exports.handler=async(event)=>{
  let body={};try{body=JSON.parse(event.body||'{}');}catch(e){return{statusCode:400,body:JSON.stringify({error:'bad json'})};}
  const cls=lib.toolClass(body.tool);
  if(!cls)return{statusCode:400,body:JSON.stringify({error:'tool not allowed',tool:body.tool||null})};
- const audit={ts:new Date(now).toISOString(),identity:auth.identity,tool:body.tool,class:cls,source:'grok-gateway'};
+ const AGENTS=['comps-auditor','buyer-quality','market-intel','system-health','duplicate-cleaner'];
+ const agent=AGENTS.includes(body.agent)?body.agent:'grok-main';
+ const audit={ts:new Date(now).toISOString(),identity:auth.identity,agent,tool:body.tool,class:cls,source:'grok-gateway'};
  if(cls==='prepare'){
    const rec=lib.makeApprovalRequest(body.operation||{},now);
    return{statusCode:200,body:JSON.stringify({audit,approvalRequest:rec,note:'Proposal only. No production change executed. Troy approval required.'})};
