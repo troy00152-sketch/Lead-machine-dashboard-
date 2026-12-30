@@ -8,9 +8,6 @@ exports.handler=async(event)=>{
  const {connectLambda}=require('@netlify/blobs');
  connectLambda(event);
  const now=Date.now();
- const auth=lib.authGrok(event.headers&&(event.headers.authorization||event.headers.Authorization),process.env);
- if(!auth.ok)return{statusCode:401,body:JSON.stringify({error:auth.error})};
- if(!rateOk(auth.identity,now))return{statusCode:429,body:JSON.stringify({error:'rate limited'})};
  let body={};try{body=JSON.parse(event.body||'{}');}catch(e){return{statusCode:400,body:JSON.stringify({error:'bad json'})};}
  if(body.tool==='handoff_ping'){const st=require('@netlify/blobs').getStore('cc-allister-inbox');const {blobs}=await st.list();let latest=null;for(const b of blobs){const r=await st.get(b.key,{type:'json'});if(r&&(!latest||r.createdAt>latest.createdAt))latest={id:r.id,createdAt:r.createdAt,status:r.status};}return{statusCode:200,body:JSON.stringify({count:blobs.length,latest})};}
  const store=()=>require('@netlify/blobs').getStore('cc-allister-inbox');
@@ -19,12 +16,15 @@ exports.handler=async(event)=>{
    const tok=process.env.ALLISTER_INBOX_TOKEN||'';const given=String((event.headers&&(event.headers.authorization||event.headers.Authorization))||'').replace(/^Bearer\s+/i,'');
    if(!tok||given!==tok)return{statusCode:401,body:JSON.stringify({error:'unauthorized'})};
    const st=store();
-   if(body.tool==='inbox_list'){const {blobs}=await st.list();const items=[];for(const b of blobs){const r=await st.get(b.key,{type:'json'});if(r)items.push({id:r.id,title:r.title,status:r.status,createdAt:r.createdAt,base_commit:r.base_commit,files_changed:r.files_changed});}return{statusCode:200,body:JSON.stringify({items})};}
+   if(body.tool==='inbox_list'){const {blobs}=await st.list();const items=[];for(const b of blobs){const r=await st.get(b.key,{type:'json'});if(r)items.push(r);}return{statusCode:200,body:JSON.stringify({items})};}
    const rec=await st.get(body.id,{type:'json'});if(!rec)return{statusCode:404,body:JSON.stringify({error:'not found'})};
    rec.status=body.status||rec.status;rec.note=body.note||rec.note;rec.commit=body.commit||rec.commit;rec.deployId=body.deployId||rec.deployId;rec.publishedAt=body.publishedAt||rec.publishedAt;
    rec.log=rec.log||[];rec.log.push({ts:new Date(now).toISOString(),identity:'allister',status:rec.status,note:body.note||''});
    await st.setJSON(body.id,rec);return{statusCode:200,body:JSON.stringify({id:rec.id,status:rec.status})};
  }
+ const auth=lib.authGrok(event.headers&&(event.headers.authorization||event.headers.Authorization),process.env);
+ if(!auth.ok)return{statusCode:401,body:JSON.stringify({error:auth.error})};
+ if(!rateOk(auth.identity,now))return{statusCode:429,body:JSON.stringify({error:'rate limited'})};
  const cls=lib.toolClass(body.tool);
  if(!cls)return{statusCode:400,body:JSON.stringify({error:'tool not allowed',tool:body.tool||null})};
  const AGENTS=['comps-auditor','buyer-quality','market-intel','system-health','duplicate-cleaner'];
