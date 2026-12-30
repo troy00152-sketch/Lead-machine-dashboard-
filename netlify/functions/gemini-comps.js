@@ -1429,7 +1429,10 @@ function cachePayloadValid(v) {
   if (amts.length && +v.arv < 0.5 * medianNum(amts)) return false;
   if ((v.best3 || []).some(a => a.adjustedAmount != null && +a.amount > 0 &&
       !(a.adjustedAmount >= 0.5 * a.amount && a.adjustedAmount <= 1.5 * a.amount))) return false;
-  if (!payloadAnchorsRevalidate(v)) return false; /* r13: cached approval requalifies or recomputes */
+  if (!payloadAnchorsRevalidate(v)) return false;
+  /* p0-18: a spec-less cached payload holding 2020+ new-build comps (e.g. Birmingham $116,935) is poison — reject so county facts recompute. */
+  if (v.subject && !(v.subject.beds > 0 || v.subject.sqft > 0 || v.subject.yearBuilt > 0) &&
+      (v.best3 || []).some(a => a && Number(a.yearBuilt) >= 2020)) return false; /* r13: cached approval requalifies or recomputes */
   return true;
 }
 /* 0031 canonical freeze: screen canonicals (Hall withheld->$60,400,
@@ -1459,7 +1462,10 @@ function freezePayloadValid(v) {
   if (amts.length && +v.arv < 0.5 * medianNum(amts)) return false;
   if ((v.best3 || []).some(a => a.adjustedAmount != null && +a.amount > 0 &&
       !(a.adjustedAmount >= 0.5 * a.amount && a.adjustedAmount <= 1.5 * a.amount))) return false;
-  if (!payloadAnchorsRevalidate(v)) return false; /* r13 freeze revalidation */
+  if (!payloadAnchorsRevalidate(v)) return false;
+  /* p0-18: a spec-less cached payload holding 2020+ new-build comps (e.g. Birmingham $116,935) is poison — reject so county facts recompute. */
+  if (v.subject && !(v.subject.beds > 0 || v.subject.sqft > 0 || v.subject.yearBuilt > 0) &&
+      (v.best3 || []).some(a => a && Number(a.yearBuilt) >= 2020)) return false; /* r13 freeze revalidation */
   return true;
 }
 async function canonicalFreezeGet(event, subject) {
@@ -1500,6 +1506,10 @@ async function compsCacheSet(event, subject, payloadIn) {
   const payload = stripValuationApproval(payloadIn); /* approval never caches (r14) */
   if (!payload || payload.status !== 'ok' || !(+payload.arv > 0) || (payload.mao != null && payload.mao <= 0)) return { stored: false, existing: null };
   if (!payload.deterministic) return { stored: false, existing: null };
+  /* p0-18: never freeze a partial-enrichment or spec-less new-build read (Birmingham $116,935 vs $74,323 parity) */
+  if (payload.countyEvidence && payload.countyEvidence.enrichmentPartial) return { stored: false, existing: null };
+  if (payload.subject && !(payload.subject.beds > 0 || payload.subject.sqft > 0 || payload.subject.yearBuilt > 0) &&
+      (payload.best3 || []).some(a => a && Number(a.yearBuilt) >= 2020)) return { stored: false, existing: null };
   const existing = await compsCacheGet(event, subject);
   /* 0033 B1: an invalid freeze payload is NEVER written (freeze or
      same-day keys), and an invalid existing freeze never first-wins
@@ -3849,6 +3859,10 @@ exports.handler = async (event) => {
           (hit.best3 || []).filter(a => auditSaleEvidence(a).verified).length < 3) ||
         (countyEv && countyEv.subjectFacts && countyEv.subjectFacts.beds > 0 &&
           !(hit.subject && hit.subject.beds > 0)) ||
+        (countyEv && countyEv.subjectFacts && countyEv.subjectFacts.yearBuilt > 0 &&
+          !(hit.subject && hit.subject.yearBuilt > 0)) || /* p0-18: never serve a spec-less/no-yearBuilt freeze (e.g. Birmingham 2025 new-builds $116,935) once county yearBuilt is known */
+        (hit.subject && !(hit.subject.beds > 0 || hit.subject.sqft > 0 || hit.subject.yearBuilt > 0) &&
+          (hit.best3 || []).some(a => a && Number(a.yearBuilt) >= 2020)) ||
         (hit.stampable !== true &&
           sales.filter((r) => r.exactMatch && !r.excluded && !r.distressed).length >= 3))) hit = null;
     if (hit) { // same-day first read wins ONLY after headline lock + legal refresh

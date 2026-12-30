@@ -770,12 +770,24 @@ async function pittEvidence(q, fetchFn) {
        current+prior sale years in the same envelope in parallel and
        merge (finalize dedupes); older pool still supplies Screen. */
     const _yr = new Date().getFullYear();
+    /* p0-18: Pitt GIS nearAll pulled up to 19 sequential pages (~8,000 full polygons),
+       blowing past Netlify's 26s limit on live. Query recent 3 sale years bounded to
+       2 pages (7s/page), and only pull 1 older page if recent yields <15 rows. */
     const _env = { geometry: [center.lon - 0.025, center.lat - 0.02, center.lon + 0.025, center.lat + 0.02].join(','),
       geometryType: 'esriGeometryEnvelope', inSR: '4326', spatialRel: 'esriSpatialRelIntersects',
       outFields: fields, returnGeometry: 'true', outSR: '4326', resultRecordCount: '1000' };
-    const [nearRecent, nearAll] = await Promise.all([
-      arcgisQueryPages(base, Object.assign({ where: `SalesPrice>0 AND (SalesMonthYear LIKE '%/${_yr}' OR SalesMonthYear LIKE '%/${_yr - 1}')` }, _env), fetchFn),
-      arcgisQueryPages(base, Object.assign({ where: 'SalesPrice>0' }, _env), fetchFn)]);
+    const _pittPages = async (where, maxPages) => {
+      const out = [];
+      for (let pg = 0; pg < maxPages; pg++) {
+        const feats = await arcgisQuery(base, Object.assign({ where, resultOffset: String(pg * 1000) }, _env), fetchFn, 7000, 0);
+        if (!feats || !feats.length) break;
+        out.push(...feats);
+        if (feats.length < 1000) break;
+      }
+      return out;
+    };
+    const nearRecent = await _pittPages(`SalesPrice>0 AND (SalesMonthYear LIKE '%/${_yr}' OR SalesMonthYear LIKE '%/${_yr - 1}' OR SalesMonthYear LIKE '%/${_yr - 2}')`, 2);
+    const nearAll = nearRecent.length >= 15 ? [] : await _pittPages('SalesPrice>0', 1);
     const near = nearRecent.concat(nearAll);
     for (const f of near) {
       const r = parse(f.attributes || {});
@@ -2658,15 +2670,17 @@ function mcLucInfo(luc, cls, style) {
    Page until the layer stops, and keep every sale already inside the existing
    distance filter. Does not change validation thresholds. */
 async function montgomeryNearbySales(url, params, fetchFn) {
+  /* p0-18: bound Montgomery GIS pages (max 4 pages = 800 rows, 5s/page, 8s total cap)
+     so Dayton never approaches Netlify's 26s limit. */
   const all = [];
   const page = 200;
-  for (let offset = 0; offset < 2000; offset += page) {
+  const tEnd = Date.now() + 8000;
+  for (let offset = 0; offset < 800 && Date.now() < tEnd; offset += page) {
     const qs = new URLSearchParams(Object.assign({ f: 'json' }, params, {
       resultRecordCount: String(page),
       resultOffset: String(offset),
     })).toString();
-    let d = await fetchJson(url + '?' + qs, null, fetchFn, 7000);
-    if ((!d || d.error) ) d = await fetchJson(url + '?' + qs, null, fetchFn, 3500);
+    const d = await fetchJson(url + '?' + qs, null, fetchFn, 5000);
     if (!d || d.error) break;
     const feats = d.features || [];
     all.push(...feats);
@@ -2825,7 +2839,7 @@ async function montgomeryOhEvidence(q, fetchFn) {
       if (aLow !== bLow) return aLow - bLow;
       return (_mcPpsf(a) - _mcPpsf(b)) || (a.distance - b.distance);
     })
-    .slice(0, 32);
+    .slice(0, 14); /* p0-18: cap mcrealestate.org checks to 14 comps (was 32 -> 64 HTTP calls) */
   if (_mcToVerify.length) {
     const _stripMc = (h) => String(h || '').replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ');
     const _fetchSale = async (comp) => {
@@ -2834,7 +2848,7 @@ async function montgomeryOhEvidence(q, fetchFn) {
       const base = 'https://www.mcrealestate.org/Datalets/Datalet.aspx?mode=SALES&UseSearch=no&pin=' + encodeURIComponent(comp.apn);
       const getTxt = async (u) => {
         const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
-        const t = ctrl ? setTimeout(() => ctrl.abort(), 1800) : null;
+        const t = ctrl ? setTimeout(() => ctrl.abort(), 1500) : null;
         try {
           const r = await f(u, Object.assign({ headers: { 'User-Agent': 'Mozilla/5.0 (compatible; CommandCenter/1.0)' } }, ctrl ? { signal: ctrl.signal } : {}));
           if (!r || !r.ok) return null;
@@ -2863,8 +2877,8 @@ async function montgomeryOhEvidence(q, fetchFn) {
       if (valM) comp.saleValidity = clean(valM[1]);
       if (instM) comp.deedType = clean(instM[1]);
     };
-    const WORKERS = 4;
-    const _mcDeadline = Date.now() + 5000;
+    const WORKERS = 6;
+    const _mcDeadline = Date.now() + 3000; /* p0-18: hard 3s cap via Promise.race so slow mcrealestate.org never hangs Dayton */
     let _mcIdx = 0;
     const _worker = async () => {
       while (_mcIdx < _mcToVerify.length && Date.now() < _mcDeadline) {
@@ -2872,7 +2886,10 @@ async function montgomeryOhEvidence(q, fetchFn) {
         await _fetchSale(comp);
       }
     };
-    await Promise.all(Array.from({ length: Math.min(WORKERS, _mcToVerify.length) }, _worker));
+    await Promise.race([
+      Promise.all(Array.from({ length: Math.min(WORKERS, _mcToVerify.length) }, _worker)),
+      new Promise(res => setTimeout(res, 3200))
+    ]);
   }
   return { adapter: 'oh-montgomery', county: 'Montgomery County, OH', source, subjectFacts, anchors,
     reason: anchors.length ? null : 'Montgomery County OH Auditor returned no recent residential sales in nearby envelope — Screen' };

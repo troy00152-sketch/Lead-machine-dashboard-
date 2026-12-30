@@ -1050,15 +1050,14 @@
                 (isDistressed(x) ? 'distressed/non-arm\u2019s-length sale — context only' : null) });
           });
           var guardPrior = store() ? priorHeadline(store(), addr) : null;
+          /* p0-18: same canonical gemini-comps request shape and budgetMs as Quick Offer so both buttons share ONE valuation pipeline. */
           var gr = await fetch('/.netlify/functions/gemini-comps', { method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ subject: { address: addr, beds: p.beds != null ? p.beds : null,
               baths: p.baths != null ? p.baths : null, sqft: p.sqft || null,
-              /* Round7: APN canonical identity — realie APN, else an
-                 APN typed in the County/APN field (digits/dashes). */
               county: p.county || (/^[A-Za-z ]+$/.test(String(fields.county || '').trim()) ? String(fields.county).trim() : null),
               apn: p.apn || (/^[0-9][0-9\-. ]{4,}$/.test(String(fields.county || '').trim()) ? String(fields.county).trim() : null) },
-              sales: sales, repairs: 30000,
+              sales: sales, repairs: 30000, budgetMs: 14000,
               /* Headline lock: established guard rides every Analyze
                  run. A saved edited ARV is NOT trusted as Troy edit
                  here (stale bad-run edits resurrected before). */
