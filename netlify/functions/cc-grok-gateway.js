@@ -10,11 +10,36 @@ exports.handler=async(event)=>{
  if(!auth.ok)return{statusCode:401,body:JSON.stringify({error:auth.error})};
  if(!rateOk(auth.identity,now))return{statusCode:429,body:JSON.stringify({error:'rate limited'})};
  let body={};try{body=JSON.parse(event.body||'{}');}catch(e){return{statusCode:400,body:JSON.stringify({error:'bad json'})};}
+ const store=()=>require('@netlify/blobs').getStore('cc-allister-inbox');
+ // Allister-only inbox tools (separate token, never Grok's)
+ if(body.tool==='inbox_list'||body.tool==='inbox_update'){
+   const tok=process.env.ALLISTER_INBOX_TOKEN||'';const given=String((event.headers&&(event.headers.authorization||event.headers.Authorization))||'').replace(/^Bearer\s+/i,'');
+   if(!tok||given!==tok)return{statusCode:401,body:JSON.stringify({error:'unauthorized'})};
+   const st=store();
+   if(body.tool==='inbox_list'){const {blobs}=await st.list();const items=[];for(const b of blobs){const r=await st.get(b.key,{type:'json'});if(r)items.push({id:r.id,title:r.title,status:r.status,createdAt:r.createdAt,base_commit:r.base_commit,files_changed:r.files_changed});}return{statusCode:200,body:JSON.stringify({items})};}
+   const rec=await st.get(body.id,{type:'json'});if(!rec)return{statusCode:404,body:JSON.stringify({error:'not found'})};
+   rec.status=body.status||rec.status;rec.note=body.note||rec.note;rec.commit=body.commit||rec.commit;rec.deployId=body.deployId||rec.deployId;rec.publishedAt=body.publishedAt||rec.publishedAt;
+   rec.log=rec.log||[];rec.log.push({ts:new Date(now).toISOString(),identity:'allister',status:rec.status,note:body.note||''});
+   await st.setJSON(body.id,rec);return{statusCode:200,body:JSON.stringify({id:rec.id,status:rec.status})};
+ }
  const cls=lib.toolClass(body.tool);
  if(!cls)return{statusCode:400,body:JSON.stringify({error:'tool not allowed',tool:body.tool||null})};
  const AGENTS=['comps-auditor','buyer-quality','market-intel','system-health','duplicate-cleaner'];
  const agent=AGENTS.includes(body.agent)?body.agent:'grok-main';
  const audit={ts:new Date(now).toISOString(),identity:auth.identity,agent,tool:body.tool,class:cls,source:'grok-gateway'};
+ if(body.tool==='handoff_to_allister'){
+   const a=body.args||body;const v=lib.validateHandoff(a);
+   if(!v.ok)return{statusCode:400,body:JSON.stringify({audit,error:v.error})};
+   const id='ho_'+require('crypto').randomUUID();
+   const rec={id,title:a.title,summary:a.summary||'',base_commit:a.base_commit||'',patch:a.patch,patch_sha256:v.sha,files_changed:a.files_changed||[],tests_run:a.tests_run||[],troy_approval:a.troy_approval||'none',status:'pending',createdAt:new Date(now).toISOString(),log:[{ts:new Date(now).toISOString(),identity:'grok-service',agent,status:'pending'}]};
+   await store().setJSON(id,rec);
+   return{statusCode:200,body:JSON.stringify({audit,id,status:'pending',note:'Stored as data. Nothing executed.'})};
+ }
+ if(body.tool==='get_handoff_status'){
+   const rec=await store().get((body.args&&body.args.id)||body.id,{type:'json'});
+   if(!rec)return{statusCode:404,body:JSON.stringify({audit,error:'not found'})};
+   return{statusCode:200,body:JSON.stringify({audit,id:rec.id,status:rec.status,note:rec.note||'',commit:rec.commit||'',deployId:rec.deployId||'',publishedAt:rec.publishedAt||''})};
+ }
  if(cls==='prepare'){
    const rec=lib.makeApprovalRequest(body.operation||{},now);
    return{statusCode:200,body:JSON.stringify({audit,approvalRequest:rec,note:'Proposal only. No production change executed. Troy approval required.'})};
