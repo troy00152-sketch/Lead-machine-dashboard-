@@ -92,7 +92,7 @@ const PROVIDERS = {
     where: (q, query) => {
       const city = escSql(String((query && query.city) || '').toUpperCase().trim());
       const zip = String((query && query.zip) || '').replace(/\D/g, '').slice(0, 5);
-      const NC_COUNTY={greenville:'Pitt',kinston:'Lenoir',washington:'Beaufort',pantego:'Beaufort'}; const county = escSql(String((query && query.county) || NC_COUNTY[String((query&&query.city)||'').toLowerCase().trim()] || '').replace(/\s+county$/i, '').trim());
+      const NC_COUNTY={greenville:'Pitt',kinston:'Lenoir',washington:'Beaufort',pantego:'Beaufort',chocowinity:'Beaufort',aurora:'Beaufort',bath:'Beaufort',belhaven:'Beaufort'}; const county = escSql(String((query && query.county) || NC_COUNTY[String((query&&query.city)||'').toLowerCase().trim()] || '').replace(/\s+county$/i, '').trim());
       /* Dec 17 Garrie Moore root causes, verified live OneMap:
          (1) standardized queries REJECT TRIM() — "Unable to
          complete operation" on every form that used it;
@@ -362,6 +362,61 @@ async function pittLegalLookup(query, f) {
   };
 }
 
+async function ncptsLegalLookup(query, f) {
+  const NC_NCPTS = { kinston: 'Lenoir', washington: 'Beaufort', pantego: 'Beaufort', chocowinity: 'Beaufort', aurora: 'Beaufort', bath: 'Beaufort', belhaven: 'Beaufort' };
+  const cityLow = String((query && query.city) || '').toLowerCase().trim();
+  const ctyRaw = String((query && query.county) || '').replace(/\s+county$/i, '').trim();
+  const tenant = NC_NCPTS[cityLow] || (/^(beaufort|lenoir)$/i.test(ctyRaw) ? ctyRaw[0].toUpperCase() + ctyRaw.slice(1).toLowerCase() : null);
+  if (!tenant) return null;
+  const street = String((query && query.street) || '').trim();
+  const ps = parseStreet(street);
+  if (!ps.num || !ps.core) return null;
+  const fetchJson = async (path) => {
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 5000) : null;
+    try {
+      const r = await f('https://lrcpwa.ncptscloud.com/api/' + path, { headers: { 'X-Tenant': tenant }, ...(ctrl ? { signal: ctrl.signal } : {}) });
+      if (!r || !r.ok) return null;
+      return await r.json();
+    } catch (e) { return null; } finally { if (timer) clearTimeout(timer); }
+  };
+  const sRes = await fetchJson('SimpleParcelSearch?query=' + encodeURIComponent(street) + '&pageIndex=0&pageSize=10');
+  const rows = (sRes && (sRes.items || sRes.data || sRes.results || (Array.isArray(sRes) ? sRes : []))) || [];
+  const hits = rows.filter(x => {
+    const pa = parseStreet(x && (x.propertyAddress1 || x.propertyAddress || x.address || x.siteAddress || ''));
+    return pa.num === ps.num && pa.core === ps.core && (!ps.dir || !pa.dir || pa.dir === ps.dir);
+  });
+  if (!hits.length) return null;
+  const uniq = [...new Map(hits.map(x => [String(x.formattedPin || x.pin || x.id || x.parcelId), x])).values()];
+  if (uniq.length > 1) {
+    const source = tenant + ' County, NC assessor (NCPTS lrcpwa.ncptscloud.com)';
+    const candidates = uniq.map(x => ({ address: clean(x.propertyAddress1 || x.propertyAddress || street) || null, legal: clean(x.propertyDescription || x.legalDescription) || null, apn: clean(x.formattedPin || x.pin) || null, owner: clean(x.ownerName || (x.owners && x.owners[0] && x.owners[0].completeName)) || null }));
+    const owners = [...new Set(candidates.map(c => c.owner).filter(Boolean))];
+    const listed = candidates.map(c => (c.legal || 'legal not on record') + ' (APN ' + (c.apn || 'not on record') + ')').join('; ');
+    return { found: false, ambiguous: candidates.length, legal: 'NOT FOUND', apn: null, county: tenant + ' County, NC', source, candidates, owner: owners.length === 1 ? owners[0] : null,
+      status: 'AMBIGUOUS — ' + candidates.length + ' ' + tenant + ' County parcels match this street address: ' + listed + '. No single legal/APN is confirmed; verify with county/title, never guessed' };
+  }
+  const hit = uniq[0];
+  const pid = hit.id || hit.parcelId || hit.ParcelId;
+  if (!pid) return null;
+  const d = (pid ? await fetchJson('getParcelDetails?ParcelId=' + encodeURIComponent(pid)) : null) || hit;
+  const apn = clean(d.formattedPin || d.pin || hit.formattedPin || hit.pin);
+  const legal = clean(d.propertyDescription || d.legalDescription || hit.propertyDescription);
+  if (!apn && !legal) return null;
+  return {
+    found: true,
+    legal: legal || 'NOT FOUND',
+    apn: apn || null,
+    owner: clean(d.primaryOwnerName || hit.ownerName || (hit.owners && hit.owners[0] && hit.owners[0].completeName)),
+    address: clean(d.propertyAddress || hit.propertyAddress1 || hit.propertyAddress || street),
+    city: clean(d.city || query.city),
+    zip: clean(d.zipCode || query.zip),
+    county: tenant + ' County, NC',
+    appraisedValue: Number(d.totalPropertyValue) > 0 ? Math.round(Number(d.totalPropertyValue)) : null,
+    source: tenant + ' County, NC assessor (NCPTS lrcpwa.ncptscloud.com)',
+    status: 'Verified from ' + tenant + ' County, NC assessor (NCPTS)',
+  };
+}
 async function lookup(query, fetchFn, event) {
   const f = fetchFn || fetch;
   /* p0-20: Clean trailing state/ZIP out of query.city ("Greenville NC" / "Birmingham AL 35208") */
@@ -391,6 +446,16 @@ async function lookup(query, fetchFn, event) {
     try {
       const pitt = await pittLegalLookup(query, f);
       if (pitt) return pitt;
+    } catch (e) { /* fall through to NC OneMap */ }
+  }
+  /* Beaufort/Lenoir NC (Chocowinity/Washington/Kinston): NCPTS first — NC OneMap often times out at 10s. */
+  if (key === 'nc') {
+    try {
+      const ncptsHit = await ncptsLegalLookup(query, f);
+      if (ncptsHit) {
+        if (store && ncptsHit.found) { try { await store.setJSON(cacheKey, ncptsHit); } catch (e) {} }
+        return ncptsHit;
+      }
     } catch (e) { /* fall through to NC OneMap */ }
   }
   /* ACCUMULATE across WHERE forms (Dec 17 Elizabeth): overwriting

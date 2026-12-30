@@ -369,7 +369,63 @@ test('10. sync-existing union-merges and skips empty syncs (second/empty browser
 
   // Client slims and skips empty syncs without calling the server
   let calls = 0;
-  client.setFetch(async () => { calls += 1; return { ok: true, status: 200, async json() { return { ok: true }; } }; });
+  client.setFetch
+test('17. Regression Dec 30 503: dry-run import-seed saves protected-index progress and repeated calls finish', async () => {
+  const contacts = {};
+  for (let i = 0; i < 120; i += 1) contacts['c' + i] = { address1: (1000 + i) + ' Slow St', city: 'INDIANAPOLIS', state: 'IN', postalCode: '46201' };
+  const slow = (store, ms) => { const g = store.get.bind(store); store.get = async (k, o) => { await new Promise((r) => setTimeout(r, ms)); return g(k, o); }; return store; };
+  const contactsStore = slow(makeMemStore(contacts), 40);
+  const convStore = makeMemStore({});
+  const accStore = makeMemStore({});
+  const lead = { address: '55 Seed Ave', city: 'Indianapolis', state: 'IN', zip: '46201', distressLists: ['Code Violations'] };
+  const call = (dryRun) => api.handleRequest({ httpMethod: 'POST', headers: {}, body: JSON.stringify({ action: 'import-seed', market: 'indianapolis', leads: [lead], chunk: 1, totalChunks: 1, dryRun }) },
+    { accStore, contactsStore, convStore, requireFull: () => ({ ok: true }) });
+  // Force the 16s budget to be exhausted after a few reads by advancing the clock on each contact read.
+  const realNow = Date.now;
+  let skew = 0;
+  const g = contactsStore.get;
+  contactsStore.get = async (k, o) => { skew += 4000; return g(k, o); };
+  Date.now = () => realNow() + skew;
+  let res, calls = 0, lastPending = Infinity;
+  try {
+    for (;;) {
+      calls += 1;
+      res = await call(true);
+      if (res.statusCode === 200) break;
+      assert.strictEqual(res.statusCode, 503, 'incomplete index answers 503');
+      const b = JSON.parse(res.body);
+      assert.strictEqual(b.code, 'PROTECTED_INDEX_INCOMPLETE');
+      assert.strictEqual(b.progressSaved, true, 'dry run reports saved progress');
+      assert.strictEqual(b.leadsWritten, false);
+      assert.ok(b.recordsReadThisCall > 0, 'every incomplete call made progress');
+      assert.ok(b.pending < lastPending, 'pending shrinks on every retry: ' + b.pending + ' vs ' + lastPending);
+      lastPending = b.pending;
+      assert.ok(accStore.data.has('marcus-protected-index'), 'dry run persisted the index');
+      assert.ok(calls < 60, 'index must finish');
+    }
+  } finally { Date.now = realNow; }
+  assert.ok(calls > 1, 'needed multiple calls');
+  assert.strictEqual(JSON.parse(res.body).dryRun, true);
+  assert.ok(!accStore.data.has('market:indianapolis'), 'dry run wrote no leads');
+});
+
+test('18. Unreadable (non-JSON) contact is recorded, progress kept, import stays fail-closed with a clear reason', async () => {
+  const contactsStore = makeMemStore({ a: { address1: '1 A St', city: 'X', state: 'IN', postalCode: '46201' }, bad: { x: 1 }, b: { address1: '2 B St', city: 'X', state: 'IN', postalCode: '46201' } });
+  const g = contactsStore.get.bind(contactsStore);
+  contactsStore.get = async (k, o) => { if (k === 'bad') throw new SyntaxError('Unexpected token in JSON'); return g(k, o); };
+  const accStore = makeMemStore({});
+  const res = await api.handleRequest({ httpMethod: 'POST', headers: {}, body: JSON.stringify({ action: 'import-seed', market: 'indianapolis', leads: [], dryRun: true }) },
+    { accStore, contactsStore, convStore: makeMemStore({}), requireFull: () => ({ ok: true }) });
+  assert.strictEqual(res.statusCode, 503);
+  const b = JSON.parse(res.body);
+  assert.strictEqual(b.code, 'PROTECTED_INDEX_UNREADABLE_RECORDS');
+  assert.strictEqual(b.unreadable, 1);
+  assert.strictEqual(b.retryable, false);
+  const idx = accStore.data.get('marcus-protected-index');
+  assert.strictEqual(Object.keys(idx.stores['cc-enrollments'].entries).length, 3, 'readable records were indexed and saved');
+});
+
+(async () => { calls += 1; return { ok: true, status: 200, async json() { return { ok: true }; } }; });
   const e = await client.syncExisting([]);
   assert.strictEqual(e.skipped, true);
   assert.strictEqual(calls, 0);

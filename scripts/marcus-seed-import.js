@@ -22,12 +22,13 @@ const base = String(arg('base', 'https://leadmachineapp.com')).replace(/\/$/, ''
 const chunkSize = Math.min(1000, Math.max(1, parseInt(arg('chunk', '500'), 10) || 500));
 const dryRun = process.argv.includes('--dry-run');
 const cookie = process.env.MARCUS_ADMIN_COOKIE || '';
-if (!cookie) { console.error('MARCUS_ADMIN_COOKIE is not set (full-dashboard lm_auth session cookie).'); process.exit(2); }
+const adminToken = process.env.MARCUS_ADMIN_TOKEN || '';
+if (!cookie && !adminToken) { console.error('Set MARCUS_ADMIN_COOKIE (lm_auth session) or MARCUS_ADMIN_TOKEN (Allister inbox token).'); process.exit(2); }
 
 async function post(body) {
   const res = await fetch(base + '/.netlify/functions/cc-marcus-leads-api', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Cookie: cookie },
+    headers: Object.assign({ 'Content-Type': 'application/json' }, adminToken ? { Authorization: 'Bearer ' + adminToken } : { Cookie: cookie }),
     body: JSON.stringify(body),
   });
   let data = null;
@@ -49,7 +50,7 @@ async function post(body) {
       for (;;) {
         attempt += 1;
         const { status, data } = await post({ action: 'import-seed', market, leads: chunk, chunk: c + 1, totalChunks, dryRun });
-        if (status === 503 && data && attempt < 20) { console.log(market, 'chunk', c + 1, 'indexing protected contacts, retrying…'); continue; }
+        if (status === 503 && data && data.retryable !== false && attempt < 40) { console.log(market, 'chunk', c + 1, 'indexing:', JSON.stringify({ code: data.code, pending: data.pending, read: data.recordsReadThisCall, progressSaved: data.progressSaved })); await new Promise((r) => setTimeout(r, 1000)); continue; }
         if (status !== 200 || !data || !data.ok) {
           console.error(market, 'chunk', c + 1, 'FAILED HTTP', status, data && data.error);
           process.exit(1);
@@ -63,7 +64,7 @@ async function post(body) {
     }
     totals[market] = t;
   }
-  const sum = await fetch(base + '/.netlify/functions/cc-marcus-leads-api?action=summary', { headers: { Cookie: cookie } });
+  const sum = await fetch(base + '/.netlify/functions/cc-marcus-leads-api?action=summary', { headers: adminToken ? { Authorization: 'Bearer ' + adminToken } : { Cookie: cookie } });
   const summary = await sum.json().catch(() => null);
   console.log(JSON.stringify({ dryRun, totals, serverSummary: summary && { total: summary.total, byMarket: summary.byMarket, protectedIndex: summary.protectedIndex } }, null, 2));
 })().catch((e) => { console.error(String((e && e.message) || e)); process.exit(1); });

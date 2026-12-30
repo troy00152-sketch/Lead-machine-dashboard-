@@ -1351,15 +1351,31 @@ function summarizeProtectedRecord(rec) {
 async function refreshProtectedIndex(accStore, stores, opts = {}) {
   const deadlineAt = opts.deadlineAt || 0;
   const concurrency = opts.concurrency || 25;
+  // Progress is ALWAYS persisted, including dry runs: the index is a derived
+  // cache, not lead data, and a dry run that saved nothing restarted from
+  // zero on every retry (Dec 30 seed-import 503 loop).
   const persist = opts.persist !== false;
+  const checkpointEvery = opts.checkpointEvery || 250;
   const idx = (await readStoreJsonStrict(accStore, PROTECTED_INDEX_KEY)) || { version: 1, complete: false, stores: {} };
   idx.stores = idx.stores || {};
   let pending = 0;
   let read = 0;
+  let unreadable = 0;
+  let sinceCheckpoint = 0;
+  let checkpoints = 0;
+  const outOfTime = () => deadlineAt && Date.now() > deadlineAt;
+  async function checkpoint() {
+    if (!persist) return;
+    idx.updatedAt = new Date().toISOString();
+    await writeStoreJson(accStore, PROTECTED_INDEX_KEY, idx);
+    checkpoints += 1;
+    sinceCheckpoint = 0;
+  }
   for (const [name, store] of Object.entries(stores)) {
     if (!store) continue;
     const bucket = idx.stores[name] || { entries: {} };
     bucket.entries = bucket.entries || {};
+    idx.stores[name] = bucket;
     const { keys, etags } = await listAllKeysStrict(store);
     const present = new Set(keys);
     for (const k of Object.keys(bucket.entries)) if (!present.has(k)) delete bucket.entries[k];
@@ -1371,29 +1387,61 @@ async function refreshProtectedIndex(accStore, stores, opts = {}) {
     });
     let next = 0;
     let stopped = false;
+    let fatal = null;
     async function worker() {
-      while (next < stale.length && !stopped) {
-        if (deadlineAt && Date.now() > deadlineAt) { stopped = true; break; }
+      while (next < stale.length && !stopped && !fatal) {
+        if (outOfTime()) { stopped = true; break; }
         const i = next;
         next += 1;
         const k = stale[i];
-        const rec = await readStoreJsonStrict(store, k); // throws -> fail closed
+        let rec;
+        try {
+          rec = await readStoreJsonStrict(store, k);
+        } catch (e) {
+          // A blob that is not valid JSON can never be indexed; record it and
+          // keep it pending (fail closed) instead of aborting all progress.
+          if (e instanceof SyntaxError) {
+            bucket.entries[k] = { etag: etags.get(k) || null, unreadable: true, keys: [], reason: null, lists: [] };
+            unreadable += 1;
+            continue;
+          }
+          fatal = e; // store error: stop, save progress, rethrow (fail closed)
+          break;
+        }
         read += 1;
         bucket.entries[k] = Object.assign({ etag: etags.get(k) || null }, summarizeProtectedRecord(rec));
+        sinceCheckpoint += 1;
+        if (sinceCheckpoint >= checkpointEvery && !outOfTime()) {
+          try { await checkpoint(); } catch (e) { fatal = e; break; }
+        }
       }
     }
     const ws = [];
     for (let w = 0; w < Math.min(concurrency, Math.max(1, stale.length)); w += 1) ws.push(worker());
     await Promise.all(ws);
-    pending += stale.length - Math.min(next, stale.length);
+    const unread = keys.filter((k) => bucket.entries[k] && bucket.entries[k].unreadable).length;
+    const missing = keys.filter((k) => !bucket.entries[k]).length;
     bucket.keyCount = keys.length;
-    idx.stores[name] = bucket;
+    bucket.unreadable = unread;
+    pending += missing + unread;
+    if (fatal) {
+      try { await checkpoint(); } catch (e2) { /* original error wins */ }
+      throw fatal;
+    }
+    if (stopped) {
+      // Remaining stores not scanned this call still count as pending.
+      for (const [other, st] of Object.entries(stores)) {
+        if (other !== name && st && !(idx.stores[other] && idx.stores[other].scanned)) pending += 1;
+      }
+      break;
+    }
+    bucket.scanned = true;
   }
   idx.complete = pending === 0;
   idx.updatedAt = new Date().toISOString();
   if (idx.complete) idx.builtAt = idx.updatedAt;
   if (persist) await writeStoreJson(accStore, PROTECTED_INDEX_KEY, idx);
-  return { index: idx, complete: idx.complete, pending, read };
+  return { index: idx, complete: idx.complete, pending, read, unreadable, checkpoints };
 }
 
 // Flatten the index into pseudo-records the planner understands.

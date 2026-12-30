@@ -298,8 +298,32 @@ async function handleRequest(event, deps = {}) {
         Promise.resolve(deps.contactsStore !== undefined ? deps.contactsStore : lib.openBlobStore(lib.CONTACTS_STORE, event)),
         Promise.resolve(deps.convStore !== undefined ? deps.convStore : lib.openBlobStore(lib.CONVERSATIONS_STORE, event)),
       ]);
-      const idxRes = await lib.refreshProtectedIndex(accStore, { [lib.CONTACTS_STORE]: contactsStore, [lib.CONVERSATIONS_STORE]: convStore }, { deadlineAt: Date.now() + 16000, persist: !dryRun });
-      if (!idxRes.complete) return json(503, { ok: false, error: 'protected-contact index incomplete; retry import-seed to continue indexing', pending: idxRes.pending });
+      let idxRes;
+      try {
+        idxRes = await lib.refreshProtectedIndex(accStore, { [lib.CONTACTS_STORE]: contactsStore, [lib.CONVERSATIONS_STORE]: convStore }, { deadlineAt: Date.now() + 16000, persist: true });
+      } catch (e) {
+        return json(500, { ok: false, code: 'PROTECTED_INDEX_READ_FAILED', error: 'protected-contact index scan failed: ' + String((e && e.message) || e).slice(0, 300), retryable: true, leadsWritten: false });
+      }
+      if (!idxRes.complete) {
+        let unreadableTotal = 0;
+        for (const b of Object.values((idxRes.index && idxRes.index.stores) || {})) unreadableTotal += (b && b.unreadable) || 0;
+        const stores = {};
+        for (const [n, b] of Object.entries((idxRes.index && idxRes.index.stores) || {})) stores[n] = { keyCount: b.keyCount || 0, indexed: Object.keys(b.entries || {}).length, unreadable: b.unreadable || 0 };
+        return json(503, {
+          ok: false,
+          code: unreadableTotal ? 'PROTECTED_INDEX_UNREADABLE_RECORDS' : 'PROTECTED_INDEX_INCOMPLETE',
+          error: unreadableTotal
+            ? 'protected-contact index has unreadable (non-JSON) records; import stays blocked (fail closed)'
+            : 'protected-contact index incomplete; progress saved, retry import-seed to continue indexing',
+          pending: idxRes.pending,
+          recordsReadThisCall: idxRes.read,
+          unreadable: unreadableTotal,
+          progressSaved: true,
+          stores,
+          retryable: !unreadableTotal,
+          leadsWritten: false,
+        });
+      }
       const contacts = lib.protectedRecordsFromIndex(idxRes.index);
       // Seed records are already acc_leads shaped; feed them through the same planner.
       const asStacked = incoming.filter((l) => l && typeof l === 'object').map((l) => ({
