@@ -3033,7 +3033,8 @@ async function evidenceFor(query, fetchFn, event, opts) {
   const _cacheKey = evidenceCacheKey(query);
   let _store = null;
   try { if (event && !fetchFn) { const _b = require('@netlify/blobs'); if (_b.connectLambda) _b.connectLambda(event); _store = _b.getStore('cc-county-evidence-cache'); } } catch (e) {} /* r7: event.siteID/token never exist — cache silently never worked live */
-  if (_store) { try { const c = await _store.get(_cacheKey, { type: 'json' });
+  let _compAiFresh = false; try { _compAiFresh = !!(opts && opts.bypassCache); } catch (e) {}
+  if (_store && !_compAiFresh) { try { const c = await _store.get(_cacheKey, { type: 'json' }); /* p0-17 Comp AI: fresh retry bypasses the evidence cache read */
     /* >=3 verified: 7-day hold (existing). Thin (1-2 verified or
        facts-only): same-ET-day hold — thin sets used to re-fetch
        flaky GIS every load and flip the comp set intraday. A

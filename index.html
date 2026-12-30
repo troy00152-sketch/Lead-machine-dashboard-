@@ -16,6 +16,7 @@
 <script src="assets/listing-insights.js" defer></script>
 <script src="assets/property-detail-view.js" defer></script>
 <script src="assets/comps-self-audit.js" defer></script>
+<script src="assets/comp-ai.js" defer></script>
 <script src="assets/buyer-match-score.js" defer></script>
 <!-- buyer-map-data.js (280KB) lazy-loads on first buyer/portfolio map open (Dec 23, 2026 perf resume) -->
 <script src="assets/buyer-map.js" defer></script>
@@ -40,7 +41,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-29.p0-16-audit-fresh';
+window.CC_BUILD_STAMP = '2026-12-29.p0-17-comp-ai';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -7724,6 +7725,7 @@ function compScreenAdoptPrior(cur){
 }
 function compScreenMain(){
   const cur = compLoadedAddr || compCurrentHouseAddr();
+  if(compAiBlockedAddr && cur && (typeof compAddrSameHouse === 'function' ? compAddrSameHouse(compAiBlockedAddr, cur) : compAiBlockedAddr === cur)) return null; /* p0-17 Comp AI blocked: no prior Screen numbers */
   let d = compScreenPayload;
   if(d && d.quarantineHold) return null;
   if(compScreenPayloadAddr && cur && !(typeof compAddrSameHouse === 'function'
@@ -9380,7 +9382,7 @@ function compAuditDetailSectionHtml(isOpen){
     + ' style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px">'
     + '<summary style="font-weight:800;font-size:14px;cursor:pointer;list-style:none">🧾 Comp Audit Trail — Selected + Rejected (Expand All)</summary>'
     + ((typeof compScreenDisclosureHtml === 'function') ? compScreenDisclosureHtml() : '')
-    + '<div style="margin-top:10px">' + compAuditTrailHtml() + compDeterministicToggleHtml(compScreenPayload) + ((typeof compSideBySideHtml === 'function') ? compSideBySideHtml() : '') + ((typeof compSelfAuditSummaryHtml === 'function') ? compSelfAuditSummaryHtml() : '') + '</div></details>';
+    + '<div style="margin-top:10px">' + compAuditTrailHtml() + compAiPanelHtml() + compDeterministicToggleHtml(compScreenPayload) + ((typeof compSideBySideHtml === 'function') ? compSideBySideHtml() : '') + ((typeof compSelfAuditSummaryHtml === 'function') ? compSelfAuditSummaryHtml() : '') + '</div></details>';
 }
 function renderCompInsights(){
   const box = document.getElementById('compInsights'); if(!box) return;
@@ -12939,6 +12941,70 @@ function geminiCacheSet(addr, repairs, d, fallback){
     const clean = Object.assign({}, d); delete clean.valuationApproved; delete clean.serverApproved; delete clean.underwritingApproved; /* approval never caches */
     localStorage.setItem(k, JSON.stringify({ ts: Date.now(), d: clean, fallback: !!fallback })); }catch(e){}
 }
+/* p0-17 Comp AI (client guard): shared rules in assets/comp-ai.js. Runs on every
+   comps result before numbers render, including saved browser copies. Flag ->
+   one fresh uncached retry (compAiFresh, server bypasses caches). Still flagged
+   -> ARV/MAO/LAO withheld, Comp AI notice with exact reasons + Retry. */
+let compAiLastLog = null;
+let compAiBlockedAddr = '';
+function compAiSearchedSubject(addr){
+  const same = (typeof compDetailData !== 'undefined' && compDetailData && compDetailData.property && (!compDetailData.address || (typeof compAddrSameHouse === 'function' && compAddrSameHouse(compDetailData.address, addr))));
+  const p = same ? compDetailData.property : null;
+  return { address: addr, beds: (typeof compSubjectBeds !== 'undefined' ? compSubjectBeds : null),
+    baths: (typeof compSubjectBaths !== 'undefined' ? compSubjectBaths : null),
+    sqft: (typeof compSubjectSqft !== 'undefined' ? compSubjectSqft : null),
+    apn: (p && p.apn) || null, county: (p && p.county) || null };
+}
+async function compAiFreshFetch(addr, sales, repairs){
+  try{
+    const r = await ccFetchTimeout('/.netlify/functions/gemini-comps', { method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ subject: compAiSearchedSubject(addr), sales: sales || [], repairs: repairs, budgetMs: 14000, compAiFresh: true }) }, 24000);
+    return await r.json().catch(() => null);
+  }catch(e){ return null; }
+}
+async function compAiGuard(addr, d, sales, repairs, fromCache){
+  if(typeof CompAI === 'undefined' || !CompAI || !d) return d;
+  try{
+    const searched = compAiSearchedSubject(addr);
+    const srv = d.compAi && typeof d.compAi === 'object' ? d.compAi : null;
+    const opts = { side: 'client' };
+    if(fromCache && d.engineVersion && d.engineVersion !== CompAI.EXPECTED_ENGINE_VERSION) opts.savedCopyEngine = d.engineVersion;
+    const serverFinal = !!(srv && srv.side === 'server' && (srv.outcome === 'fixed' || (srv.outcome === 'blocked' && !srv.clientRetry)));
+    let out;
+    if(serverFinal){
+      /* Server Comp AI already retried once: never retry a second time. */
+      const v = CompAI.validate(d, searched, opts);
+      if(srv.outcome === 'blocked'){ out = { result: d.compAiBlocked ? d : CompAI.blockResult(d, v, srv), log: srv, blocked: true }; }
+      else if(v.verdict === 'flag'){ const lg = Object.assign({}, srv, { side: 'client', outcome: 'blocked', reasons: v.reasons, retryReasons: v.reasons, keptComps: v.goodComps.map(c => c.address || '') }); out = { result: CompAI.blockResult(d, v, lg), log: lg, blocked: true }; }
+      else { out = { result: d, log: srv, blocked: false }; }
+    } else {
+      const already = !!(srv && srv.retried);
+      out = await CompAI.review(d, searched, Object.assign(opts, { alreadyRetried: already, retry: () => compAiFreshFetch(addr, sales, repairs) }));
+      if(out.log && srv && Array.isArray(srv.reasons) && srv.reasons.length && out.log.outcome !== 'pass'){
+        out.log = Object.assign({}, out.log, { reasons: srv.reasons.concat(out.log.reasons.filter(r => srv.reasons.indexOf(r) < 0)) });
+        out.result = Object.assign({}, out.result, { compAi: out.log });
+      }
+    }
+    compAiLastLog = out.log ? Object.assign({}, out.log, { forAddr: addr }) : null;
+    if(out.blocked){
+      compAiBlockedAddr = addr;
+      const b = Object.assign({}, out.result);
+      if(b.subject && typeof b.subject === 'object') b.subject = Object.assign({}, b.subject, { address: addr }); /* keep the blocked notice on the searched house; reasons name the wrong subject */
+      b.status = 'ok';
+      return b;
+    }
+    if(compAiBlockedAddr === addr) compAiBlockedAddr = '';
+    return out.result;
+  }catch(e){ return d; }
+}
+function compAiPanelHtml(){
+  try{
+    if(typeof CompAI === 'undefined' || !CompAI || !compAiLastLog) return '';
+    const cur = (typeof compLoadedAddr !== 'undefined' && compLoadedAddr) || '';
+    if(cur && compAiLastLog.forAddr && typeof compAddrSameHouse === 'function' && !compAddrSameHouse(compAiLastLog.forAddr, cur)) return '';
+    return CompAI.panelHtml(compAiLastLog);
+  }catch(e){ return ''; }
+}
 async function runGeminiComps(){
   const box = document.getElementById('geminiCompsBox'); if(!box) return;
   const addr = compLoadedAddr || ((document.getElementById('compListAddr')||{}).value || '').trim();
@@ -13048,14 +13114,27 @@ async function runGeminiComps(){
     } else if(geminiFallback || cached.fallback){
       d = Object.assign({}, d, { confidence: 'low' });
     }
+    if(d && (d.status === 'ok' || +d.arv > 0)) d = await compAiGuard(addr, d, sales, geminiRepairs, _fromCache); /* p0-17 Comp AI client guard before any cache/render */
+    if(geminiStale()) return;
     if(d && !compPayloadMatchesAddr(d, addr)) d = null; /* p0-15: never accept or cache another house's response */
     if(geminiStale()) return; /* p0-15: check stale house BEFORE caching or restoring screen */
-    if((!d || !(+d.arv>0) || d.insufficientReason) && !(d && d.quarantineHold) && !compListingBlocked(d && d.listing)){ const _sc = compScreenCacheGet(addr) || compScreenPriorGet(addr); if(_sc && compPayloadMatchesAddr(_sc, addr)) d = _sc; } /* Dec27 empty/insufficient/timeout + cold ccScreenCacheV2 never replaces prior valid Screen (sanitized NOT APPROVED) */
+    if((!d || !(+d.arv>0) || d.insufficientReason) && !(d && (d.quarantineHold || d.compAiBlocked)) && !compListingBlocked(d && d.listing)){ const _sc = compScreenCacheGet(addr) || compScreenPriorGet(addr); if(_sc && compPayloadMatchesAddr(_sc, addr)) d = _sc; } /* Dec27 empty/insufficient/timeout + cold ccScreenCacheV2 never replaces prior valid Screen (sanitized NOT APPROVED) */
     if(d && +d.arv>0 && compPayloadMatchesAddr(d, addr)) compScreenCacheSet(addr,d);
     if(d && (d.status === 'ok' || (+d.arv > 0 && !d.insufficientReason && ((d.best3 && d.best3.length) || d.ownedFallback || (d.anchorPool && d.anchorPool.length) || (d.deterministicRefactor && d.deterministicRefactor.surviving && d.deterministicRefactor.surviving.length))))){ compScreenPayload = d; compScreenRemember(addr,d); compScreenPayloadAddr = addr; if(typeof compMergePayloadSubject==='function') compMergePayloadSubject(addr, d); } /* Dec24 Greenville: norecord/no_sales Screen payload must not blank main vs prior trio */
     compSetServerApproved(addr, d, _fromCache); /* ONLY fresh server flag approves; cached/client never */
     if(!compServerApproved && !compPendingApproved && d && d.status === 'ok') compClearStaleTrio(addr); /* r15: SCREEN/QUARANTINE/INSUFFICIENT/cached final = blank client/cache/copy; pending listing approval untouched */
     if(typeof renderLeads === 'function') try{ renderLeads(); }catch(e){}
+    if(d && d.compAiBlocked){
+      compScreenPayload = null; compScreenPayloadAddr = ''; compCanonicalArv = 0;
+      ['compARV','piArv'].forEach(id => { const el = document.getElementById(id); if(el) el.value = ''; });
+      const kept = (d.best3 || []).map(c => '<div style="font-size:12px;margin-top:2px">' + esc(c.address || '') + (c.amount ? ' · $' + Number(c.amount).toLocaleString() : '') + (c.date ? ' · ' + esc(c.date) : '') + '</div>').join('');
+      box.innerHTML = '<div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px"><div style="font-weight:800">✨ Gemini second read</div>'
+        + '<div style="color:#ff8080;font-weight:800;margin-top:4px" data-comp-ai-blocked="1">Comp AI blocked this result — ARV/MAO/LAO withheld.</div>'
+        + compAiPanelHtml() + (kept ? '<div style="margin-top:6px"><b>Good comps kept:</b>' + kept + '</div>' : '') + '</div>';
+      if(typeof renderCompInsights === 'function') renderCompInsights();
+      if(typeof calcComp === 'function') calcComp();
+      return;
+    }
     if(!d || d.status !== 'ok'){
       if(d && +d.arv > 0 && !d.insufficientReason && ((d.best3 && d.best3.length) || d.ownedFallback || (d.anchorPool && d.anchorPool.length) || (d.deterministicRefactor && d.deterministicRefactor.surviving && d.deterministicRefactor.surviving.length)) && typeof compScreenMain === 'function' && compScreenMain()){
         var _sm = compScreenMain();

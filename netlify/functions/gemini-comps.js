@@ -59,6 +59,8 @@ let countyLegal = null;
 try { countyLegal = require('./cc-county-legal'); } catch (e) { countyLegal = null; }
 let countyEvidence = null;
 try { countyEvidence = require('./cc-county-evidence'); } catch (e) { countyEvidence = null; }
+let compAi = null;
+try { compAi = require('../../assets/comp-ai.js'); } catch (e) { compAi = null; } /* p0-17 Comp AI watchdog (shared with index.html) */
 /* Subject legal/APN fallback (Dec 17 Kinston): when the paid feed is
    capped the subject record (specs/legal/APN) never arrives. Free
    county GIS fills legal/APN/owner exact-or-NOT-FOUND server-side so
@@ -1461,6 +1463,7 @@ function freezePayloadValid(v) {
   return true;
 }
 async function canonicalFreezeGet(event, subject) {
+  if (compAi && compAi.isFreshRun()) return null; /* p0-17 Comp AI fresh retry: bypass cached copies */
   for (const k of canonicalFreezeKeys(subject)) {
     const m = memCompsCache.get(k);
     if (freezePayloadValid(m) && cachedSubjectMatches(m.subject, subject)) return m;
@@ -1473,6 +1476,7 @@ async function canonicalFreezeGet(event, subject) {
   return null;
 }
 async function compsCacheGet(event, subject) {
+  if (compAi && compAi.isFreshRun()) return null; /* p0-17 Comp AI fresh retry: bypass cached copies */
   const frozen = await canonicalFreezeGet(event, subject);
   if (frozen) return frozen;
   for (const k of compsCacheKeys(subject)) {
@@ -1597,6 +1601,7 @@ async function screenFallbackSet(event, subject, payload) {
   return { stored: ok, record: rec };
 }
 async function screenFallbackGet(event, subject) {
+  if (compAi && compAi.isFreshRun()) return null; /* p0-17 Comp AI fresh retry: bypass cached copies */
   for (const k of screenFallbackKeys(subject)) {
     const m = memCompsCache.get(k);
     if (m && +m.arv > 0 && normApn(m.subject && m.subject.apn) && !screenFallbackBlocked(m) && cachedSubjectMatches(m.subject, subject)) return m;
@@ -1677,6 +1682,7 @@ function anchorPoolKeys(subject) { return propertyKeys(subject, 'anchors:'); }
 function headlineKeys(subject) { return propertyKeys(subject, 'headline:'); }
 function legalCacheKeys(subject) { return propertyKeys(subject, 'legal:'); }
 async function anchorPoolGet(event, subject) {
+  if (compAi && compAi.isFreshRun()) return []; /* p0-17 Comp AI fresh retry: bypass cached copies */
   const store = compsCacheStore(event); if (!store) return [];
   /* Persisted keys first, legacy same-day keys as fallback seed. */
   const keys = anchorPoolKeys(subject).concat(compsCacheKeys(subject).map(k => 'anchors:' + k));
@@ -1911,6 +1917,7 @@ async function marketPoolGet(event, subject, scope) {
    context, doNotStamp. Widened/thin/spec-unproven sets never
    stamp, even with no prior headline. */
 async function headlineGet(event, subject) {
+  if (compAi && compAi.isFreshRun()) return null; /* p0-17 Comp AI fresh retry: bypass cached copies */
   const store = compsCacheStore(event); if (!store) return null;
   for (const k of headlineKeys(subject)) {
     try {
@@ -3732,7 +3739,7 @@ exports.handler = async (event) => {
        24s); default/large budgets keep Dec 23/24 21s grace. */
     const evidenceCapMs = 21000; /* Dec26 daily: main-surface 18.5s cap blanked Birmingham/Taylor main cards while Conversations (21s) showed Screen trio — one cap every surface, inside 24s client kill */
     const rawEvidencePromise = (countyEvidence && process.env.CC_COUNTY_EVIDENCE_OFF !== '1')
-      ? countyEvidence.evidenceFor({ address: subject.address, city: subject.city || '', state: subject.state || '', zip: subject.zip || '', county: subject.county || '' }, null, event, { deadlineMs: 16000 }).catch(() => null)
+      ? countyEvidence.evidenceFor({ address: subject.address, city: subject.city || '', state: subject.state || '', zip: subject.zip || '', county: subject.county || '' }, null, event, { deadlineMs: 16000, bypassCache: !!(compAi && compAi.isFreshRun()) }).catch(() => null)
       : Promise.resolve(null);
     const evidencePromise = Promise.race([rawEvidencePromise,
       new Promise(r => setTimeout(() => r(EVIDENCE_TIMEOUT), 17000))]);
@@ -4286,4 +4293,44 @@ exports.handler = async (event) => {
   return json(200, corsHeaders, payload);
 };
 
-exports._test = { cachedSubjectMatches, attachAiReader, cleanSubjectAddress, valuationApprovedFor, listingBlocksApproval, stripValuationApproval, anchorTie, effectiveNowMs, stableRowKey, propertyClassOf, compQualification, saleClassification, trustedSaleSource, payloadAnchorsRevalidate, freezePayloadValid, guardRead, verifiedSelectedDistinct, distinctAnchors, attachFactorBreakdowns, canonicalAuditTrail, auditSaleEvidence, compEvidenceClass, compFactorBreakdown, compMissingFactors, compMarketContext, compSelectionExplanation, COMP_EVIDENCE_LABEL, exact3EvidenceComplete, isTroyEditRecord, provenanceClaimTrusted, historicalHeadline, downgradeServedProvenance, ensureCanonicalAudit, auditAddrKey, subjectVerificationFor, priorVerifiedFacts, ENGINE_VERSION, cachePayloadValid, canonicalIdentity, countyForCityZip, COUNTY_BY_ZIP, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, screenFallbackKeys, screenFallbackRecord, screenFallbackSet, screenFallbackGet, applyScreenFallback, screenFallbackBlocked, canonicalFreezeKeys, canonicalFreezeGet, freezePayloadValid, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, tryListing, tryListingGrok, grokListingLabel, tierAnchors, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, parseCityState, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+
+/* p0-17 Comp AI: watchdog on every comps response before it leaves the function.
+   Validates subject match, staleness, bed/bath/sqft, distance, versions, ARV/comps.
+   On a flag: ONE fresh retry with caches bypassed (only when the first run left
+   enough of the time budget). Still flagged -> ARV/MAO/LAO withheld, reasons
+   attached in compAi log. Never changes a passing result's numbers. */
+const compAiEngineHandler = exports.handler;
+const COMP_AI_RETRY_MAX_FIRST_MS = 9000;
+exports.handler = async (event) => {
+  const t0 = Date.now();
+  let reqBody = {};
+  try { reqBody = JSON.parse((event && event.body) || '{}') || {}; } catch (e) { reqBody = {}; }
+  const clientFresh = reqBody.compAiFresh === true;
+  const res = clientFresh && compAi ? await compAi.runFresh(() => compAiEngineHandler(event)) : await compAiEngineHandler(event);
+  try {
+    if (!compAi || !res || res.statusCode !== 200 || !event || event.httpMethod !== 'POST') return res;
+    if (reqBody.mode === 'listing' || reqBody.mode === 'trulia') return res;
+    let payload;
+    try { payload = JSON.parse(res.body); } catch (e) { return res; }
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return res;
+    const subject = (reqBody.subject && typeof reqBody.subject === 'object') ? Object.assign({}, reqBody.subject) : {};
+    if (!subject.address) subject.address = String(reqBody.address || '');
+    if (!subject.address && !(subject.city || reqBody.city)) return res;
+    if (!subject.address && (subject.city || reqBody.city)) subject.address = [subject.city || reqBody.city, subject.state || reqBody.state].filter(Boolean).join(', ');
+    const out = await compAi.review(payload, subject, {
+      side: 'server',
+      alreadyRetried: clientFresh,
+      retry: async () => {
+        if (Date.now() - t0 > COMP_AI_RETRY_MAX_FIRST_MS) return { __compAiRetryDeferred: true };
+        const freshEvent = Object.assign({}, event, { body: JSON.stringify(Object.assign({}, reqBody, { compAiFresh: true })) });
+        const r2 = await compAi.runFresh(() => compAiEngineHandler(freshEvent));
+        try { return JSON.parse(r2.body); } catch (e) { return null; }
+      },
+    });
+    return Object.assign({}, res, { body: JSON.stringify(out.result) });
+  } catch (e) {
+    return res; /* Comp AI must never break a comps response */
+  }
+};
+
+exports._test = { compAiEngineHandler, cachedSubjectMatches, attachAiReader, cleanSubjectAddress, valuationApprovedFor, listingBlocksApproval, stripValuationApproval, anchorTie, effectiveNowMs, stableRowKey, propertyClassOf, compQualification, saleClassification, trustedSaleSource, payloadAnchorsRevalidate, freezePayloadValid, guardRead, verifiedSelectedDistinct, distinctAnchors, attachFactorBreakdowns, canonicalAuditTrail, auditSaleEvidence, compEvidenceClass, compFactorBreakdown, compMissingFactors, compMarketContext, compSelectionExplanation, COMP_EVIDENCE_LABEL, exact3EvidenceComplete, isTroyEditRecord, provenanceClaimTrusted, historicalHeadline, downgradeServedProvenance, ensureCanonicalAudit, auditAddrKey, subjectVerificationFor, priorVerifiedFacts, ENGINE_VERSION, cachePayloadValid, canonicalIdentity, countyForCityZip, COUNTY_BY_ZIP, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, screenFallbackKeys, screenFallbackRecord, screenFallbackSet, screenFallbackGet, applyScreenFallback, screenFallbackBlocked, canonicalFreezeKeys, canonicalFreezeGet, freezePayloadValid, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, tryListing, tryListingGrok, grokListingLabel, tierAnchors, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, parseCityState, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
