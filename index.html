@@ -40,7 +40,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-21.final-elite-r21-hangup-wrap';
+window.CC_BUILD_STAMP = '2026-12-29.p0-16-audit-fresh';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -7896,15 +7896,47 @@ function compAuditSameHouse(a, b){
   if(typeof compAddrSameHouse === 'function') return compAddrSameHouse(a, b);
   return compAuditKey(a) === compAuditKey(b);
 }
+/* p0-16: saved audit trails are versioned. ccCompAuditTrailV1 held
+   unstamped trails (Dec 28 Birmingham 2017 sale / Greenville showing
+   Dayton comps) and is never read as current again. V2 entries carry
+   engineVersion + subject address and are refused unless both match. */
+const COMP_AUDIT_STORE_KEY = 'ccCompAuditTrailV2';
+const COMP_AUDIT_ENGINE = 'p0-16';
+let compAuditPriorSaved = null; /* old/unstamped same-house trail: history only, never current */
+let compAuditUnavailable = ''; /* p0-16: fresh read failed/timed out -> unavailable, never saved trail */
+function compAuditEntryCurrent(entry, addr){
+  if(!entry || typeof entry !== 'object') return false;
+  if(entry.engineVersion !== COMP_AUDIT_ENGINE) return false;
+  const subj = entry.addr || (entry.auditTrail && entry.auditTrail.subject) || '';
+  if(!subj || !addr) return false;
+  return compAuditSameHouse(subj, addr);
+}
 function compAuditStoreRead(){
-  try{ const store = JSON.parse(localStorage.getItem('ccCompAuditTrailV1') || '{}');
+  try{ const store = JSON.parse(localStorage.getItem(COMP_AUDIT_STORE_KEY) || '{}');
     return (store && typeof store === 'object' && !Array.isArray(store)) ? store : {}; }
   catch(e){ return {}; } /* malformed storage never blanks the panel */
 }
+function compAuditLegacyPrior(addr){
+  /* Pre-p0-16 V1 trail for this same house: kept for history display only. */
+  try{
+    const old = JSON.parse(localStorage.getItem('ccCompAuditTrailV1') || '{}');
+    if(!old || typeof old !== 'object') return null;
+    const key = compAuditKey(addr);
+    const e = old[key] || null;
+    const t = e ? compAuditNormalize(e.auditTrail || e, addr) : compAuditLegacyRestore(old, addr);
+    if(t && t.subject && !compAuditSameHouse(t.subject, addr)) return null;
+    return t || null;
+  }catch(e){ return null; }
+}
 function compAuditRestoreFor(addr){
   const store = compAuditStoreRead(); const key = compAuditKey(addr);
-  compAuditTrail = store[key] ? compAuditNormalize(store[key].auditTrail || store[key], addr)
-    : compAuditLegacyRestore(store, addr);
+  compAuditPriorSaved = null;
+  let entry = store[key] || null;
+  if(entry && !compAuditEntryCurrent(entry, addr)){ compAuditPriorSaved = compAuditNormalize(entry.auditTrail || entry, addr); entry = null; }
+  compAuditTrail = entry ? compAuditNormalize(entry.auditTrail || entry, addr) : null;
+  if(compAuditTrail && compAuditTrail.subject && !compAuditSameHouse(compAuditTrail.subject, addr)) compAuditTrail = null;
+  if(!compAuditTrail && !compAuditPriorSaved) compAuditPriorSaved = compAuditLegacyPrior(addr);
+  if(compAuditPriorSaved) compAuditPriorSaved.restoredHistorical = true;
   /* Saved/restored trail is historical evidence for display/history;
      it cannot create CURRENT verified status until a fresh canonical
      audit is adopted for this house (compAuditAdopt). */
@@ -8193,9 +8225,16 @@ function compAuditAdopt(addr, incoming, response){
   if(!next && response) next = compAuditBuildFromCanonical(addr, response);
   const prevCurrent = (compAuditTrail && compAuditPropertyId === key) ? compAuditTrail : null;
   const prevStored = compAuditRestoreFor(addr);
-  const prev = prevCurrent || prevStored;
-  if(!next){ compAuditTrail = prev || null; compAuditPropertyId = compAuditTrail ? key : '';
-    return compAuditTrail; }
+  const prevPrior = compAuditPriorSaved;
+  const prev = prevCurrent || prevStored || prevPrior;
+  if(next){ next.restoredHistorical = false; compAuditUnavailable = ''; }
+  if(!next){
+    /* p0-16: no fresh audit in this read. A saved trail (even current-version)
+       is history only — never shown as the current Selected Comparable Sales. */
+    const saved = prev || null;
+    if(saved){ compAuditPriorSaved = saved; compAuditPriorSaved.restoredHistorical = true; }
+    compAuditTrail = null; compAuditPropertyId = '';
+    return null; }
   if(prev && !(prev.at === next.at
       && JSON.stringify(prev.selected.map(r => r.id)) === JSON.stringify(next.selected.map(r => r.id))
       && JSON.stringify(prev.rejected.map(r => r.id)) === JSON.stringify(next.rejected.map(r => r.id))))
@@ -8216,13 +8255,15 @@ function compPersistAuditTrail(addrOpt){
     const existing = store[key] ? compAuditNormalize(store[key].auditTrail || store[key], addr)
       : compAuditLegacyRestore(store, addr);
     const newRows = compAuditTrail.selected.length + compAuditTrail.rejected.length;
+    if(existing && !compAuditEntryCurrent(store[key] || { addr: addr, engineVersion: COMP_AUDIT_ENGINE }, addr)) existing = null;
+    if(compAuditTrail.restoredHistorical === true) return; /* p0-16: a saved trail is never re-saved as current */
     if(existing && (existing.selected.length + existing.rejected.length) > 0 && newRows === 0){
       compAuditTrail = existing; compAuditPropertyId = key; return; /* valid history stands */
     }
     if(existing && existing.at !== compAuditTrail.at
         && !(compAuditTrail.history || []).some(h => h.at === existing.at))
       compAuditTrail = compAuditMergeHistory(existing, compAuditTrail);
-    store[key] = { addr: addr, propertyId: key, at: compAuditTrail.at || new Date().toISOString(),
+    store[key] = { engineVersion: COMP_AUDIT_ENGINE, addr: addr, propertyId: key, at: compAuditTrail.at || new Date().toISOString(),
       verification: (typeof compSubjectVerification !== 'undefined') ? compSubjectVerification : null,
       auditTrail: compAuditTrail };
     Object.keys(store).forEach(k => { if(k !== key && store[k] && store[k].addr
@@ -8230,7 +8271,7 @@ function compPersistAuditTrail(addrOpt){
     const keys = Object.keys(store).sort((a, b) =>
       String((store[a] && store[a].at) || '').localeCompare(String((store[b] && store[b].at) || '')));
     keys.slice(0, Math.max(0, keys.length - 50)).forEach(k => delete store[k]); /* cap 50 houses */
-    localStorage.setItem('ccCompAuditTrailV1', JSON.stringify(store));
+    localStorage.setItem(COMP_AUDIT_STORE_KEY, JSON.stringify(store));
   }catch(e){}
 }
 function compAuditComplete(trail){
@@ -8272,9 +8313,28 @@ function compDeterministicToggleHtml(d){
     +'<div style="font-weight:800;margin-top:8px">Surviving</div>'+(r.surviving.map(function(x){return row(x,false)}).join('')||'<div>None</div>')
     +'<div style="font-weight:800;margin-top:8px">Rejected</div>'+(r.rejected.map(function(x){return row(x,true)}).join('')||'<div>None</div>')+'</details>';
 }
+function compMarkAuditUnavailable(addr){
+  try{
+    if(compAuditTrail && !compAuditTrail.restoredHistorical) compAuditPriorSaved = compAuditTrail;
+    compAuditTrail = null; compAuditPropertyId = '';
+    compAuditUnavailable = 'Comps unavailable — the fresh comp read failed or timed out. Saved earlier results are not shown as current. Tap Retry.';
+    ['compARV','piArv'].forEach(id => { const el = document.getElementById(id); if(el) el.value = ''; });
+    if(typeof renderCompInsights === 'function') renderCompInsights();
+  }catch(e){}
+}
+function compAuditPriorHtml(p){
+  if(!p || !p.counts) return '';
+  return '<div class="comp-audit-prior" style="font-size:12px;opacity:.85;margin-top:8px">Prior saved audit (history only, not the current read)'
+    + (p.at ? ' · ' + esc(String(p.at).slice(0, 10)) : '') + ' · ' + p.counts.selected + ' selected / ' + p.counts.rejected + ' rejected'
+    + ((p.selected || []).length ? ' · selected then: ' + esc(p.selected.map(r => r.address).join('; ')) : '') + '</div>';
+}
 function compAuditTrailHtml(trailOpt, opts){
-  const a = trailOpt || compAuditTrail;
-  if(!a) return '<div style="font-size:13px;opacity:.85">No comp audit trail loaded for this house yet — load comps first. Nothing invented.</div>';
+  let a = trailOpt || compAuditTrail;
+  if(compAuditUnavailable && (!trailOpt || a === compAuditTrail || !a)) return '<div class="comp-audit-unavailable" data-comps-unavailable="1" style="font-size:13px;color:#ffcc66;font-weight:800;margin-top:8px">⚠️ ' + esc(compAuditUnavailable) + '</div>'
+    + compAuditPriorHtml(compAuditPriorSaved);
+  if(a && a.restoredHistorical === true){ if(!compAuditPriorSaved) compAuditPriorSaved = a; a = null; }
+  if(!a) return '<div style="font-size:13px;opacity:.85">No current comp audit trail for this house yet — load comps first. Nothing invented.</div>'
+    + compAuditPriorHtml(typeof compAuditPriorSaved !== 'undefined' ? compAuditPriorSaved : null);
   const grid = rows => '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:8px;margin-top:6px">'
     + rows.map(r => compAuditRowHtml(r, opts)).join('') + '</div>';
   const se = (a.selectionExplanation && typeof a.selectionExplanation === 'object')
@@ -9020,7 +9080,7 @@ function compPersistState(){
        snapshot that card under the new address. */
     if(!compLoadedAddr || !(typeof compAddrSameHouse === 'function' && compAddrSameHouse(compLoadedAddr, addr))) html.compSubjectCard = '';
     const head = document.getElementById('compSubjectHead');
-    const snap = { v:9, /* v9 p0-15: subject-checked snapshot — orphans pre-p0-15 cross-house snapshots */ addr:addr, /* v6: v5 could restore a stale searched card under a new house */ ts:Date.now(), fields:fields, html:html,
+    const snap = { v:10, engineVersion: COMP_AUDIT_ENGINE, /* p0-16 v10: engine-stamped snapshot */ /* v9 p0-15: subject-checked snapshot — orphans pre-p0-15 cross-house snapshots */ addr:addr, /* v6: v5 could restore a stale searched card under a new house */ ts:Date.now(), fields:fields, html:html,
       subjectHead: '📍 ' + addr, /* derived from snapshot house, never a lagging heading */
       subjectCardShown: !!(document.getElementById('compSubjectCard') && document.getElementById('compSubjectCard').style.display !== 'none'),
       loadMsg: ((document.getElementById('compLoadMsg')||{}).textContent || ''),
@@ -9053,7 +9113,7 @@ function compRestoreState(){
     const raw = sessionStorage.getItem('ccCompsStateV1');
     if(!raw) return false;
     const s = JSON.parse(raw);
-    if(!s || !s.addr || s.v !== 9){ try{ sessionStorage.removeItem('ccCompsStateV1'); }catch(e){} return false; } /* stale snapshot: re-pull */
+    if(!s || !s.addr || s.v !== 10 || s.engineVersion !== COMP_AUDIT_ENGINE){ try{ sessionStorage.removeItem('ccCompsStateV1'); }catch(e){} return false; } /* stale snapshot: re-pull */
     const _snapPicked = (s.rows || []).filter(r => (s.picks || []).indexOf(r.address) >= 0 || r.starred);
     if(_snapPicked.some(r => r.accuracyScore == null)){ try{ sessionStorage.removeItem('ccCompsStateV1'); }catch(e){} return false; } /* unscored picks never restore */
     /* Explicit new subject wins: a different-house snapshot is dead. */
@@ -9080,7 +9140,7 @@ function compRestoreState(){
     compExact3Stampable = false; /* B2: re-verified after audit adopt below, never trusted from snapshot */
     compConfidence = s.confidence || '';
     compConfidenceText = String(s.confidenceText || '').replace(/\$[\d,]+(?:\.\d+)?\s*[kK]?\b/g, '[withheld]'); compBedBathMatch = s.bedBath || null;
-    compAppraiserFallback = s.fallback || null; compSubjectVerification = s.verification || compDeriveVerification(s.detail && s.detail.property, null); /* 0027 */ compAuditTrail = (typeof compAuditAdopt === 'function') ? compAuditAdopt(s.addr, s.auditTrail, null) : (s.auditTrail || null); compSubjectIsLot = !!s.isLot;
+    compAppraiserFallback = s.fallback || null; compSubjectVerification = s.verification || compDeriveVerification(s.detail && s.detail.property, null); /* 0027 */ compAuditTrail = null; /* p0-16: snapshot audit is never current; fresh run below decides */ compSubjectIsLot = !!s.isLot;
     compLotMarketValue = s.lotValue != null ? s.lotValue : null;
     compLotAcres = s.lotAcres != null ? s.lotAcres : null;
     compSubjectSqft = s.sqft != null ? s.sqft : null; compSubjectAvm = s.avm != null ? s.avm : null;
@@ -9130,6 +9190,15 @@ function compRestoreState(){
     renderCompMap({ preserveView:true });
     if(typeof updateQuickOfferResult === 'function') updateQuickOfferResult();
     compRestoring = false;
+    /* p0-16: a restored snapshot is a placeholder only — always re-run
+       fresh comps for the restored subject so saved trails never stand. */
+    (function(addr){ setTimeout(function(){
+      try{
+        if(typeof compAddrSameHouse === 'function' && compLoadedAddr && !compAddrSameHouse(compLoadedAddr, addr)) return;
+        const box = document.getElementById('compListAddr'); if(box && !String(box.value || '').trim()) box.value = addr;
+        if(typeof loadCompsForAddress === 'function') loadCompsForAddress();
+      }catch(e){}
+    }, 0); })(s.addr);
     return true;
   }catch(e){ compRestoring = false; return false; }
 }
@@ -12994,9 +13063,10 @@ async function runGeminiComps(){
         if(typeof calcComp === 'function') calcComp();
         return;
       }
+      if(typeof compMarkAuditUnavailable === 'function') compMarkAuditUnavailable(addr);
       box.innerHTML = '<div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px">'
         + '<div style="font-weight:800">✨ Gemini second read</div>'
-        + '<div style="color:var(--muted);margin-top:4px">' + esc((d && d.error) || 'Gemini read unavailable right now — the numbers above still stand.') + '</div>'
+        + '<div style="color:var(--muted);margin-top:4px" data-comps-unavailable="1">' + esc('Comps unavailable — the fresh comp read failed or timed out. Saved earlier results are not shown as current. Tap Retry.') + '</div>'
         + ((d && d.diag) ? '<div style="color:var(--muted);font-size:11px;margin-top:4px">' + esc(d.diag) + '</div>' : '')
         + '<div style="margin-top:10px"><button class="btn small primary" onclick="loadCompsForAddress()">↻ Retry comps</button></div>'
         + geminiListingLineHtml(geminiListingState && geminiListingState.addr === addr ? geminiListingState.li : null) + '</div>';
@@ -13122,7 +13192,8 @@ async function runGeminiComps(){
     if(typeof compPersistState === 'function') compPersistState();
   }catch(e){
     if(geminiStale()) return;
-    box.innerHTML = '<div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px"><div style="font-weight:800">✨ Gemini second read</div><div style="color:var(--muted);margin-top:4px">Gemini read unavailable right now — the numbers above still stand.</div><div style="margin-top:10px"><button class="btn small primary" onclick="loadCompsForAddress()">↻ Retry comps</button></div></div>';
+    if(typeof compMarkAuditUnavailable === 'function') compMarkAuditUnavailable(typeof addr !== 'undefined' ? addr : '');
+    box.innerHTML = '<div style="background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px"><div style="font-weight:800">✨ Gemini second read</div><div style="color:var(--muted);margin-top:4px" data-comps-unavailable="1">Comps unavailable — the fresh comp read failed or timed out. Saved earlier results are not shown as current. Tap Retry.</div><div style="margin-top:10px"><button class="btn small primary" onclick="loadCompsForAddress()">↻ Retry comps</button></div></div>';
   }
 }
 async function runCountyVerify(){

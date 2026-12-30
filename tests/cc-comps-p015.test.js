@@ -122,7 +122,7 @@ test('Bug 2: client index.html subject guards and inline script syntax', () => {
   const idxHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   assert.match(idxHtml, /function compPayloadMatchesAddr\(/);
   assert.match(idxHtml, /ccScreenCacheV2:p0-15:/);
-  assert.match(idxHtml, /s\.v !== 9/);
+  assert.match(idxHtml, /s\.v !== 10/);
   assert.match(idxHtml, /c\.d\.engineVersion !== 'p0-15'/);
 
   const fnSame = idxHtml.match(/function compAddrSameHouse\([\s\S]*?\n\}/)[0];
