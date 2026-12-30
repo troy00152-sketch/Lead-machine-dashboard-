@@ -185,6 +185,14 @@
       var dist = c.distance != null ? Number(c.distance) : (c.distanceMiles != null ? Number(c.distanceMiles) : null);
       if (dist != null && isFinite(dist) && dist > MAX_DISTANCE_MI)
         flag('distance', 'Distance: ' + label + ' is ' + dist + ' mi from the subject (engine limit ' + MAX_DISTANCE_MI + ' mi)', label);
+      /* p0-19: new-build vs older-subject guard (e.g. Birmingham 2025 new-builds for 1930 subject) */
+      var subjYr = Number(subj.yearBuilt) > 1600 ? Number(subj.yearBuilt) : (Number(s.yearBuilt) > 1600 ? Number(s.yearBuilt) : null);
+      var compYr = Number(c.yearBuilt) > 1600 ? Number(c.yearBuilt) : null;
+      if (compYr && compYr >= 2020 && subjYr && (subjYr <= 1985 || (compYr - subjYr) >= 40)) {
+        flag('new_build', 'New-build mismatch: ' + label + ' built ' + compYr + ' vs subject built ' + subjYr + ' — not an equivalent direct comp', label);
+      } else if (compYr && compYr >= 2020 && !subjYr && /county-appraised reconciliation|reconciled toward county appraised/i.test(why + ' ' + str(result.basis))) {
+        flag('new_build_reconciled', 'Spec-less new-build reconciliation: ' + label + ' built ' + compYr + ' adjusted via county-appraised fallback with subject yearBuilt missing', label);
+      }
       if (flags.length > before) badIdx[i] = true;
     });
 
@@ -317,7 +325,54 @@
   function runFresh(fn) { return freshAls ? freshAls.run({ fresh: true }, fn) : fn(); }
   function isFreshRun() { try { var st = freshAls && freshAls.getStore(); return !!(st && st.fresh); } catch (e) { return false; } }
 
+  /* p0-19: ONE shared address normalizer & canonical comps request builder for
+     Quick Offer, Analyze Property, and every other client comps caller. */
+  var CACHE_REV = 'p0-19';
+  function normalizeAddress(addr) {
+    var raw = str(addr).replace(/\s+/g, ' ').trim();
+    if (!raw) return '';
+    /* Strip stray comma before 5-digit ZIP ("Birmingham, AL, 35208" -> "Birmingham, AL 35208") */
+    return raw.replace(/,\s*(\d{5}(?:-\d{4})?)\s*$/, ' $1').replace(/\s+,/g, ',').trim();
+  }
+  function buildCompsRequest(addr, opts) {
+    opts = opts || {};
+    var normAddr = normalizeAddress(addr);
+    var src = opts.subject && typeof opts.subject === 'object' ? opts.subject : {};
+    var subject = {
+      address: normAddr,
+      beds: src.beds != null && src.beds !== '' ? Number(src.beds) : null,
+      baths: src.baths != null && src.baths !== '' ? Number(src.baths) : null,
+      sqft: Number(src.sqft) > 0 ? Number(src.sqft) : null,
+      yearBuilt: Number(src.yearBuilt) > 1600 ? Number(src.yearBuilt) : null,
+      isLot: src.isLot === true,
+      apn: src.apn || null,
+      county: src.county || null,
+      subdivision: src.subdivision || null,
+      neighborhood: src.neighborhood || null,
+      lotSizeSqft: src.lotSizeSqft != null ? Number(src.lotSizeSqft) : null,
+      lotAcres: src.lotAcres != null ? Number(src.lotAcres) : null,
+      style: src.style || null,
+      propertyType: src.propertyType || null,
+      units: src.units != null ? Number(src.units) : null,
+      conditionText: src.conditionText || null
+    };
+    var body = {
+      subject: subject,
+      sales: Array.isArray(opts.sales) ? opts.sales : [],
+      repairs: opts.repairs != null ? Math.max(0, Number(opts.repairs) || 0) : 30000,
+      budgetMs: Number(opts.budgetMs) > 0 ? Number(opts.budgetMs) : 14000,
+      systemArv: Number(opts.systemArv) > 0 ? Number(opts.systemArv) : null,
+      systemArvProvenance: opts.systemArvProvenance || null,
+      systemArvAnchors: Array.isArray(opts.systemArvAnchors) ? opts.systemArvAnchors : null
+    };
+    if (opts.compAiFresh === true) body.compAiFresh = true;
+    return body;
+  }
+
   return {
+    CACHE_REV: CACHE_REV,
+    normalizeAddress: normalizeAddress,
+    buildCompsRequest: buildCompsRequest,
     runFresh: runFresh,
     isFreshRun: isFreshRun,
     COMP_AI_VERSION: COMP_AI_VERSION,

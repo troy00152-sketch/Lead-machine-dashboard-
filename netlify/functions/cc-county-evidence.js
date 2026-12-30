@@ -773,9 +773,10 @@ async function pittEvidence(q, fetchFn) {
     /* p0-18: Pitt GIS nearAll pulled up to 19 sequential pages (~8,000 full polygons),
        blowing past Netlify's 26s limit on live. Query recent 3 sale years bounded to
        2 pages (7s/page), and only pull 1 older page if recent yields <15 rows. */
-    const _env = { geometry: [center.lon - 0.025, center.lat - 0.02, center.lon + 0.025, center.lat + 0.02].join(','),
+    /* p0-19: tighter +-0.018/0.015 envelope + simplified geometry cuts Pitt GIS payload 499KB -> 181KB (4x faster on Lambda). */
+    const _env = { geometry: [center.lon - 0.018, center.lat - 0.015, center.lon + 0.018, center.lat + 0.015].join(','),
       geometryType: 'esriGeometryEnvelope', inSR: '4326', spatialRel: 'esriSpatialRelIntersects',
-      outFields: fields, returnGeometry: 'true', outSR: '4326', resultRecordCount: '1000' };
+      outFields: fields, returnGeometry: 'true', maxAllowableOffset: '0.001', geometryPrecision: '4', outSR: '4326', resultRecordCount: '1000' };
     const _pittPages = async (where, maxPages) => {
       const out = [];
       for (let pg = 0; pg < maxPages; pg++) {
@@ -2553,7 +2554,7 @@ async function enrichEvidence(r, q, fetchFn, deadlineAt) {
     } else if (subjectFacts && r.adapter === 'al-jefferson-capture') {
       const subj = Object.assign({ address: q.street + (q.city ? ', ' + q.city : '') + ', AL ' + (q.zip || '') }, subjectFacts);
       subjectFacts = (await jeffersonCaptureEnrich([subj], fetchFn))[0];
-    } else if (subjectFacts && (r.adapter === 'pitt-gis' || r.adapter === 'pitt-gis+ncpts-merge')) {
+    } else if (subjectFacts && !(subjectFacts.beds > 0 && subjectFacts.baths > 0) && (r.adapter === 'pitt-gis' || r.adapter === 'pitt-gis+ncpts-merge')) {
       /* Phase10 defect: Pitt subject never got the building-table join */
       const subj = Object.assign({ address: q.street }, subjectFacts,
         { parcelNum: subjectFacts.parcelNum || String(subjectFacts.apn || '').replace(/[^0-9]/g, '') });

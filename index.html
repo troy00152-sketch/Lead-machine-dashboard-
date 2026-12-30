@@ -41,7 +41,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-29.p0-18-comps-fix';
+window.CC_BUILD_STAMP = '2026-12-29.p0-19-comps-unified';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -938,7 +938,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-29.p0-18-comps-fix</div><script>try{var _bs=document.getElementById("ccBuildStamp");if(_bs&&window.CC_BUILD_STAMP)_bs.textContent="Build "+window.CC_BUILD_STAMP;}catch(e){}</script></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-29.p0-19-comps-unified</div><script>try{var _bs=document.getElementById("ccBuildStamp");if(_bs&&window.CC_BUILD_STAMP)_bs.textContent="Build "+window.CC_BUILD_STAMP;}catch(e){}</script></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -7443,14 +7443,18 @@ function compPayloadMatchesAddr(d, addr){
   return (typeof compAddrSameHouse === 'function') ? compAddrSameHouse(sa, addr) : String(sa).trim().toLowerCase() === String(addr).trim().toLowerCase();
 }
 function compScreenCacheKey(addr){ return 'ccScreenCacheV2:p0-15:' + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,'-'); }
+const COMP_SCREEN_CACHE_REV = 'p0-19'; /* p0-19: drops all pre-p0-19 browser Screen copies */
 function compScreenCacheSet(addr,d){
-  try{ if(!addr||!d||!(+d.arv>0)||d.insufficientReason||d.quarantineHold||compListingBlocked(d.listing)||!compPayloadMatchesAddr(d,addr)) return;
-    localStorage.setItem(compScreenCacheKey(addr), JSON.stringify({ts:Date.now(),d:Object.assign({},d,{valuationApproved:false,serverApproved:false,panelStatus:'REVIEW — NOT APPROVED',screenCached:true})})); if(typeof compScreenRemember==='function') compScreenRemember(addr,d);
+  try{ if(!addr||!d||!(+d.arv>0)||d.insufficientReason||d.quarantineHold||d.compAiBlocked||compListingBlocked(d.listing)||!compPayloadMatchesAddr(d,addr)) return;
+    if(typeof CompAI !== 'undefined' && CompAI && CompAI.validate(d, addr).verdict === 'flag') return;
+    localStorage.setItem(compScreenCacheKey(addr), JSON.stringify({rev:COMP_SCREEN_CACHE_REV,ts:Date.now(),d:Object.assign({},d,{valuationApproved:false,serverApproved:false,panelStatus:'REVIEW — NOT APPROVED',screenCached:true})})); if(typeof compScreenRemember==='function') compScreenRemember(addr,d);
   }catch(e){}
 }
 function compScreenCacheGet(addr){
   try{ const c=JSON.parse(localStorage.getItem(compScreenCacheKey(addr))||'null');
-    if(!c||!c.d||!(+c.d.arv>0)||(c.d.engineVersion && c.d.engineVersion !== 'p0-15')||!compPayloadMatchesAddr(c.d,addr)||Date.now()-c.ts>24*60*60*1000) return null; return c.d;
+    if(!c||c.rev!==COMP_SCREEN_CACHE_REV||!c.d||!(+c.d.arv>0)||(c.d.engineVersion && c.d.engineVersion !== 'p0-15')||!compPayloadMatchesAddr(c.d,addr)||Date.now()-c.ts>24*60*60*1000) return null;
+    if(typeof CompAI !== 'undefined' && CompAI && CompAI.validate(c.d, addr).verdict === 'flag') return null;
+    return c.d;
   }catch(e){ return null; }
 }
 /* Dec27 gates patch: cold ccScreenCacheV1 (first post-deploy load)
@@ -10300,12 +10304,13 @@ function updateQuickOfferResult(){
       res.innerHTML = '<div data-screen-cards="1" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:8px">'
         + '<div class="card" style="text-align:center;padding:12px"><div style="font-size:11px;color:#ffcc66;font-weight:800">Screen ARV (NOT APPROVED)</div><div style="font-size:22px;font-weight:800;color:#ffcc66">' + _m(_scrQ.arv) + '</div><div style="font-size:11px;color:var(--muted)">low confidence · not stamped</div></div>'
         + '<div class="card" style="text-align:center;padding:12px"><div style="font-size:11px;color:#ffcc66;font-weight:800">Screen MAO (NOT APPROVED)</div><div style="font-size:22px;font-weight:800;color:#ffcc66">' + _m(_scrQ.mao) + '</div><div style="font-size:11px;color:var(--muted)">do not quote/copy</div></div>'
-        + '<div class="card" style="text-align:center;padding:12px"><div style="font-size:11px;color:#ffcc66;font-weight:800">Screen LAO (NOT APPROVED)</div><div style="font-size:22px;font-weight:800;color:#ffcc66">' + _m(_scrQ.lao) + '</div><div style="font-size:11px;color:var(--muted)">repairs ' + _m(_scrQ.repairs) + '</div></div></div>';
+        + '<div class="card" style="text-align:center;padding:12px"><div style="font-size:11px;color:#ffcc66;font-weight:800">Screen LAO (NOT APPROVED)</div><div style="font-size:22px;font-weight:800;color:#ffcc66">' + _m(_scrQ.lao) + '</div><div style="font-size:11px;color:var(--muted)">repairs ' + _m(_scrQ.repairs) + '</div></div></div>'
+        + ((typeof compAiPanelHtml === 'function') ? compAiPanelHtml() : '');
       if(copyBtn){ copyBtn.style.display = ''; copyBtn.disabled = true; copyBtn.setAttribute('aria-disabled','true');
         copyBtn.title = 'Copy Offer Summary is disabled until the valuation is server-approved'; }
     } else if(arv > 0 || compLoadedAddr){
       res.style.display = 'block';
-      res.innerHTML = compUnapprovedHoldHtml();
+      res.innerHTML = ((typeof compAiPanelHtml === 'function') ? compAiPanelHtml() : '') + compUnapprovedHoldHtml();
       if(copyBtn){ copyBtn.style.display = ''; copyBtn.disabled = true; copyBtn.setAttribute('aria-disabled','true');
         copyBtn.title = 'Copy Offer Summary is disabled until the valuation is server-approved'; }
     } else if(typeof clearQuickOfferResult === 'function') clearQuickOfferResult();
@@ -10358,7 +10363,7 @@ function updateQuickOfferResult(){
     <div class="card" style="text-align:center;padding:12px;border-color:var(--green)"><div style="font-size:11px;color:var(--muted);font-weight:700">MAO (ceiling)</div><div style="font-size:22px;font-weight:800;color:var(--green)">$${mao.toLocaleString()}</div><div style="font-size:11px;color:var(--muted)">${tier ? tier + ' tier' : ''}${disclosure ? '<br>' + disclosure : ''}</div></div>
     <div class="card" style="text-align:center;padding:12px;border-color:var(--blue)"><div style="font-size:11px;color:var(--muted);font-weight:700">LAO (open)</div><div style="font-size:22px;font-weight:800;color:var(--blue)">$${lao.toLocaleString()}</div><div style="font-size:11px;color:var(--muted)">start here${disclosure ? '<br>' + disclosure : ''}</div></div>
   </div>
-  <div style="font-size:12px;color:var(--muted);margin-top:8px">${addr} · Repairs $${repairs.toLocaleString()}${disclosure ? ' · ' + disclosure : ''}</div>`;
+  <div style="font-size:12px;color:var(--muted);margin-top:8px">${addr} · Repairs $${repairs.toLocaleString()}${disclosure ? ' · ' + disclosure : ''}</div>` + ((typeof compAiPanelHtml === 'function') ? compAiPanelHtml() : '');
   // Store for copy (disclosure travels with the numbers)
   window._qoData = { addr, arv, repairs, mao, lao, tier, picks, disclosure };
 }
@@ -11920,7 +11925,7 @@ function renderCompMapPanel(allRows, useSeed){
      selected, NOT legacy manual picks (header 0 vs audit 2/3/1). */
   const _detSurv = (typeof compScreenPayload!=='undefined'&&compScreenPayload&&compScreenPayload.deterministicRefactor&&Array.isArray(compScreenPayload.deterministicRefactor.surviving)) ? compScreenPayload.deterministicRefactor.surviving.length : null;
   const _auditSel = (typeof compAuditTrail!=='undefined'&&compAuditTrail&&compAuditTrail.counts&&compAuditTrail.counts.selected!=null) ? compAuditTrail.counts.selected : null;
-  const _selectedCount = (_detSurv!=null && !(_detSurv===0 && _auditSel>0)) ? _detSurv : ((_auditSel!=null) ? _auditSel : picked.length); /* Plainfield: surviving [] is empty, audit selected wins */
+  const _selectedCount = (_auditSel != null && _auditSel > 0) ? _auditSel : ((_detSurv != null) ? _detSurv : picked.length); /* p0-19: audit selected count wins over partial detSurv */
   const adj = picked.map(r => (r.adjustedAmount != null && r.adjustedAmount >= 0.5 * r.amount && r.adjustedAmount <= 1.5 * r.amount) ? r.adjustedAmount : r.amount);
   const range = adj.length ? money(Math.min.apply(null, adj)) + ' – ' + money(Math.max.apply(null, adj)) : '—';
   const repairs = (typeof compRepairsValue === 'function') ? compRepairsValue() : 30000;
@@ -11970,7 +11975,7 @@ function renderCompMapPanel(allRows, useSeed){
     + '<div class="cmp-h" style="margin-top:16px">Selected comparables</div>';
   if(!ordered.length) html += '<div style="color:#9fc7e8;font-size:13px">No comparable sales loaded yet.</div>';
   ordered.forEach(r=>{
-    const isPicked = compPicks.indexOf(r.address) >= 0;
+    const isPicked = compPicks.indexOf(r.address) >= 0 || r.starred === true || r.kind === 'best';
     const excl = exclByAddr[r.address] && !compRows.some(x => x.address === r.address) ? exclByAddr[r.address] : null;
     const photo = compMapPhotoFor(r.latitude, r.longitude, r.photoUrl || r.photo_url || null, r.address, r.mlsPhotoUrl || r.mls_photo_url || r.listingPhotoUrl || null);
     const ppsf = r.ppsf || (r.amount && r.sqft ? Math.round(r.amount / r.sqft) : null);
@@ -12927,7 +12932,7 @@ function geminiCacheGet(addr, repairs){
     const raw = localStorage.getItem(geminiCacheKey(addr, repairs));
     if(!raw) return null;
     const c = JSON.parse(raw);
-    if(!c || !c.d || c.d.status !== 'ok' || !(+c.d.arv > 0) || c.d.stampable !== true || (c.d.engineVersion && c.d.engineVersion !== 'p0-15') || (typeof compPayloadMatchesAddr === 'function' && !compPayloadMatchesAddr(c.d, addr)) || Date.now() - c.ts > 24*60*60*1000) return null; /* P0 withheld/thin/pool + pre-canonical/cross-house poison never serves */
+    if(!c || c.rev !== 'p0-19' || !c.d || c.d.status !== 'ok' || !(+c.d.arv > 0) || c.d.stampable !== true || (c.d.engineVersion && c.d.engineVersion !== 'p0-15') || (typeof compPayloadMatchesAddr === 'function' && !compPayloadMatchesAddr(c.d, addr)) || Date.now() - c.ts > 24*60*60*1000) return null; /* P0 withheld/thin/pool + pre-canonical/cross-house poison never serves */
     /* B2: legacy stampable cache with <3 evidence-verified selected
        sales never serves as exact3 (troy-edit/2224-seed excepted). */
     if(typeof compGeminiPayloadEvidenceOk === 'function' && !compGeminiPayloadEvidenceOk(addr, c.d)) return null;
@@ -12940,7 +12945,7 @@ function geminiCacheSet(addr, repairs, d, fallback){
   if(typeof compGeminiPayloadEvidenceOk === 'function' && !compGeminiPayloadEvidenceOk(addr, d)) return; /* B2 unverified stampable never caches */
   try{ const k=geminiCacheKey(addr, repairs); if(localStorage.getItem(k)) return; /* first same-day wins */
     const clean = Object.assign({}, d); delete clean.valuationApproved; delete clean.serverApproved; delete clean.underwritingApproved; /* approval never caches */
-    localStorage.setItem(k, JSON.stringify({ ts: Date.now(), d: clean, fallback: !!fallback })); }catch(e){}
+    localStorage.setItem(k, JSON.stringify({ rev: 'p0-19', ts: Date.now(), d: clean, fallback: !!fallback })); }catch(e){}
 }
 /* p0-17 Comp AI (client guard): shared rules in assets/comp-ai.js. Runs on every
    comps result before numbers render, including saved browser copies. Flag ->
@@ -12958,8 +12963,11 @@ function compAiSearchedSubject(addr){
 }
 async function compAiFreshFetch(addr, sales, repairs){
   try{
+    const payload = (typeof CompAI !== 'undefined' && CompAI && CompAI.buildCompsRequest)
+      ? CompAI.buildCompsRequest(addr, { subject: compAiSearchedSubject(addr), sales: sales || [], repairs: repairs, budgetMs: 14000, compAiFresh: true })
+      : { subject: compAiSearchedSubject(addr), sales: sales || [], repairs: repairs, budgetMs: 14000, compAiFresh: true };
     const r = await ccFetchTimeout('/.netlify/functions/gemini-comps', { method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ subject: compAiSearchedSubject(addr), sales: sales || [], repairs: repairs, budgetMs: 14000, compAiFresh: true }) }, 24000);
+      body: JSON.stringify(payload) }, 24000);
     return await r.json().catch(() => null);
   }catch(e){ return null; }
 }
@@ -13069,26 +13077,25 @@ async function runGeminiComps(){
       const flightKey = geminiCacheKey(addr, geminiRepairs);
       if(!window._geminiFlight) window._geminiFlight = {};
       if(!window._geminiFlight[flightKey]){
+        /* p0-19: ONE shared canonical request builder (CompAI.buildCompsRequest) used by Quick Offer & Analyze Property. */
+        const _sameDet = (compDetailData && compDetailData.property && (!compDetailData.address || compAddrSameHouse(compDetailData.address, addr))) ? compDetailData.property : null;
+        const _reqOpts = {
+          subject: { address: addr, beds: compSubjectBeds,
+            baths: (compBedBathMatch && compBedBathMatch.subjectBaths != null) ? compBedBathMatch.subjectBaths : (typeof compSubjectBaths !== 'undefined' ? compSubjectBaths : null),
+            sqft: compSubjectSqft, isLot: !!compSubjectIsLot,
+            apn: (_sameDet && _sameDet.apn) || null, county: (_sameDet && _sameDet.county) || null,
+            subdivision: (_sameDet && _sameDet.subdivision) || null, neighborhood: (_sameDet && _sameDet.neighborhood) || null,
+            lotSizeSqft: (_sameDet && (_sameDet.lotSizeSqft != null ? _sameDet.lotSizeSqft : _sameDet.lotSqft)) || null,
+            lotAcres: (_sameDet && _sameDet.lotAcres) || null, style: (_sameDet && _sameDet.style) || null,
+            yearBuilt: (_sameDet && _sameDet.yearBuilt) || null, propertyType: (_sameDet && _sameDet.propertyType) || null,
+            units: (_sameDet && _sameDet.units) || null, conditionText: (_sameDet && (_sameDet.conditionText || _sameDet.condition)) || null },
+          sales: sales, repairs: geminiRepairs, budgetMs: 14000, systemArv: arvNow,
+          systemArvProvenance: (typeof compHeadlineAssertionProvenance === 'function') ? compHeadlineAssertionProvenance(addr, arvNow) : null
+        };
+        const _reqBody = (typeof CompAI !== 'undefined' && CompAI && CompAI.buildCompsRequest) ? CompAI.buildCompsRequest(addr, _reqOpts) : _reqOpts;
         const geminiAsk = () => ccFetchTimeout('/.netlify/functions/gemini-comps', {
           method: 'POST', headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({
-            subject: { address: addr, beds: compSubjectBeds,
-              baths: (compBedBathMatch && compBedBathMatch.subjectBaths != null) ? compBedBathMatch.subjectBaths
-                : (typeof compSubjectBaths !== 'undefined' ? compSubjectBaths : null),
-              sqft: compSubjectSqft, isLot: !!compSubjectIsLot,
-              apn: (compDetailData && compDetailData.property && (!compDetailData.address || compAddrSameHouse(compDetailData.address, addr)) && compDetailData.property.apn) || null,
-              county: (compDetailData && compDetailData.property && (!compDetailData.address || compAddrSameHouse(compDetailData.address, addr)) && compDetailData.property.county) || null,
-              subdivision: (compDetailData && compDetailData.property && (!compDetailData.address || compAddrSameHouse(compDetailData.address, addr)) && compDetailData.property.subdivision) || null,
-              neighborhood: (compDetailData && compDetailData.property && (!compDetailData.address || compAddrSameHouse(compDetailData.address, addr)) && compDetailData.property.neighborhood) || null,
-              lotSizeSqft: (compDetailData && compDetailData.property && (!compDetailData.address || compAddrSameHouse(compDetailData.address, addr)) && (compDetailData.property.lotSizeSqft != null ? compDetailData.property.lotSizeSqft : compDetailData.property.lotSqft)) || null,
-              lotAcres: (compDetailData && compDetailData.property && (!compDetailData.address || compAddrSameHouse(compDetailData.address, addr)) && compDetailData.property.lotAcres) || null,
-              style: (compDetailData && compDetailData.property && (!compDetailData.address || compAddrSameHouse(compDetailData.address, addr)) && compDetailData.property.style) || null,
-              yearBuilt: (compDetailData && compDetailData.property && (!compDetailData.address || compAddrSameHouse(compDetailData.address, addr)) && compDetailData.property.yearBuilt) || null,
-              propertyType: (compDetailData && compDetailData.property && (!compDetailData.address || compAddrSameHouse(compDetailData.address, addr)) && compDetailData.property.propertyType) || null,
-              units: (compDetailData && compDetailData.property && (!compDetailData.address || compAddrSameHouse(compDetailData.address, addr)) && compDetailData.property.units) || null,
-              conditionText: (compDetailData && compDetailData.property && (!compDetailData.address || compAddrSameHouse(compDetailData.address, addr)) && (compDetailData.property.conditionText || compDetailData.property.condition)) || null },
-            sales: sales, repairs: geminiRepairs, budgetMs: 14000, systemArv: arvNow, systemArvProvenance: (typeof compHeadlineAssertionProvenance === 'function') ? compHeadlineAssertionProvenance(addr, arvNow) : null, /* B2: stampable/legacy alone asserts no exact3 */
-          }),
+          body: JSON.stringify(_reqBody),
         }, 24000).then(r => r.json().catch(() => null)); /* round4 serial budget */
         /* Dec 12 Carolyn blank: retry ONCE automatically before error —
            but ONLY a fast failure. Retrying a slow/timed-out canonical
@@ -13256,6 +13263,7 @@ async function runGeminiComps(){
       + (d.distressedRead ? '<div style="font-size:13px;margin-top:4px">Distressed/as-is read: ' + esc(compScrubValuationText(d.distressedRead)) + '</div>' : '')
       + (d.unsafe ? '<div style="color:#ff8080;font-weight:700;font-size:13px;margin-top:6px">⚠️ ' + esc(compScrubValuationText(d.unsafe)) + '</div>' : '')
       + best + excl
+      + ((typeof compAiPanelHtml === 'function') ? compAiPanelHtml() : '')
       + (compAuditTrail ? '<div style="color:var(--muted);font-size:12px;margin-top:6px">🧾 Comp audit trail: ' + compAuditTrail.counts.selected + ' selected · ' + compAuditTrail.counts.rejected + ' rejected/excluded, each with reason + valuation effect — full Selected + rejected sections in the verification panel and Property Detail Expand All (survives reload).</div>' : '')
       + (d.read ? '<div style="font-size:13px;margin-top:6px">' + esc(compScrubValuationText(d.read)) + '</div>' : '')
       + verify

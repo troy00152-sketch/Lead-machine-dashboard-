@@ -1293,7 +1293,8 @@ function normApn(v) {
   const a = String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   return /\d/.test(a) && a.length >= 5 ? a : '';
 }
-const ENGINE_VERSION = 'p0-15'; /* Dec28: orphan pre-78c1da1 p0-13 freeze/cache/pool (Birmingham Dec25 $171,403 Redfin freeze) */ /* Dec24: orphan freeze/cache/headline/pool/legal written by unbounded-legal build */ /* r13 underwriting hardening: orphan pre-r13 freeze/cache/headline */ /* Dec20 P1 sold-only: orphan p0-10 freeze/cache (active/pending/appraised qualified) */ /* Dec20 enrichment: assessor characteristics joined APN-first; orphan p0-7 freeze/cache */ /* Dec20 root-cause qualification gate: orphan p0-6 freeze/cache (2224 vacant/new-build/5bd selected set) */ /* r7 live-fix: orphan pre-county freeze/cache/headline keys (2224 verified0 live) */ /* Dec18 round2: canonical result every surface; p0-3 same-day poison (Hillside $156,479 / 2224 $204,688 / PI $190k surface-local reads) orphaned */ /* Dec17 Garrie: canonical identity no surface facts, NC TRIM/Brook Haven */ /* Dec17 fresh: exhausted-credit cache invalidated */ /* P0 canonical identity version */
+const ENGINE_VERSION = 'p0-15';
+const CACHE_EPOCH = 'p0-19'; /* p0-19: bumps Blobs cache keys so all pre-p0-19 freezes/screen-fallbacks are dropped cleanly */ /* Dec28: orphan pre-78c1da1 p0-13 freeze/cache/pool (Birmingham Dec25 $171,403 Redfin freeze) */ /* Dec24: orphan freeze/cache/headline/pool/legal written by unbounded-legal build */ /* r13 underwriting hardening: orphan pre-r13 freeze/cache/headline */ /* Dec20 P1 sold-only: orphan p0-10 freeze/cache (active/pending/appraised qualified) */ /* Dec20 enrichment: assessor characteristics joined APN-first; orphan p0-7 freeze/cache */ /* Dec20 root-cause qualification gate: orphan p0-6 freeze/cache (2224 vacant/new-build/5bd selected set) */ /* r7 live-fix: orphan pre-county freeze/cache/headline keys (2224 verified0 live) */ /* Dec18 round2: canonical result every surface; p0-3 same-day poison (Hillside $156,479 / 2224 $204,688 / PI $190k surface-local reads) orphaned */ /* Dec17 Garrie: canonical identity no surface facts, NC TRIM/Brook Haven */ /* Dec17 fresh: exhausted-credit cache invalidated */ /* P0 canonical identity version */
 const COUNTY_BY_CITY = { 'birmingham-al':'jefferson','jacksonville-fl':'duval','indianapolis-in':'marion',
   'kinston-nc':'lenoir','pantego-nc':'beaufort','greenville-nc':'pitt','washington-nc':'beaufort','chocowinity-nc':'beaufort','bath-nc':'beaufort','belhaven-nc':'beaufort','waterbury-ct':'new-haven','aurora-nc':'beaufort','plantation-fl':'broward',
   'cleveland-oh':'cuyahoga','kansas-city-mo':'jackson','middletown-ct':'middlesex','fort-lauderdale-fl':'broward','ft-lauderdale-fl':'broward',
@@ -1378,11 +1379,12 @@ function compsCacheKeys(subject, now) {
   const id = canonicalIdentity(subject || {});
   const day = etDay(now);
   const keys = [];
-  if (id.street && id.city) { keys.push('v14:' + ENGINE_VERSION + ':' + day + ':' + id.base); /* ONE canonical result: surface facts never split identity (Garrie Run vs Analyze) */
-    (id.baseAliases || []).forEach((b) => keys.push('v14:' + ENGINE_VERSION + ':' + day + ':' + b)); }
-  else if (id.street) keys.push('v14:' + ENGINE_VERSION + ':' + day + ':' + id.street + '-' + id.zip + '-' + id.county);
-  if (id.apn) { keys.push('v14:' + ENGINE_VERSION + ':' + day + ':apn-' + id.apn + '-' + id.county); /* parcel alias joins surfaces; Elizabeth APNs differ */
-    (id.countyAliases || []).forEach((c) => keys.push('v14:' + ENGINE_VERSION + ':' + day + ':apn-' + id.apn + '-' + c)); }
+  const _cv = ENGINE_VERSION + ':' + CACHE_EPOCH;
+  if (id.street && id.city) { keys.push('v14:' + _cv + ':' + day + ':' + id.base); /* ONE canonical result: surface facts never split identity (Garrie Run vs Analyze) */
+    (id.baseAliases || []).forEach((b) => keys.push('v14:' + _cv + ':' + day + ':' + b)); }
+  else if (id.street) keys.push('v14:' + _cv + ':' + day + ':' + id.street + '-' + id.zip + '-' + id.county);
+  if (id.apn) { keys.push('v14:' + _cv + ':' + day + ':apn-' + id.apn + '-' + id.county); /* parcel alias joins surfaces; Elizabeth APNs differ */
+    (id.countyAliases || []).forEach((c) => keys.push('v14:' + _cv + ':' + day + ':apn-' + id.apn + '-' + c)); }
   return keys;
 }
 function cachedSubjectMatches(cachedSubject, reqSubject) {
@@ -1468,16 +1470,27 @@ function freezePayloadValid(v) {
       (v.best3 || []).some(a => a && Number(a.yearBuilt) >= 2020)) return false; /* r13 freeze revalidation */
   return true;
 }
+/* p0-19: ONE unified cache validity gate for canonicalFreezeGet, compsCacheGet, and screenFallbackGet.
+   Enforces freeze/cachePayloadValid + subject match + no county-appraised reconciliation poison + Comp AI. */
+function serverCacheEntryValid(v, subject, isFreeze) {
+  if (!v || !cachedSubjectMatches(v.subject, subject)) return false;
+  if (isFreeze ? !freezePayloadValid(v) : !cachePayloadValid(v)) return false;
+  if (v.countyEvidence && v.countyEvidence.enrichmentPartial) return false;
+  const _basis = String(v.basis || '') + ' ' + (v.best3 || []).map(a => String((a && (a.why || a.reason)) || '')).join(' ');
+  if (/county-appraised reconciliation|reconciled toward county appraised/i.test(_basis)) return false;
+  if (compAi && compAi.validate(v, subject).verdict === 'flag') return false;
+  return true;
+}
 async function canonicalFreezeGet(event, subject) {
   if (compAi && compAi.isFreshRun()) return null; /* p0-17 Comp AI fresh retry: bypass cached copies */
   for (const k of canonicalFreezeKeys(subject)) {
     const m = memCompsCache.get(k);
-    if (freezePayloadValid(m) && cachedSubjectMatches(m.subject, subject)) return m;
+    if (serverCacheEntryValid(m, subject, true)) return m;
   }
   const store = compsCacheStore(event); if (!store) return null;
   for (const k of canonicalFreezeKeys(subject)) {
     try { const v = await store.get(k, { type: 'json' });
-      if (freezePayloadValid(v) && cachedSubjectMatches(v.subject, subject)) { memCompsCache.set(k, v); return v; } } catch (e) {}
+      if (serverCacheEntryValid(v, subject, true)) { memCompsCache.set(k, v); return v; } } catch (e) {}
   }
   return null;
 }
@@ -1487,17 +1500,13 @@ async function compsCacheGet(event, subject) {
   if (frozen) return frozen;
   for (const k of compsCacheKeys(subject)) {
     const m = memCompsCache.get(k);
-    if (cachePayloadValid(m) && cachedSubjectMatches(m.subject, subject)) return m;
+    if (serverCacheEntryValid(m, subject, false)) return m;
   }
   const store = compsCacheStore(event); if (!store) return null;
   for (const k of compsCacheKeys(subject)) {
     try {
       const v = await store.get(k, { type: 'json' });
-      /* Same ET day, first result wins — thin included (Dec 17
-         Troy: same house same day repeat identical). Thin used to
-         expire after 30m / never cache, so repeats re-rolled
-         Gemini and flipped. Fresh pull next ET day. */
-      if (cachePayloadValid(v) && cachedSubjectMatches(v.subject, subject)) { memCompsCache.set(k, v); return v; }
+      if (serverCacheEntryValid(v, subject, false)) { memCompsCache.set(k, v); return v; }
     } catch (e) {}
   }
   return null;
@@ -1614,12 +1623,12 @@ async function screenFallbackGet(event, subject) {
   if (compAi && compAi.isFreshRun()) return null; /* p0-17 Comp AI fresh retry: bypass cached copies */
   for (const k of screenFallbackKeys(subject)) {
     const m = memCompsCache.get(k);
-    if (m && +m.arv > 0 && normApn(m.subject && m.subject.apn) && !screenFallbackBlocked(m) && cachedSubjectMatches(m.subject, subject)) return m;
+    if (m && +m.arv > 0 && normApn(m.subject && m.subject.apn) && !screenFallbackBlocked(m) && serverCacheEntryValid(m, subject, false)) return m;
   }
   const store = compsCacheStore(event); if (!store) return null;
   for (const k of screenFallbackKeys(subject)) {
     try { const v = await store.get(k, { type: 'json' });
-      if (v && +v.arv > 0 && normApn(v.subject && v.subject.apn) && !screenFallbackBlocked(v) && cachedSubjectMatches(v.subject, subject)) {
+      if (v && +v.arv > 0 && normApn(v.subject && v.subject.apn) && !screenFallbackBlocked(v) && serverCacheEntryValid(v, subject, false)) {
         memCompsCache.set(k, v); return v; } } catch (e) {}
   }
   return null;
@@ -1679,13 +1688,14 @@ function propertyKeys(subject, prefix) {
      thin/pool headlines + ZIP-less identity (Elizabeth merge). */
   const id = canonicalIdentity(subject || {});
   const keys = [];
-  if (id.street && id.city) { keys.push(prefix + ENGINE_VERSION + ':' + id.base);
-    (id.baseAliases || []).forEach((b) => keys.push(prefix + ENGINE_VERSION + ':' + b)); }
+  const _pv = (prefix === 'canonical-freeze:' || prefix === 'screen-fallback:') ? (ENGINE_VERSION + ':' + CACHE_EPOCH) : ENGINE_VERSION;
+  if (id.street && id.city) { keys.push(prefix + _pv + ':' + id.base);
+    (id.baseAliases || []).forEach((b) => keys.push(prefix + _pv + ':' + b)); }
   if (prefix === 'legal:') {
-    if (id.apn) { keys.push(prefix + ENGINE_VERSION + ':apn-' + id.apn + '-' + id.zip + '-' + id.county);
-      (id.countyAliases || []).forEach((c) => keys.push(prefix + ENGINE_VERSION + ':apn-' + id.apn + '-' + id.zip + '-' + c)); }
-  } else if (id.apn) { keys.push(prefix + ENGINE_VERSION + ':apn-' + id.apn + '-' + id.county);
-    (id.countyAliases || []).forEach((c) => keys.push(prefix + ENGINE_VERSION + ':apn-' + id.apn + '-' + c)); }
+    if (id.apn) { keys.push(prefix + _pv + ':apn-' + id.apn + '-' + id.zip + '-' + id.county);
+      (id.countyAliases || []).forEach((c) => keys.push(prefix + _pv + ':apn-' + id.apn + '-' + id.zip + '-' + c)); }
+  } else if (id.apn) { keys.push(prefix + _pv + ':apn-' + id.apn + '-' + id.county);
+    (id.countyAliases || []).forEach((c) => keys.push(prefix + _pv + ':apn-' + id.apn + '-' + c)); }
   return keys;
 }
 function anchorPoolKeys(subject) { return propertyKeys(subject, 'anchors:'); }
@@ -3939,8 +3949,10 @@ exports.handler = async (event) => {
         }
       }
     }
+    /* p0-19: if county evidence already supplied APN + legal (e.g. Pitt County GIS), do not stall 4-6s waiting on NC OneMap. */
+    const _evHasLegal = !!(countyEv && countyEv.subjectFacts && countyEv.subjectFacts.apn && countyEv.subjectFacts.legal);
     const cl = await Promise.race([legalPromise, new Promise(r => setTimeout(() => r(null),
-      Math.max(0, Math.min(6000, evidenceStart + 22500 - Date.now()))))]); /* r5 + Dec25: legal never stacks past total bound */
+      _evHasLegal ? 150 : Math.max(0, Math.min(6000, evidenceStart + 22500 - Date.now()))))]);
     if (cl && cl.apn && !subject.apn) subject.apn = normApn(cl.apn) || null; /* APN alias keys written below */
     /* ROUND8 OWNED FALLBACK — Gemini credits exhausted / feed capped
        must NEVER blank a found house (fresh Ya Chen + Pauline
@@ -4086,7 +4098,7 @@ exports.handler = async (event) => {
       mao: math.mao, lao: math.lao, spread: math.spread, tier: math.tier, tierLabel: math.tierLabel,
       note: det.thin ? 'Thin read — do not stamp new ARV/MAO.' : 'Deterministic anchor read — sale verification per audit trail.',
       geminiCreditState: creditState, geminiUsed: !!groundingModel, arvSource: groundingModel ? 'gemini-anchors-owned-math' : (det.ownedFallback ? 'owned-fallback' : 'owned-deterministic'), countyAppraisedValue: (cl && cl.appraisedValue) || null,
-      engineVersion: ENGINE_VERSION, canonicalKey: compsCacheKeys(subject)[0] || null,
+      engineVersion: ENGINE_VERSION, cacheEpoch: CACHE_EPOCH, canonicalKey: compsCacheKeys(subject)[0] || null,
       stampable: !!det.stampable, headlineProvenance: det.headlineProvenance || null,
       rejectedPriorArv: opts.rejectedPriorArv || null, llmNumeric: false,
       sharedCache: true, cached: false }, det);
@@ -4347,4 +4359,4 @@ exports.handler = async (event) => {
   }
 };
 
-exports._test = { compAiEngineHandler, cachedSubjectMatches, attachAiReader, cleanSubjectAddress, valuationApprovedFor, listingBlocksApproval, stripValuationApproval, anchorTie, effectiveNowMs, stableRowKey, propertyClassOf, compQualification, saleClassification, trustedSaleSource, payloadAnchorsRevalidate, freezePayloadValid, guardRead, verifiedSelectedDistinct, distinctAnchors, attachFactorBreakdowns, canonicalAuditTrail, auditSaleEvidence, compEvidenceClass, compFactorBreakdown, compMissingFactors, compMarketContext, compSelectionExplanation, COMP_EVIDENCE_LABEL, exact3EvidenceComplete, isTroyEditRecord, provenanceClaimTrusted, historicalHeadline, downgradeServedProvenance, ensureCanonicalAudit, auditAddrKey, subjectVerificationFor, priorVerifiedFacts, ENGINE_VERSION, cachePayloadValid, canonicalIdentity, countyForCityZip, COUNTY_BY_ZIP, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, screenFallbackKeys, screenFallbackRecord, screenFallbackSet, screenFallbackGet, applyScreenFallback, screenFallbackBlocked, canonicalFreezeKeys, canonicalFreezeGet, freezePayloadValid, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, tryListing, tryListingGrok, grokListingLabel, tierAnchors, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, parseCityState, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { CACHE_EPOCH, serverCacheEntryValid, compAiEngineHandler, cachedSubjectMatches, attachAiReader, cleanSubjectAddress, valuationApprovedFor, listingBlocksApproval, stripValuationApproval, anchorTie, effectiveNowMs, stableRowKey, propertyClassOf, compQualification, saleClassification, trustedSaleSource, payloadAnchorsRevalidate, freezePayloadValid, guardRead, verifiedSelectedDistinct, distinctAnchors, attachFactorBreakdowns, canonicalAuditTrail, auditSaleEvidence, compEvidenceClass, compFactorBreakdown, compMissingFactors, compMarketContext, compSelectionExplanation, COMP_EVIDENCE_LABEL, exact3EvidenceComplete, isTroyEditRecord, provenanceClaimTrusted, historicalHeadline, downgradeServedProvenance, ensureCanonicalAudit, auditAddrKey, subjectVerificationFor, priorVerifiedFacts, ENGINE_VERSION, cachePayloadValid, canonicalIdentity, countyForCityZip, COUNTY_BY_ZIP, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, screenFallbackKeys, screenFallbackRecord, screenFallbackSet, screenFallbackGet, applyScreenFallback, screenFallbackBlocked, canonicalFreezeKeys, canonicalFreezeGet, freezePayloadValid, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, tryListing, tryListingGrok, grokListingLabel, tierAnchors, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, parseCityState, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };

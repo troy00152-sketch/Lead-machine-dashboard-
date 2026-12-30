@@ -1050,22 +1050,28 @@
                 (isDistressed(x) ? 'distressed/non-arm\u2019s-length sale — context only' : null) });
           });
           var guardPrior = store() ? priorHeadline(store(), addr) : null;
-          /* p0-18: same canonical gemini-comps request shape and budgetMs as Quick Offer so both buttons share ONE valuation pipeline. */
+          /* p0-19: ONE shared canonical request builder (CompAI.buildCompsRequest) used by Quick Offer & Analyze Property. */
+          var _piReqOpts = {
+            subject: {
+              address: addr,
+              beds: p.beds != null ? p.beds : null,
+              baths: p.baths != null ? p.baths : null,
+              sqft: p.sqft || null,
+              yearBuilt: p.yearBuilt || null,
+              county: p.county || (/^[A-Za-z ]+$/.test(String(fields.county || '').trim()) ? String(fields.county).trim() : null),
+              apn: p.apn || (/^[0-9][0-9\-. ]{4,}$/.test(String(fields.county || '').trim()) ? String(fields.county).trim() : null)
+            },
+            sales: sales, repairs: 30000, budgetMs: 14000,
+            systemArv: (guardPrior && guardPrior.arv) || null,
+            systemArvProvenance: (guardPrior && guardPrior.provenance) || null,
+            systemArvAnchors: (guardPrior && guardPrior.anchors) || null
+          };
+          var _piBody = (g.CompAI && typeof g.CompAI.buildCompsRequest === 'function')
+            ? g.CompAI.buildCompsRequest(addr, _piReqOpts)
+            : _piReqOpts;
           var gr = await fetch('/.netlify/functions/gemini-comps', { method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ subject: { address: addr, beds: p.beds != null ? p.beds : null,
-              baths: p.baths != null ? p.baths : null, sqft: p.sqft || null,
-              county: p.county || (/^[A-Za-z ]+$/.test(String(fields.county || '').trim()) ? String(fields.county).trim() : null),
-              apn: p.apn || (/^[0-9][0-9\-. ]{4,}$/.test(String(fields.county || '').trim()) ? String(fields.county).trim() : null) },
-              sales: sales, repairs: 30000, budgetMs: 14000,
-              /* Headline lock: established guard rides every Analyze
-                 run. A saved edited ARV is NOT trusted as Troy edit
-                 here (stale bad-run edits resurrected before). */
-              systemArv: (guardPrior && guardPrior.arv) || null,
-              systemArvProvenance: (guardPrior && guardPrior.provenance) || null,
-              /* B2: exact3 claim rides with its anchors for server
-                 re-audit; assertion alone earns no trust. */
-              systemArvAnchors: (guardPrior && guardPrior.anchors) || null }) });
+            body: JSON.stringify(_piBody) });
           var gdRaw = await gr.json().catch(function () { return null; });
           if (gdRaw && gdRaw.subject) { /* server legal/APN fills Analyze overview */
             if (!p.apn && gdRaw.subject.apn) p.apn = gdRaw.subject.apn;

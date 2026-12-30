@@ -3,7 +3,7 @@
    1. Birmingham parity (Analyze Property vs Quick Offer share one pipeline; spec-less 2025 new-build cache rejected; selected-vs-context label & off-by-one date fixed)
    2. Greenville (Pitt County) bounded queries finish well within budget and return real comps ($175,183)
    3. Dayton (Montgomery County) bounded GIS + mcrealestate.org cap finishes well within budget ($140,900)
-   4. Sidebar build stamp synced to 2026-12-29.p0-18-comps-fix
+   4. Sidebar build stamp synced to 2026-12-29.p0-19-comps-unified
    5. Non-disclosure state exclusion untouched
 */
 const { test } = require('node:test');
@@ -99,8 +99,8 @@ test('p0-18: Dayton (Montgomery County OH) finishes well within budget (<15s) wi
 
 test('p0-18: UI fixes — sidebar build stamp p0-18, no contradictory context-only label, fmtDate no UTC-5 day shift, bounded retry, PI parity, non-disclosure intact', async () => {
   // Sidebar build label
-  assert.match(html, /window.CC_BUILD_STAMP = '2026-12-29.p0-18-comps-fix';/);
-  assert.match(html, /id="ccBuildStamp"[^>]*>Build 2026-12-29.p0-18-comps-fix</);
+  assert.match(html, /window.CC_BUILD_STAMP = '2026-12-29.p0-19-comps-unified';/);
+  assert.match(html, /id="ccBuildStamp"[^>]*>Build 2026-12-29.p0-19-comps-unified</);
   assert.doesNotMatch(html, /final-elite-r21-hangup-wrap/);
   // Contradictory context-only label removed from mergeCanonicalAnchorsToMap
   assert.doesNotMatch(html, /canonical anchor — context only, not a selected comp/);

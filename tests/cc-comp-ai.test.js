@@ -217,7 +217,7 @@ test('Comp AI server: Greenville never returns Dayton numbers and carries a Comp
 
 test('Comp AI client: index.html loads shared module, guard runs before render, blocked notice + log panel wired, build label p0-17', () => {
   assert.match(html, /<script src="assets\/comp-ai\.js" defer><\/script>/);
-  assert.match(html, /window\.CC_BUILD_STAMP = '2026-12-29\.p0-18-comps-fix';/);
+  assert.match(html, /window\.CC_BUILD_STAMP = '2026-12-29\.p0-19-comps-unified';/);
   assert.match(html, /d = await compAiGuard\(addr, d, sales, geminiRepairs, _fromCache\)/);
   assert.ok(html.indexOf('compAiGuard(addr, d, sales') < html.indexOf('if(d && !compPayloadMatchesAddr(d, addr)) d = null;'), 'guard runs before subject-mismatch nulling');
   assert.match(html, /compAiBlocked/);
