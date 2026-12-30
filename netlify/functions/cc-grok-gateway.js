@@ -4,6 +4,25 @@
 const lib=require('./cc-grok-gateway-lib.js');
 const hits=new Map();
 function rateOk(id,now){const w=hits.get(id)||[];const recent=w.filter(t=>now-t<60000);recent.push(now);hits.set(id,recent);return recent.length<=60;}
+const J=(statusCode,obj)=>({statusCode,body:JSON.stringify(obj)});
+const ASH_BACKUP_STORE='cc-ash-messages';
+// Store backup first, then push (unless this id was already delivered). Never throws on push failure.
+async function storeAndPushToAsh(backup,now){
+ const st=require('@netlify/blobs').getStore(ASH_BACKUP_STORE);
+ const prev=await st.get(backup.message_id,{type:'json'});
+ if(prev&&prev.delivered)return{message_id:backup.message_id,stored:true,delivered:true,duplicate:true,attempts:prev.attempts||1};
+ const rec=prev?{...prev}:{...backup,storedAt:new Date(now).toISOString(),delivered:false,attempts:0};
+ if(!prev)await st.setJSON(backup.message_id,rec);
+ const res=await lib.pushToAsh(rec,process.env);
+ rec.delivered=!!res.delivered;rec.lastPushAt=new Date().toISOString();
+ if(res.httpStatus)rec.lastHttpStatus=res.httpStatus;
+ if(res.error)rec.lastError=res.error;else delete rec.lastError;
+ rec.attempts=(prev?(prev.attempts||1):0)+1;
+ await st.setJSON(backup.message_id,rec);
+ const out={message_id:backup.message_id,stored:true,delivered:rec.delivered,duplicate:!!prev,attempts:rec.attempts};
+ if(!rec.delivered&&res.error)out.push_error=res.error;
+ return out;
+}
 exports.handler=async(event)=>{
  const {connectLambda}=require('@netlify/blobs');
  connectLambda(event);
@@ -12,15 +31,38 @@ exports.handler=async(event)=>{
  if(body.tool==='handoff_ping'){const st=require('@netlify/blobs').getStore('cc-allister-inbox');const {blobs}=await st.list();let latest=null;for(const b of blobs){const r=await st.get(b.key,{type:'json'});if(r&&(!latest||r.createdAt>latest.createdAt))latest={id:r.id,createdAt:r.createdAt,status:r.status};}return{statusCode:200,body:JSON.stringify({count:blobs.length,latest})};}
  const store=()=>require('@netlify/blobs').getStore('cc-allister-inbox');
  // Allister-only inbox tools (separate token, never Grok's)
- if(body.tool==='inbox_list'||body.tool==='inbox_update'){
+ if(body.tool==='inbox_list'||body.tool==='inbox_update'||body.tool==='message_to_ash'){
    const tok=process.env.ALLISTER_INBOX_TOKEN||'';const given=String((event.headers&&(event.headers.authorization||event.headers.Authorization))||'').replace(/^Bearer\s+/i,'');
    if(!tok||given!==tok)return{statusCode:401,body:JSON.stringify({error:'unauthorized'})};
    const st=store();
+   if(body.tool==='message_to_ash'){
+     const v=lib.validateMessage(body.args||body);
+     if(!v.ok)return J(400,{error:v.error});
+     const m=v.msg;let linked=null;
+     if(m.handoff_id){try{linked=await st.get(m.handoff_id,{type:'json'});}catch(e){linked=null;}}
+     const backup={from:'allister',kind:'message',message_id:m.message_id,sent_at:new Date(now).toISOString(),subject:m.subject,message:m.message,handoff_id:m.handoff_id,status:linked?(linked.status||''):'',commit:linked?(linked.commit||''):'',deploy_id:linked?(linked.deployId||''):'',published_at:linked?(linked.publishedAt||''):''};
+     const out=await storeAndPushToAsh(backup,now);
+     return J(200,{...out,note:'Stored as backup. Nothing executed.'});
+   }
    if(body.tool==='inbox_list'){const {blobs}=await st.list();const items=[];for(const b of blobs){const r=await st.get(b.key,{type:'json'});if(r)items.push(r);}return{statusCode:200,body:JSON.stringify({items})};}
    const rec=await st.get(body.id,{type:'json'});if(!rec)return{statusCode:404,body:JSON.stringify({error:'not found'})};
+   const prevStatus=rec.status,prevNote=rec.note;
    rec.status=body.status||rec.status;rec.note=body.note||rec.note;rec.commit=body.commit||rec.commit;rec.deployId=body.deployId||rec.deployId;rec.publishedAt=body.publishedAt||rec.publishedAt;
    rec.log=rec.log||[];rec.log.push({ts:new Date(now).toISOString(),identity:'allister',status:rec.status,note:body.note||''});
-   await st.setJSON(body.id,rec);return{statusCode:200,body:JSON.stringify({id:rec.id,status:rec.status})};
+   await st.setJSON(body.id,rec);
+   const changed=(rec.status||'')!==(prevStatus||'')||(rec.note||'')!==(prevNote||'');
+   let push=null;
+   try{
+     const mid=lib.inboxUpdateMessageId(rec);
+     const bst=require('@netlify/blobs').getStore(ASH_BACKUP_STORE);
+     const existing=changed?null:await bst.get(mid,{type:'json'});
+     // Push on a real status/note change; also retry if the push for this exact state failed earlier.
+     if(changed||(existing&&!existing.delivered)){
+       const backup={from:'allister',kind:'inbox_update',message_id:mid,sent_at:new Date(now).toISOString(),subject:lib.clip(lib.redactSecrets('Handoff update: '+(rec.title||rec.id)),lib.MSG_LIMITS.subject),message:lib.clip(lib.redactSecrets(rec.note||''),lib.MSG_LIMITS.message),handoff_id:rec.id,status:rec.status||'',commit:rec.commit||'',deploy_id:rec.deployId||'',published_at:rec.publishedAt||''};
+       push=await storeAndPushToAsh(backup,now);
+     }
+   }catch(e){push={delivered:false,push_error:'backup failed'};}
+   return{statusCode:200,body:JSON.stringify(push?{id:rec.id,status:rec.status,push}:{id:rec.id,status:rec.status})};
  }
  const auth=lib.authGrok(event.headers&&(event.headers.authorization||event.headers.Authorization),process.env);
  if(!auth.ok)return{statusCode:401,body:JSON.stringify({error:auth.error})};
@@ -37,6 +79,27 @@ exports.handler=async(event)=>{
    const rec={id,title:a.title,summary:a.summary||'',base_commit:a.base_commit||'',patch:a.patch,patch_sha256:v.sha,files_changed:a.files_changed||[],tests_run:a.tests_run||[],troy_approval:a.troy_approval||'none',status:'pending',createdAt:new Date(now).toISOString(),log:[{ts:new Date(now).toISOString(),identity:'grok-service',agent,status:'pending'}]};
    await store().setJSON(id,rec);
    return{statusCode:200,body:JSON.stringify({audit,id,status:'pending',note:'Stored as data. Nothing executed.'})};
+ }
+ if(body.tool==='message_to_allister'){
+   const v=lib.validateMessage(body.args||body);
+   if(!v.ok)return J(400,{audit,error:v.error});
+   const m=v.msg;const st=store();
+   const id='msg_'+m.message_id;
+   const existing=await st.get(id,{type:'json'});
+   if(existing)return J(200,{audit,id,message_id:m.message_id,status:existing.status,duplicate:true,note:'Already stored. Nothing executed.'});
+   const ts=new Date(now).toISOString();
+   const rec={id,title:m.subject,summary:m.message,base_commit:'',patch:'',patch_sha256:'',files_changed:[],tests_run:[],troy_approval:'none',status:'pending',createdAt:ts,kind:'message',message_id:m.message_id,handoff_id:m.handoff_id,from:'ash',log:[{ts,identity:'grok-service',agent,status:'pending'}]};
+   await st.setJSON(id,rec);
+   return J(200,{audit,id,message_id:m.message_id,status:'pending',duplicate:false,note:'Stored as data for Allister. Nothing executed.'});
+ }
+ if(body.tool==='list_ash_messages'){
+   const a=body.args||{};let limit=parseInt(a.limit,10);if(!(limit>0))limit=20;limit=Math.min(limit,100);
+   const bst=require('@netlify/blobs').getStore(ASH_BACKUP_STORE);
+   const {blobs}=await bst.list();const items=[];
+   for(const b of blobs){const r=await bst.get(b.key,{type:'json'});if(r)items.push(r);}
+   items.sort((x,y)=>String(y.storedAt||'').localeCompare(String(x.storedAt||'')));
+   let out=items;if(a.undelivered_only)out=out.filter(r=>!r.delivered);
+   return J(200,{audit,tool:body.tool,count:out.length,messages:out.slice(0,limit),note:'Backup copies of messages Allister sent to Ash. Read only.'});
  }
  if(body.tool==='get_handoff_status'){
    const rec=await store().get((body.args&&body.args.id)||body.id,{type:'json'});

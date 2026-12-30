@@ -482,3 +482,31 @@
 
 [functions."telnyx-voice-webhook"]
   included_files = ["knowledge/**", "netlify/functions/nj-sr1a-living/**"]
+
+# Marcus List Hunter v3 (Dec 30, 2026) — authenticated paginated My Leads API
+# + Monday-only weekly scheduled distress-list pulls, split per market per list
+# and staggered 5 minutes apart starting 6:00 AM EST (11:00 UTC), each <26 s.
+# Staging only into acc_leads; no phones, no skip trace, no outreach automation.
+# Live writes gated by MARCUS_LIST_HUNTER_LIVE=1 (closed by default).
+[functions."cc-marcus-leads-api"]
+  timeout = 26
+
+[functions."marcus-indy-code-scheduled"]
+  schedule = "0 11 * * 1"
+  timeout = 26
+
+[functions."marcus-indy-tax-scheduled"]
+  schedule = "5 11 * * 1"
+  timeout = 26
+
+[functions."marcus-greenville-tax-scheduled"]
+  schedule = "10 11 * * 1"
+  timeout = 26
+
+[functions."marcus-bham-code-scheduled"]
+  schedule = "15 11 * * 1"
+  timeout = 26
+
+[functions."marcus-bham-fire-scheduled"]
+  schedule = "20 11 * * 1"
+  timeout = 26

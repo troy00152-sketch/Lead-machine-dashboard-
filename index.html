@@ -1187,10 +1187,10 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
         </div>
         <div class="filter-bar">
           <button class="btn" onclick="openFilterDrawer()">🎛️ Filters<span class="filter-count-badge" id="filterCountBadge" style="display:none">0</span></button>
-          <select class="field" id="filterMarket" onchange="renderLeads()"><option value="">All Markets / States</option><option>Indianapolis</option><option>Cleveland</option><option>Kansas City</option><option>Charlotte</option><option>Greenville</option><option>Birmingham</option><option>Jacksonville</option><option disabled>── All 50 States ──</option><option>Alabama</option><option>Alaska</option><option>Arizona</option><option>Arkansas</option><option>California</option><option>Colorado</option><option>Connecticut</option><option>Delaware</option><option>Florida</option><option>Georgia</option><option>Hawaii</option><option>Idaho</option><option>Illinois</option><option>Indiana</option><option>Iowa</option><option>Kansas</option><option>Kentucky</option><option>Louisiana</option><option>Maine</option><option>Maryland</option><option>Massachusetts</option><option>Michigan</option><option>Minnesota</option><option>Mississippi</option><option>Missouri</option><option>Montana</option><option>Nebraska</option><option>Nevada</option><option>New Hampshire</option><option>New Jersey</option><option>New Mexico</option><option>New York</option><option>North Carolina</option><option>North Dakota</option><option>Ohio</option><option>Oklahoma</option><option>Oregon</option><option>Pennsylvania</option><option>Rhode Island</option><option>South Carolina</option><option>South Dakota</option><option>Tennessee</option><option>Texas</option><option>Utah</option><option>Vermont</option><option>Virginia</option><option>Washington</option><option>West Virginia</option><option>Wisconsin</option><option>Wyoming</option></select>
-          <select class="field" id="filterSignal" onchange="renderLeads()"><option value="">All Signals</option></select>
-          <select class="field" id="filterStatus" onchange="renderLeads()"><option value="">All Statuses</option><option>New Lead</option><option>Skip Traced</option><option>In Command Center</option><option>Contacted</option><option>Appointment Set</option><option>Dead</option></select>
-          <input class="field" id="filterSearch" placeholder="Search address..." oninput="renderLeads()" style="min-width:180px" />
+          <select class="field" id="filterMarket" onchange="marcusRefreshFilters()"><option value="">All Markets / States</option><option>Indianapolis</option><option>Cleveland</option><option>Kansas City</option><option>Charlotte</option><option>Greenville</option><option>Birmingham</option><option>Jacksonville</option><option disabled>── All 50 States ──</option><option>Alabama</option><option>Alaska</option><option>Arizona</option><option>Arkansas</option><option>California</option><option>Colorado</option><option>Connecticut</option><option>Delaware</option><option>Florida</option><option>Georgia</option><option>Hawaii</option><option>Idaho</option><option>Illinois</option><option>Indiana</option><option>Iowa</option><option>Kansas</option><option>Kentucky</option><option>Louisiana</option><option>Maine</option><option>Maryland</option><option>Massachusetts</option><option>Michigan</option><option>Minnesota</option><option>Mississippi</option><option>Missouri</option><option>Montana</option><option>Nebraska</option><option>Nevada</option><option>New Hampshire</option><option>New Jersey</option><option>New Mexico</option><option>New York</option><option>North Carolina</option><option>North Dakota</option><option>Ohio</option><option>Oklahoma</option><option>Oregon</option><option>Pennsylvania</option><option>Rhode Island</option><option>South Carolina</option><option>South Dakota</option><option>Tennessee</option><option>Texas</option><option>Utah</option><option>Vermont</option><option>Virginia</option><option>Washington</option><option>West Virginia</option><option>Wisconsin</option><option>Wyoming</option></select>
+          <select class="field" id="filterSignal" onchange="marcusRefreshFilters()"><option value="">All Signals</option></select>
+          <select class="field" id="filterStatus" onchange="marcusRefreshFilters()"><option value="">All Statuses</option><option>Staged (Address Only)</option><option>New Lead</option><option>Skip Traced</option><option>In Command Center</option><option>Contacted</option><option>Appointment Set</option><option>Dead</option></select>
+          <input class="field" id="filterSearch" placeholder="Search address..." oninput="marcusRefreshFilters(250)" style="min-width:180px" />
           <select class="field" id="sortLeads" onchange="renderLeads()"><option value="">Sort: Newest First</option><option value="score">🎯 Score: High → Low</option><option value="value">💰 Value: High → Low</option></select>
         </div>
         <div class="bulk-bar" id="bulkBar" style="display:none">
@@ -1199,6 +1199,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
           <button class="btn small ghost" onclick="clearSelection()">Clear</button>
         </div>
         <div class="lead-cards" id="leadsBody"><p style="color:var(--muted);grid-column:1/-1;text-align:center">No leads yet — paste some in!</p></div>
+        <div id="marcusLeadsPager" style="display:none;margin-top:14px;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"></div>
       </div>
 
       <!-- BUYER MATCH TAB -->
@@ -1915,6 +1916,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
 <div id="toast"></div>
 <script src="address-autocomplete.js" defer></script>
 <script src="ai-assistant.js" defer></script>
+<script src="assets/marcus-leads-client.js" defer></script>
 <script>
 /* ============ STATE ============ */
 let leads = [];
@@ -2083,7 +2085,8 @@ function cleanRecent(list){
 }
 function removeRecent(i){ recentSearches.splice(i,1); saveState(); renderRecentSearches(); }
 function clearRecent(){ recentSearches = []; saveState(); renderRecentSearches(); }
-function saveState(){ try{ localStorage.setItem('acc_leads', JSON.stringify(leads)); localStorage.setItem('acc_searches', JSON.stringify(recentSearches=cleanRecent(recentSearches))); localStorage.setItem('acc_traces', JSON.stringify(traceHistory)); localStorage.setItem('acc_counter', String(leadIdCounter)); }catch(e){} }
+function saveState(){ try{ localStorage.setItem('acc_leads', JSON.stringify(leads)); localStorage.setItem('acc_searches', JSON.stringify(recentSearches=cleanRecent(recentSearches))); localStorage.setItem('acc_traces', JSON.stringify(traceHistory)); localStorage.setItem('acc_counter', String(leadIdCounter)); }catch(e){}
+  try{ if(window.MarcusLeadsClient && window.MarcusLeadsClient.scheduleSync) window.MarcusLeadsClient.scheduleSync(function(){ return leads; }); }catch(e){} }
 function loadState(){ try{ leads = JSON.parse(localStorage.getItem('acc_leads')||'[]');
   /* Dec 10, 2026 — Command Center only: leads once marked as pushed
      to an outside system are simply here now. Migrated once on load
@@ -3191,7 +3194,8 @@ function detectMarket(city, state, zip){
 
 /* ============ LEADS RENDER ============ */
 function buildSignalFilter(){
-  const signals = [...new Set(leads.map(l=>l.distressSignal))].sort();
+  const marcusSigs = (window.MarcusLeadsClient && window.MarcusLeadsClient.signals) ? window.MarcusLeadsClient.signals() : [];
+  const signals = [...new Set(leads.map(l=>l.distressSignal).concat(marcusSigs).filter(Boolean))].sort();
   const sel = document.getElementById('filterSignal');
   const cur = sel.value;
   sel.innerHTML = '<option value="">All Signals</option>' + signals.map(s=>`<option ${s===cur?'selected':''}>${esc(s)}</option>`).join('');
@@ -3217,12 +3221,24 @@ async function traceSelected(){
   for(const id of ids){ await traceLead(id); }
   clearSelection();
 }
+function marcusRefreshFilters(debounceMs){
+  renderLeads();
+  if(window.MarcusLeadsClient){
+    window.MarcusLeadsClient.onFilterChange({
+      market: (document.getElementById('filterMarket')||{}).value || '',
+      signal: (document.getElementById('filterSignal')||{}).value || '',
+      status: (document.getElementById('filterStatus')||{}).value || '',
+      q: (document.getElementById('filterSearch')||{}).value || ''
+    }, function(){ buildSignalFilter(); renderLeads(); }, debounceMs || 0);
+  }
+}
 function renderLeads(){
   const fm = document.getElementById('filterMarket').value;
   const fs = document.getElementById('filterSignal').value;
   const fst = document.getElementById('filterStatus').value;
   const fq = document.getElementById('filterSearch').value.toLowerCase();
-  const rows = ccVisibleLeads().filter(l=>{
+  const mergedPool = window.MarcusLeadsClient ? window.MarcusLeadsClient.mergeForRender(ccVisibleLeads()) : ccVisibleLeads();
+  const rows = mergedPool.filter(l=>{
     if(fm && l.market!==fm) return false;
     if(fs && l.distressSignal!==fs) return false;
     if(fst && l.status!==fst) return false;
@@ -3234,13 +3250,14 @@ function renderLeads(){
   const sortVal = sortSel ? sortSel.value : '';
   if(sortVal === 'score') rows.sort((a,b)=>wholesaleScore(b).score - wholesaleScore(a).score);
   else if(sortVal === 'value') rows.sort((a,b)=>((b.estimatedValue||b.arv||0) - (a.estimatedValue||a.arv||0)));
-  else rows.sort((a,b)=>new Date(b.addedAt||0) - new Date(a.addedAt||0));
+  else rows.sort((a,b)=>(Number(b.stackCount||1) - Number(a.stackCount||1)) || (new Date(b.addedAt||0) - new Date(a.addedAt||0)));
   const el = document.getElementById('leadsBody');
   if(!rows.length){
     const hasQuery = fq || fm || fs || fst;
     el.innerHTML = hasQuery
       ? '<div style="grid-column:1/-1;text-align:center;padding:30px 20px"><p style="color:var(--text);font-size:15px;font-weight:600;margin-bottom:8px">No leads match your search</p><p style="color:var(--muted);font-size:13px;max-width:440px;margin:0 auto">This searches the leads you\'ve added. To see properties in a ZIP or area, paste a lead list first in the <b>Paste Leads</b> tab — then search, filter and trace them here.</p><button class="btn primary" style="margin-top:14px" onclick="showPage(\'paste\')">📋 Go to Paste Leads</button></div>'
       : '<p style="color:var(--muted);grid-column:1/-1;text-align:center">No leads yet — paste some in!</p>';
+    if(window.MarcusLeadsClient) window.MarcusLeadsClient.renderPager('marcusLeadsPager', renderLeads);
     updateBulkBar(); return;
   }
   el.innerHTML = rows.map(l=>{
@@ -3266,13 +3283,13 @@ function renderLeads(){
           : ''));
     return `<div class="lead-card ${sel?'selected':''}" onclick="openLead('${l.id}')">
       <div class="lead-card-top">
-        <input type="checkbox" class="lead-check" ${sel?'checked':''} onclick="toggleLeadSelect('${l.id}',event)" />
+        ${ccIsMarcusStaged(l) ? '' : '<input type="checkbox" class="lead-check" ' + (sel?'checked':'') + ' onclick="toggleLeadSelect(\'' + l.id + '\',event)" />'}
         <div style="flex:1">
           <div class="lead-addr">${esc(l.address)}</div>
           <div class="lead-sub">${esc(l.city)}, ${esc(l.state)} ${esc(l.zip)} · ${esc(l.market)}</div>
         </div>
       </div>
-      <div class="lead-badges">${signalBadge(l.distressSignal)} ${scoreBadgeHtml(l, true)}</div>
+      <div class="lead-badges">${signalBadge(l.distressSignal)} ${l.superStack ? '<span class="badge red">🔥 SUPER STACK (' + (l.stackCount||2) + ')</span>' : (l.priority==='low' ? '<span class="badge gray">Low Priority</span>' : '')} ${scoreBadgeHtml(l, true)}</div>
       ${leadOwnerName(l)?`<div class="lead-owner">👤 ${esc(leadOwnerName(l))}</div>`:''}
       ${arvHtml}
       <div class="lead-phones">${phonesHtml}</div>
@@ -3280,12 +3297,13 @@ function renderLeads(){
         <span class="badge ${stBadge}">${esc(l.status)}</span>
         <div class="lead-actions">
           <button class="btn small" onclick="event.stopPropagation();getARV('${l.id}')" title="Get ARV">💰</button>
-          <button class="btn small" onclick="event.stopPropagation();traceLead('${l.id}')">🔍</button>
+          ${ccIsMarcusStaged(l) ? '' : '<button class="btn small" onclick="event.stopPropagation();traceLead(\'' + l.id + '\')">🔍</button>'}
           <button class="btn small" onclick="event.stopPropagation();deleteLead('${l.id}')" title="Delete lead" style="color:var(--red)">🗑️</button>
         </div>
       </div>
     </div>`;
   }).join('');
+  if(window.MarcusLeadsClient) window.MarcusLeadsClient.renderPager('marcusLeadsPager', renderLeads);
   updateBulkBar();
 }
 function renderRecentLeads(){
@@ -3757,7 +3775,7 @@ function compPhotoCellFailed(img, gid){
 function setImgMode(mode){
   imgMode = mode;
   document.querySelectorAll('#lmBody .img-tab').forEach(t=>t.classList.toggle('active', t.dataset.mode===mode));
-  const l = leads.find(x=>x.id===currentLeadId); if(!l) return;
+  const l = ccFindLead(currentLeadId); if(!l) return;
   renderImgFrame(l);
 }
 function prImgUrl(l, mode){
@@ -3823,8 +3841,10 @@ document.addEventListener('keydown', e=>{ if(e.key==='Escape') closeLightbox(); 
 
 /* ============ PROPERTY INTELLIGENCE ============ */
 function savePropNotes(id){
-  const l = leads.find(x=>x.id===id); if(!l) return;
+  const l = ccFindLead(id); if(!l) return;
+  const prev = l.propNotes;
   l.propNotes = document.getElementById('propNotes').value;
+  if(ccIsMarcusStaged(l)){ ccPersistMarcusEdit(l, {propNotes: l.propNotes}).then(ok=>{ if(ok) toast('Notes saved'); else l.propNotes = prev; }); return; }
   saveState(); toast('Notes saved');
 }
 function ownershipYears(l){
@@ -4054,11 +4074,11 @@ function leadVerifiedCompCount(l){
   return 0;
 }
 function setLeadRepairs(id, val){
-  const l = leads.find(x=>x.id===id); if(!l) return;
+  const l = ccFindLead(id); if(!l) return;
   // Blank means the $30,000 default (Troy, Dec 5) — never $0. An
   // explicit 0 typed in still means $0 (his override).
   l.repairs = (val === '' || val == null) ? 30000 : Math.max(0, Number(val) || 0);
-  saveState();
+  if(ccIsMarcusStaged(l)) ccPersistMarcusEdit(l, {repairs: l.repairs}); else saveState();
   const arv = (typeof leadCanonicalArv === 'function') ? leadCanonicalArv(l) : (l.arv || null);
   const { tier, label } = (function(){ const _em = effectiveMaoMultiplier(arv, leadMarket(l)); return { tier: _em.multiplier, label: _em.label }; })();
   const el = document.getElementById('anMaoLao');
@@ -4171,7 +4191,7 @@ function analyzeDeal(id){
 }
 
 function openLead(id){
-  const l = leads.find(x=>x.id===id);
+  const l = leads.find(x=>x.id===id) || (window.MarcusLeadsClient && window.MarcusLeadsClient.findById(id));
   if(!l) return;
   currentLeadId = id;
   imgMode = getDefaultImgView();
@@ -4182,7 +4202,7 @@ function openLead(id){
     <div class="detail-row"><span class="k">City / State / ZIP</span><span class="v">${esc(l.city)}, ${esc(l.state)} ${esc(l.zip)}</span></div>
     <div class="detail-row"><span class="k">Market</span><span class="v">${esc(l.market)}</span></div>
     <div class="detail-row"><span class="k">Distress Signal</span><span class="v">${esc(l.distressSignal)}</span></div>
-    <div class="detail-row"><span class="k">Status</span><span class="v"><select class="field" style="width:auto;padding:4px 8px" onchange="setLeadStatus('${l.id}',this.value)">${['New Lead','Skip Traced','Contacted','Appointment Set','Under Contract','Closed','Dead'].map(s=>`<option ${l.status===s?'selected':''}>${s}</option>`).join('')}</select></span></div>
+    <div class="detail-row"><span class="k">Status</span><span class="v"><select class="field" style="width:auto;padding:4px 8px" onchange="setLeadStatus('${l.id}',this.value)">${(ccIsMarcusStaged(l) ? ['Staged (Address Only)'] : []).concat(['New Lead','Skip Traced','Contacted','Appointment Set','Under Contract','Closed','Dead']).map(s=>`<option ${l.status===s?'selected':''}>${s}</option>`).join('')}</select></span></div>
     <div class="detail-row"><span class="k">Added</span><span class="v">${fmtDate(l.addedAt)}</span></div>
     <div class="detail-row"><span class="k">EMD ($)</span><span class="v"><input type="number" min="0" step="50" value="${l.emd||''}" placeholder="—" style="width:110px;padding:4px 8px;border-radius:6px" onchange="setLeadField('${l.id}','emd',this.value)"></span></div>
     <div class="detail-row"><span class="k">Closing Date</span><span class="v"><input type="date" value="${l.closingDate||''}" style="padding:4px 8px;border-radius:6px" onchange="setLeadField('${l.id}','closingDate',this.value)"></span></div>
@@ -4204,7 +4224,7 @@ function openLead(id){
     <div class="sec-title" style="font-size:14px;margin-top:14px">📱 Phone Numbers</div>
     ${phones}
     <div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap">
-      <button class="btn primary" onclick="traceLead('${l.id}')">🔍 Skip Trace</button>
+      ${ccIsMarcusStaged(l) ? '<span class="badge gray" title="Address-only staged lead — no skip trace until Troy approves the Jan 2 trace">Address only — skip trace off</span>' : '<button class="btn primary" onclick="traceLead(\'' + l.id + '\')">🔍 Skip Trace</button>'}
       <button class="btn" onclick="analyzeDeal('${l.id}')">🤖 Analyze Deal</button>
       <button class="btn" onclick="openCompsForLead('${l.id}')">📊 Run Comps</button>
       <button class="btn" onclick="openLiveCallForLead('${l.id}')">📞 Live Call</button>
@@ -4281,8 +4301,8 @@ function renderListingGate(l){
   box.innerHTML = listingGateHtml(l);
 }
 function setListingStatus(id, status){
-  const l = leads.find(x=>x.id===id); if(!l) return;
-  l.listingStatus = status; saveState();
+  const l = ccFindLead(id); if(!l) return;
+  l.listingStatus = status; if(ccIsMarcusStaged(l)){ ccPersistMarcusEdit(l, {listingStatus: status}); } else saveState();
   /* Dec 5, 2026 — 6418: a hand-set status is a TAB status too, so the
      lead-panel banner (which reads the tab select) shows it. Writes
      only when the tab is empty or already on this lead — never
@@ -4299,8 +4319,9 @@ function setListingStatus(id, status){
   if(currentLeadId === id) openLead(id);
 }
 function setListingField(id, field, val){
-  const l = leads.find(x=>x.id===id); if(!l) return;
-  l[field] = val; saveState();
+  const l = ccFindLead(id); if(!l) return;
+  l[field] = val;
+  if(ccIsMarcusStaged(l)){ if(['listingStatus'].includes(field)) ccPersistMarcusEdit(l, {listingStatus: val}); } else saveState();
   if(currentLeadId === id) openLead(id);
 }
 /* ============ MORTGAGE LOOKUP via data provider (Nov 4 — DealMachine removed) ============ */
@@ -4465,22 +4486,45 @@ function propertyRecordsPanelHtml(d, l){
 }
 function closeModal(){ document.getElementById('leadModal').classList.remove('open'); }
 document.getElementById('leadModal').addEventListener('click', e=>{ if(e.target.id==='leadModal') closeModal(); });
+/* Marcus v4: one lookup for local + server-staged Marcus leads. */
+function ccFindLead(id){ return leads.find(x=>x.id===id) || (window.MarcusLeadsClient && window.MarcusLeadsClient.findById(id)) || null; }
+function ccIsMarcusStaged(l){ return !!(l && l.source==='marcus-list-hunter' && !leads.some(x=>x.id===l.id)); }
+async function ccPersistMarcusEdit(l, fields){
+  if(!ccIsMarcusStaged(l) || !window.MarcusLeadsClient) return true;
+  const r = await window.MarcusLeadsClient.updateLead(l, fields);
+  if(!r || !r.ok){ toast('Not saved — server error: ' + ((r && r.error) || 'unknown')); return false; }
+  return true;
+}
 function setLeadStatus(id, status){
-  const l = leads.find(x=>x.id===id); if(!l) return;
-  l.status = status; saveState(); renderLeads(); renderRecentLeads(); updateStats();
+  const l = ccFindLead(id); if(!l) return;
+  const prev = l.status;
+  l.status = status;
+  if(ccIsMarcusStaged(l)){ ccPersistMarcusEdit(l, {status}).then(ok=>{ if(!ok) l.status = prev; renderLeads(); }); renderLeads(); renderRecentLeads(); updateStats(); toast('Status → '+status); return; }
+  saveState(); renderLeads(); renderRecentLeads(); updateStats();
   toast('Status → '+status);
 }
 function setLeadField(id, field, val){
-  const l = leads.find(x=>x.id===id); if(!l) return;
-  l[field] = val; saveState();
+  const l = ccFindLead(id); if(!l) return;
+  const prev = l[field];
+  l[field] = val;
+  if(ccIsMarcusStaged(l)){ const f = {}; f[field] = val; ccPersistMarcusEdit(l, f).then(ok=>{ if(!ok) l[field] = prev; }); return; }
+  saveState();
 }
 function deleteLead(id){
-  const l = leads.find(x=>x.id===id);
+  const l = leads.find(x=>x.id===id) || (window.MarcusLeadsClient && window.MarcusLeadsClient.findById(id));
   if(!l) return;
   if(!confirm('Delete lead: ' + l.address + '?')) return;
   leads = leads.filter(x=>x.id!==id);
   selectedLeads.delete(id);
   saveState(); renderLeads(); renderRecentLeads(); updateStats();
+  if(window.MarcusLeadsClient && ccIsMarcusStaged(l)){
+    window.MarcusLeadsClient.deleteLead(l).then(function(r){
+      renderLeads();
+      if(r && r.ok) toast('Lead deleted');
+      else toast('Delete FAILED — lead kept: ' + ((r && r.error) || 'server error'));
+    });
+    return;
+  }
   toast('Lead deleted');
 }
 /* Mobile-only helpers below. Dec 10, 2026: the outside lead-push
@@ -5767,7 +5811,7 @@ function loadBuyerAssignment(b) {
     + '<div style="margin-top:10px"><a class="btn small" href="/contracts.html" style="text-decoration:none">📄 Open Contracts</a></div>';
 }
 function matchLeadToBuyers(leadId){
-  const l = leads.find(x=>x.id===leadId); if(!l) return;
+  const l = ccFindLead(leadId); if(!l) return;
   closeModal();
   showPage('buyers');
   /* No price prefill: the lead's estimatedValue is a stale system
@@ -6739,7 +6783,7 @@ function mbResetDraw(){
 }
 
 function blastLeadToBuyers(leadId){
-  const l = leads.find(x=>x.id===leadId); if(!l) return;
+  const l = leads.find(x=>x.id===leadId); if(!l){ if(ccFindLead(leadId)) toast('Staged Marcus leads cannot be blasted yet'); return; }
   closeModal();
   showPage('blast');
   bbPrefillFromLead(l);
@@ -14184,7 +14228,7 @@ function getARV(id){
   openCompsForLead(id);
 }
 function openCompsForLead(id){
-  const l = leads.find(x=>x.id===id); if(!l) return;
+  const l = ccFindLead(id); if(!l) return;
   closeModal();
   const addr = [l.address, l.city, l.state, l.zip].filter(Boolean).join(', ');
   /* Explicit subject BEFORE showPage: restore must not replay the
@@ -14983,6 +15027,7 @@ document.addEventListener('DOMContentLoaded', function(){
   updateProviderStatus();
   document.querySelectorAll('.defview-btn').forEach(b=>b.classList.toggle('active', b.dataset.mode===getDefaultImgView()));
   buildSignalFilter(); renderSignalChips(); renderLeads(); renderRecentLeads(); renderRecentSearches(); renderTraceHistory(); updateStats();
+  if(window.MarcusLeadsClient){ window.MarcusLeadsClient.syncExisting(leads); window.MarcusLeadsClient.loadPage({ page: 1 }).then(function(){ buildSignalFilter(); renderLeads(); }); }
   // Bell opens the alerts panel IN PLACE (Nov 28, 2026 — sweep
   // defect 5): it must NEVER navigate to Conversations. Close paths:
   // bell toggle, the panel header row, the panel ✕, Escape, or a click

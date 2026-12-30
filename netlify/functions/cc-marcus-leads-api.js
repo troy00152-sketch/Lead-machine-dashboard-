@@ -1,0 +1,369 @@
+'use strict';
+// netlify/functions/cc-marcus-leads-api.js
+// Authenticated paginated API bridging Marcus List Hunter's Blobs store
+// ('acc_leads') to My Leads (index.html) without blowing past Netlify's 6 MB
+// response cap or browser localStorage's ~5 MB cap.
+//
+// Auth: ccAuth.requireFull(event) — full dashboard session (lm_auth cookie)
+// ONLY. Never weakens gate.ts. Rejects unauthenticated (401) and Irish tier (403).
+//
+// Routes:
+//   GET  ?action=list&market=&signal=&status=&priority=&superStack=&q=&sort=&page=1&pageSize=100
+//   GET  ?action=summary
+//   POST { action: 'delete', id, address, city, state, zip, market, apn, parcel }
+//   POST { action: 'sync-existing', leads: [...] }
+
+const ccAuth = require('./cc-auth');
+const lib = require('./marcus-list-hunter-lib');
+
+const JSON_HEADERS = {
+  'Content-Type': 'application/json',
+  'Cache-Control': 'no-store',
+};
+
+function json(statusCode, obj) {
+  return { statusCode, headers: JSON_HEADERS, body: JSON.stringify(obj) };
+}
+
+async function loadMarketShards(accStore, marketFilter) {
+  const mId = marketFilter ? lib.resolveMarketId(marketFilter) : '';
+  const marketIds = mId ? [mId] : Object.keys(lib.MARKETS);
+  const shards = await Promise.all(
+    marketIds.map(async (id) => {
+      const data = await lib.readStoreJsonStrict(accStore, lib.MARKET_KEY_PREFIX + id);
+      const arr = Array.isArray(data) ? data : data && Array.isArray(data.leads) ? data.leads : [];
+      return { id, leads: arr };
+    })
+  );
+  return shards;
+}
+
+function slimManualLead(l) {
+  if (!l || typeof l !== 'object') return null;
+  const address = lib.clean(l.address || l.address1 || l.street, 150);
+  if (!address) return null;
+  return {
+    id: lib.clean(l.id, 80),
+    address,
+    city: lib.clean(l.city, 80),
+    state: lib.normState(l.state),
+    zip: lib.normZip(l.zip || l.postalCode),
+    market: lib.clean(l.market, 60),
+    status: lib.clean(l.status, 60),
+    distressSignal: lib.clean(l.distressSignal, 80),
+    tags: Array.isArray(l.tags) ? l.tags.slice(0, 20).map((t) => lib.clean(t, 60)) : [],
+    apn: lib.clean(l.apn || l.parcel, 60),
+    contacted: Boolean(l.contacted),
+    dnd: Boolean(l.dnd || l.dnc || l.optedOut),
+    badNumber: Boolean(l.badNumber || l.wrongNumber),
+    source: lib.clean(l.source, 60) || 'manual',
+  };
+}
+
+async function handleRequest(event, deps = {}) {
+  if (deps.requireFull) {
+    const auth = deps.requireFull(event);
+    if (auth && !auth.ok) return json(auth.statusCode || 401, { ok: false, error: auth.error || 'Unauthorized' });
+  } else {
+    const tier = ccAuth.authTier(event);
+    if (!tier) return json(401, { ok: false, error: 'Unauthorized' });
+    if (tier !== 'full') return json(403, { ok: false, error: 'Restricted' });
+  }
+
+  const accStore = deps.accStore || lib.openBlobStore(lib.ACC_LEADS_STORE, event);
+  const method = String((event && event.httpMethod) || 'GET').toUpperCase();
+  const qs = (event && event.queryStringParameters) || {};
+
+  if (method === 'GET') {
+    const action = String(qs.action || 'list').toLowerCase();
+
+    if (action === 'summary') {
+      const [shards, manifest, pidx] = await Promise.all([
+        loadMarketShards(accStore, ''),
+        lib.readStoreJsonStrict(accStore, lib.MANIFEST_KEY),
+        lib.readStoreJsonStrict(accStore, lib.PROTECTED_INDEX_KEY),
+      ]);
+      const byMarket = {};
+      let total = 0;
+      let superStack = 0;
+      let lowPriorityFire = 0;
+      for (const s of shards) {
+        const ss = s.leads.filter((l) => l && l.superStack).length;
+        const lf = s.leads.filter((l) => l && l.priority === 'low').length;
+        byMarket[s.id] = { label: lib.MARKETS[s.id].label, total: s.leads.length, superStack: ss, lowPriorityFire: lf };
+        total += s.leads.length;
+        superStack += ss;
+        lowPriorityFire += lf;
+      }
+      return json(200, { ok: true, total, superStack, lowPriorityFire, byMarket, manifest: manifest || { runs: {} }, protectedIndex: pidx ? { complete: !!pidx.complete, builtAt: pidx.builtAt || null, updatedAt: pidx.updatedAt || null, stores: Object.fromEntries(Object.entries(pidx.stores || {}).map(([k, v]) => [k, { keyCount: v.keyCount || 0, indexed: Object.keys(v.entries || {}).length }])) } : null });
+    }
+
+    if (action === 'list') {
+      const market = String(qs.market || '').trim();
+      const signal = String(qs.signal || '').trim();
+      const status = String(qs.status || '').trim();
+      const priority = String(qs.priority || '').trim().toLowerCase();
+      const superStackOnly = String(qs.superStack || '').toLowerCase() === '1' || String(qs.superStack || '').toLowerCase() === 'true';
+      const q = String(qs.q || '').trim().toLowerCase();
+      const sort = String(qs.sort || 'stack').toLowerCase();
+      const page = Math.max(1, parseInt(qs.page || '1', 10) || 1);
+      const pageSize = Math.min(250, Math.max(1, parseInt(qs.pageSize || '100', 10) || 100));
+
+      const shards = await loadMarketShards(accStore, market);
+      const byMarket = {};
+      let allLeads = [];
+      for (const s of shards) {
+        byMarket[s.id] = s.leads.length;
+        allLeads = allLeads.concat(s.leads);
+      }
+
+      const filtered = allLeads.filter((l) => {
+        if (!l || typeof l !== 'object') return false;
+        if (market && l.market !== market && lib.resolveMarketId(l.market) !== lib.resolveMarketId(market)) return false;
+        if (signal && l.distressSignal !== signal && !(Array.isArray(l.stackSignals) && l.stackSignals.includes(signal))) return false;
+        if (status && l.status !== status) return false;
+        if (priority && String(l.priority || '').toLowerCase() !== priority) return false;
+        if (superStackOnly && !l.superStack) return false;
+        if (q) {
+          const hay = (l.address + ' ' + l.city + ' ' + l.state + ' ' + l.zip + ' ' + (l.owner || '') + ' ' + (l.apn || '')).toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      if (sort === 'newest') {
+        filtered.sort((a, b) => String(b.addedAt || '').localeCompare(String(a.addedAt || '')));
+      } else {
+        // Default: Super Stack & priority high -> normal -> low, then newest
+        const pRank = (p) => (p === 'high' ? 0 : p === 'low' ? 2 : 1);
+        filtered.sort(
+          (a, b) =>
+            (Number(b.stackCount || 1) - Number(a.stackCount || 1)) ||
+            (pRank(a.priority) - pRank(b.priority)) ||
+            String(b.recordDate || '').localeCompare(String(a.recordDate || '')) ||
+            String(a.address || '').localeCompare(String(b.address || ''))
+        );
+      }
+
+      const total = filtered.length;
+      const totalPages = Math.max(1, Math.ceil(total / pageSize));
+      const safePage = Math.min(page, totalPages);
+      const start = (safePage - 1) * pageSize;
+      const slice = filtered.slice(start, start + pageSize);
+      const withKeys = slice.map((l) => Object.assign({}, l, { dedupeKeys: lib.recordLookupKeys(l) }));
+
+      return json(200, {
+        ok: true,
+        page: safePage,
+        pageSize,
+        total,
+        totalPages,
+        counts: {
+          total,
+          superStack: filtered.filter((l) => l.superStack).length,
+          lowPriorityFire: filtered.filter((l) => l.priority === 'low').length,
+          byMarket,
+          signals: [...new Set(allLeads.map((l) => l && l.distressSignal).filter(Boolean))].sort(),
+        },
+        leads: withKeys,
+      });
+    }
+
+    return json(400, { ok: false, error: 'Unknown GET action: ' + action });
+  }
+
+  if (method === 'POST') {
+    let body = {};
+    try {
+      body = JSON.parse((event && event.body) || '{}');
+    } catch (e) {
+      return json(400, { ok: false, error: 'Invalid JSON body' });
+    }
+    const action = String(body.action || '').toLowerCase();
+
+    if (action === 'delete') {
+      const id = String(body.id || '').trim();
+      const mId = lib.resolveMarketId(body.market || body.county || '');
+      const targetMarkets = mId ? [mId] : Object.keys(lib.MARKETS);
+      const nowIso = new Date().toISOString();
+      const deleteKeys = new Set(lib.recordLookupKeys(body));
+      let removed = 0;
+      let sealedMarkets = [];
+
+      for (const mkId of targetMarkets) {
+        const marketKey = lib.MARKET_KEY_PREFIX + mkId;
+        const shard = await lib.readStoreJsonStrict(accStore, marketKey);
+        const arr = Array.isArray(shard) ? shard : shard && Array.isArray(shard.leads) ? shard.leads : [];
+        let matchedLead = null;
+        const kept = [];
+        for (const l of arr) {
+          if (!l) continue;
+          const idMatch = id && String(l.id || '') === id;
+          const keyMatch = deleteKeys.size > 0 && lib.recordLookupKeys(l).some((k) => deleteKeys.has(k));
+          if (idMatch || keyMatch) {
+            matchedLead = l;
+            removed += 1;
+          } else {
+            kept.push(l);
+          }
+        }
+        if (matchedLead) {
+          await lib.writeStoreJson(accStore, marketKey, kept);
+        }
+        // Always seal in marcus-seen:<mkId> if matched OR if this is the lead's declared market
+        if (matchedLead || (mId && mkId === mId)) {
+          const seenKey = lib.SEEN_KEY_PREFIX + mkId;
+          const ledger = (await lib.readStoreJsonStrict(accStore, seenKey)) || { version: 1, updatedAt: nowIso, count: 0, keys: {} };
+          lib.registerInSeenLedger(ledger, matchedLead || body, nowIso, { deletedAt: nowIso });
+          await lib.writeStoreJson(accStore, seenKey, ledger);
+          sealedMarkets.push(mkId);
+        }
+      }
+
+      return json(200, { ok: true, removed, sealedMarkets, deletedAt: nowIso });
+    }
+
+    if (action === 'sync-existing') {
+      const incoming = Array.isArray(body.leads) ? body.leads : [];
+      const slimIncoming = [];
+      for (const raw of incoming) {
+        if (!raw || raw.source === lib.SOURCE_TAG) continue;
+        const slim = slimManualLead(raw);
+        if (slim) slimIncoming.push(slim);
+      }
+      // Empty sync (e.g. a fresh browser) never touches the stored list.
+      if (!slimIncoming.length) return json(200, { ok: true, skipped: true, reason: 'empty', synced: 0 });
+      const stored = await lib.readStoreJsonStrict(accStore, lib.MANUAL_LEADS_KEY);
+      const existing = Array.isArray(stored) ? stored : stored && Array.isArray(stored.leads) ? stored.leads : [];
+      const keyOf = (l) => lib.addressKeyOf(l.address, l.city, l.zip, l.state) || ('ID:' + l.id);
+      const merged = new Map();
+      for (const l of existing) if (l && typeof l === 'object') merged.set(keyOf(l), l);
+      let added = 0;
+      let updated = 0;
+      for (const l of slimIncoming) {
+        const k = keyOf(l);
+        if (merged.has(k)) { merged.set(k, Object.assign({}, merged.get(k), l)); updated += 1; }
+        else { merged.set(k, l); added += 1; }
+      }
+      // UNION: records only this browser doesn't know about are kept.
+      await lib.writeStoreJson(accStore, lib.MANUAL_LEADS_KEY, [...merged.values()]);
+      return json(200, { ok: true, added, updated, total: merged.size });
+    }
+
+    if (action === 'update') {
+      const id = String(body.id || '').trim();
+      if (!id) return json(400, { ok: false, error: 'id required' });
+      const fields = body.fields && typeof body.fields === 'object' ? body.fields : {};
+      const allowed = ['status', 'propNotes', 'emd', 'closingDate', 'repairs', 'listingStatus'];
+      const patch = {};
+      for (const k of allowed) if (Object.prototype.hasOwnProperty.call(fields, k)) patch[k] = typeof fields[k] === 'string' ? fields[k].slice(0, 4000) : fields[k];
+      if (!Object.keys(patch).length) return json(400, { ok: false, error: 'no editable fields' });
+      const mId = lib.resolveMarketId(body.market || '');
+      const targets = mId ? [mId] : Object.keys(lib.MARKETS);
+      for (const mk of targets) {
+        const key = lib.MARKET_KEY_PREFIX + mk;
+        const shard = await lib.readStoreJsonStrict(accStore, key);
+        const arr = Array.isArray(shard) ? shard : shard && Array.isArray(shard.leads) ? shard.leads : [];
+        const i = arr.findIndex((l) => l && String(l.id || '') === id);
+        if (i === -1) continue;
+        arr[i] = Object.assign({}, arr[i], patch, { updatedAt: new Date().toISOString() });
+        await lib.writeStoreJson(accStore, key, arr);
+        return json(200, { ok: true, lead: Object.assign({}, arr[i], { dedupeKeys: lib.recordLookupKeys(arr[i]) }) });
+      }
+      return json(404, { ok: false, error: 'lead not found' });
+    }
+
+    if (action === 'import-seed') {
+      // Chunked, idempotent seed import. body: { market, leads:[...], chunk, totalChunks }
+      const mId = lib.resolveMarketId(body.market || '');
+      if (!mId) return json(400, { ok: false, error: 'valid market required' });
+      const incoming = Array.isArray(body.leads) ? body.leads : [];
+      if (incoming.length > 1000) return json(413, { ok: false, error: 'max 1000 leads per chunk' });
+      const dryRun = body.dryRun === true;
+      const nowMs = Date.now();
+      const [{ marketLeads, existingLeads }, seenLedger, manual, contactsStore, convStore] = await Promise.all([
+        lib.loadExistingAccLeadsStrict(accStore, mId),
+        lib.readStoreJsonStrict(accStore, lib.SEEN_KEY_PREFIX + mId),
+        lib.readStoreJsonStrict(accStore, lib.MANUAL_LEADS_KEY),
+        Promise.resolve(deps.contactsStore !== undefined ? deps.contactsStore : lib.openBlobStore(lib.CONTACTS_STORE, event)),
+        Promise.resolve(deps.convStore !== undefined ? deps.convStore : lib.openBlobStore(lib.CONVERSATIONS_STORE, event)),
+      ]);
+      const idxRes = await lib.refreshProtectedIndex(accStore, { [lib.CONTACTS_STORE]: contactsStore, [lib.CONVERSATIONS_STORE]: convStore }, { deadlineAt: Date.now() + 16000, persist: !dryRun });
+      if (!idxRes.complete) return json(503, { ok: false, error: 'protected-contact index incomplete; retry import-seed to continue indexing', pending: idxRes.pending });
+      const contacts = lib.protectedRecordsFromIndex(idxRes.index);
+      // Seed records are already acc_leads shaped; feed them through the same planner.
+      const asStacked = incoming.filter((l) => l && typeof l === 'object').map((l) => ({
+        marketId: mId, market: lib.MARKETS[mId].label, county: lib.MARKETS[mId].county,
+        street: l.address || l.street, city: l.city, state: l.state, zip: l.zip,
+        parcel: l.apn || l.parcel || '', owner: typeof l.owner === 'string' ? l.owner : '',
+        motivations: Array.isArray(l.distressLists) ? l.distressLists : [], sources: Array.isArray(l.marcusSources) ? l.marcusSources : [],
+        details: Array.isArray(l.notes) ? l.notes : [], recordDate: l.recordDate || '',
+      }));
+      const plan = lib.planAccLeadsStaging(asStacked, { existingLeads, contacts, seenLedger, nowMs });
+      // Keep seed ids stable: reuse the seed record's id when provided and unused.
+      const usedIds = new Set(marketLeads.map((l) => String(l.id || '')));
+      const byAddr = new Map(incoming.map((l) => [lib.addressKeyOf(l.address || l.street, l.city, l.zip, l.state), l]));
+      for (const c of plan.create) {
+        const src = byAddr.get(lib.addressKeyOf(c.address, c.city, c.zip, c.state));
+        if (src && src.id && !usedIds.has(String(src.id))) { c.id = String(src.id); usedIds.add(c.id); }
+        if (src && src.addedAt) c.addedAt = String(src.addedAt);
+      }
+      if (!dryRun) {
+        if (plan.create.length || plan.merge.length) {
+          const mergedById = new Map(plan.merge.map((m) => [m.id, m.after]));
+          const nextLeads = marketLeads.map((l) => mergedById.get(String(l.id || '')) || l);
+          const present = new Set(nextLeads.map((l) => String(l.id || '')));
+          for (const m of plan.merge) if (!present.has(String(m.id))) { nextLeads.push(m.after); present.add(String(m.id)); }
+          for (const c of plan.create) if (!present.has(String(c.id))) { nextLeads.push(c); present.add(String(c.id)); }
+          await lib.writeStoreJson(accStore, lib.MARKET_KEY_PREFIX + mId, nextLeads);
+        }
+        await lib.writeStoreJson(accStore, lib.SEEN_KEY_PREFIX + mId, plan.seenLedger);
+        const manifest = (await lib.readStoreJsonStrict(accStore, lib.MANIFEST_KEY)) || { runs: {} };
+        manifest.seedImport = manifest.seedImport || {};
+        const prev = manifest.seedImport[mId] || { created: 0, merged: 0, chunks: 0 };
+        manifest.seedImport[mId] = { created: prev.created + plan.create.length, merged: prev.merged + plan.merge.length, chunks: prev.chunks + 1, lastChunk: body.chunk || null, totalChunks: body.totalChunks || null, updatedAt: new Date(nowMs).toISOString() };
+        await lib.writeStoreJson(accStore, lib.MANIFEST_KEY, manifest);
+      }
+      return json(200, {
+        ok: true, dryRun, market: mId, chunk: body.chunk || null, received: incoming.length,
+        created: plan.create.length, merged: plan.merge.length, unchanged: plan.unchanged,
+        skippedProtected: plan.skippedProtected, skippedPreviouslySeen: plan.skippedPreviouslySeen,
+        manualLeadsKnown: Array.isArray(manual) ? manual.length : 0,
+      });
+    }
+
+    if (action === 'verify-run') {
+      // body: { sourceId, mode: 'dry-run' | 'live' }
+      const sourceId = String(body.sourceId || '');
+      if (!lib.SOURCES.some((x) => x.id === sourceId)) return json(400, { ok: false, error: 'unknown sourceId' });
+      const mode = String(body.mode || 'dry-run');
+      const env = deps.env || process.env;
+      const liveFlag = String(env.MARCUS_LIST_HUNTER_LIVE || '') === '1';
+      if (mode === 'live' && !liveFlag) return json(403, { ok: false, error: 'live run refused: MARCUS_LIST_HUNTER_LIVE is not 1' });
+      if (mode !== 'live' && mode !== 'dry-run') return json(400, { ok: false, error: 'mode must be dry-run or live' });
+      try {
+        const summary = await lib.runSource(sourceId, {
+          event, env, live: mode === 'live', readStores: true,
+          accStore, contactsStore: deps.contactsStore, convStore: deps.convStore, fetchFn: deps.fetchFn,
+        });
+        return json(200, Object.assign({ mode }, summary));
+      } catch (e) {
+        return json(500, { ok: false, mode, sourceId, error: String((e && e.message) || e), code: e && e.code ? e.code : null });
+      }
+    }
+
+    return json(400, { ok: false, error: 'Unknown POST action: ' + action });
+  }
+
+  return json(405, { ok: false, error: 'Method not allowed' });
+}
+
+exports.handler = async (event) => {
+  try {
+    return await handleRequest(event);
+  } catch (e) {
+    return json(500, { ok: false, error: String((e && e.message) || e) });
+  }
+};
+exports.handleRequest = handleRequest;
+module.exports = { handler: exports.handler, handleRequest };
