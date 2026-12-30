@@ -39,7 +39,12 @@ function parseAddress(address) {
     const mm = String(address || '').match(/^(.+?)\s+([A-Za-z ]+?)\s+([A-Z]{2})\s+(\d{5})\s*$/i);
     if (mm) { street = mm[1].trim(); city = mm[2].trim(); }
   }
-  if (city && m && city.toUpperCase() === m[1].toUpperCase()) city = '';
+  /* p0-20: Strip trailing state/ZIP from city when user omitted comma before state ("Birmingham AL" -> "Birmingham", "Greenville NC" -> "Greenville") */
+  if (city && m) {
+    const _reSt = new RegExp('\\s+' + m[1] + '(?:\\s+\\d{5}(?:-\\d{4})?)?$', 'i');
+    city = city.replace(_reSt, '').trim();
+    if (city.toUpperCase() === m[1].toUpperCase()) city = '';
+  }
   return { street, city, state: m ? m[1].toUpperCase() : '', zip: (m && m[2]) || '' };
 }
 /* Reproducibility (Dec 20): county anchor sets changed load-to-load

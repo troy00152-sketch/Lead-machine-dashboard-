@@ -61,7 +61,17 @@ function slimManualLead(l) {
 }
 
 async function handleRequest(event, deps = {}) {
-  if (deps.requireFull) {
+  /* Allister admin token: import-seed/summary/verify-run ONLY (seed import
+     runs outside browser, no lm_auth cookie). Full session still works all. */
+  const _m=(event&&event.httpMethod||'GET').toUpperCase();
+  const _qs=(event&&event.queryStringParameters)||{};
+  let _act=String(_qs.action||'').toLowerCase();
+  if(!_act&&_m==='POST'){try{_act=String(JSON.parse(event.body||'{}').action||'').toLowerCase();}catch(e){}}
+  const _tok=(deps.env||process.env).ALLISTER_INBOX_TOKEN||'';
+  const _given=String(((event&&event.headers)&&(event.headers.authorization||event.headers.Authorization))||'').replace(/^Bearer\s+/i,'');
+  const _adminOk=!!_tok&&_given===_tok&&['import-seed','summary','verify-run'].includes(_act);
+  if (_adminOk) { /* fall through, scoped */ }
+  else if (deps.requireFull) {
     const auth = deps.requireFull(event);
     if (auth && !auth.ok) return json(auth.statusCode || 401, { ok: false, error: auth.error || 'Unauthorized' });
   } else {

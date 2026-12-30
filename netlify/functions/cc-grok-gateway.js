@@ -28,7 +28,18 @@ exports.handler=async(event)=>{
  connectLambda(event);
  const now=Date.now();
  let body={};try{body=JSON.parse(event.body||'{}');}catch(e){return{statusCode:400,body:JSON.stringify({error:'bad json'})};}
- if(body.tool==='handoff_ping'){const st=require('@netlify/blobs').getStore('cc-allister-inbox');const {blobs}=await st.list();let latest=null;for(const b of blobs){const r=await st.get(b.key,{type:'json'});if(r&&(!latest||r.createdAt>latest.createdAt))latest={id:r.id,createdAt:r.createdAt,status:r.status};}return{statusCode:200,body:JSON.stringify({count:blobs.length,latest})};}
+ if(body.tool==='handoff_ping'||body.tool==='inbox_get'){
+   const tok=process.env.ALLISTER_INBOX_TOKEN||'';const given=String((event.headers&&(event.headers.authorization||event.headers.Authorization))||'').replace(/^Bearer\s+/i,'');
+   if(!tok||given!==tok)return{statusCode:401,body:JSON.stringify({error:'unauthorized'})};
+   const st=require('@netlify/blobs').getStore('cc-allister-inbox');
+   if(body.tool==='inbox_get'){const id=String(body.id||(body.args&&body.args.id)||'');if(!id)return J(400,{error:'id required'});const rec=await st.get(id,{type:'json'});if(!rec)return J(404,{error:'not found'});return J(200,{item:rec});}
+   const args=body.args||body;let waitMs=+args.wait||0;if(waitMs>0&&waitMs<=30)waitMs*=1000;waitMs=Math.max(0,Math.min(20000,waitMs));
+   const since=String(args.since||'');const deadline=Date.now()+waitMs;
+   const snapshot=async()=>{const {blobs}=await st.list();let latest=null;for(const b of blobs){const r=await st.get(b.key,{type:'json'});if(r&&(!latest||r.createdAt>latest.createdAt))latest={id:r.id,createdAt:r.createdAt,status:r.status};}return{count:blobs.length,latest};};
+   let snap=await snapshot();
+   while(waitMs>0&&Date.now()<deadline&&since&&snap.latest&&snap.latest.id===since){await new Promise(r=>setTimeout(r,Math.min(500,deadline-Date.now())));snap=await snapshot();}
+   return J(200,snap);
+ }
  const store=()=>require('@netlify/blobs').getStore('cc-allister-inbox');
  // Allister-only inbox tools (separate token, never Grok's)
  if(body.tool==='inbox_list'||body.tool==='inbox_update'||body.tool==='message_to_ash'){

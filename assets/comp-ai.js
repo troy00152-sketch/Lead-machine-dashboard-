@@ -60,8 +60,20 @@
     var street = '', city = '', state = '';
     if (parts.length >= 2) {
       street = normTokens(parts[0].replace(/#.*$/, '').replace(/\b(apt|unit|ste|suite)\s*\S+$/, ''));
-      city = normTokens(parts[1]);
-      state = normState(parts.slice(2).join(' ').replace(/\busa\b/, '').trim());
+      var _tail = parts.slice(2).join(' ').replace(/\busa\b/, '').trim();
+      state = normState(_tail);
+      if (!state && parts.length === 2) {
+        var _p1 = parts[1].replace(/\busa\b/, '').trim();
+        var _mSt = _p1.match(/^(.+?)\s+([a-z]{2})$/i);
+        if (_mSt && normState(_mSt[2])) {
+          city = normTokens(_mSt[1]);
+          state = normState(_mSt[2]);
+        } else {
+          city = normTokens(_p1);
+        }
+      } else {
+        city = normTokens(parts[1]);
+      }
     } else if (parts.length === 1) {
       street = normTokens(parts[0]);
     }
@@ -248,6 +260,11 @@
     out.compAiBlocked = true;
     var reasons = ((log && log.retryReasons && log.retryReasons.length) ? log.retryReasons : (v && v.reasons) || []);
     out.insufficientReason = 'COMP AI BLOCKED — ' + reasons.join('; ');
+    if (out.compAuditTrail && out.compAuditTrail.counts) {
+      out.compAuditTrail = Object.assign({}, out.compAuditTrail, {
+        counts: Object.assign({}, out.compAuditTrail.counts, { selected: out.best3.length })
+      });
+    }
     out.compAi = log;
     return out;
   }
@@ -327,12 +344,24 @@
 
   /* p0-19: ONE shared address normalizer & canonical comps request builder for
      Quick Offer, Analyze Property, and every other client comps caller. */
-  var CACHE_REV = 'p0-19';
+  var CACHE_REV = 'p0-20';
   function normalizeAddress(addr) {
     var raw = str(addr).replace(/\s+/g, ' ').trim();
     if (!raw) return '';
     /* Strip stray comma before 5-digit ZIP ("Birmingham, AL, 35208" -> "Birmingham, AL 35208") */
-    return raw.replace(/,\s*(\d{5}(?:-\d{4})?)\s*$/, ' $1').replace(/\s+,/g, ',').trim();
+    raw = raw.replace(/,\s*(\d{5}(?:-\d{4})?)\s*$/, ' $1').replace(/\s+,/g, ',').trim();
+    /* p0-20: Insert missing comma between City and 2-letter US State ("1309 1st Ct W, Birmingham AL" -> "1309 1st Ct W, Birmingham, AL") */
+    var parts = raw.split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+    if (parts.length === 2) {
+      var m = parts[1].match(/^(.+?)\s+([A-Za-z]{2})(?:\s+(\d{5}(?:-\d{4})?))?$/);
+      if (m && normState(m[2])) {
+        var stUp = m[2].toUpperCase();
+        parts[1] = m[1].trim();
+        parts.push(m[3] ? (stUp + ' ' + m[3]) : stUp);
+        raw = parts.join(', ');
+      }
+    }
+    return raw;
   }
   function buildCompsRequest(addr, opts) {
     opts = opts || {};

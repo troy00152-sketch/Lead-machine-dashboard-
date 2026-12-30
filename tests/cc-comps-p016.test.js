@@ -137,7 +137,7 @@ test('p0-16: snapshot is engine-stamped, old snapshots refused, restore always r
   assert.match(html, /compAuditTrail = null; \/\* p0-16: snapshot audit is never current/);
   const restore = extract('compRestoreState');
   assert.match(restore, /loadCompsForAddress\(\)/);
-  assert.match(html, /window\.CC_BUILD_STAMP = '2026-12-29\.p0-19-comps-unified';/);
+  assert.match(html, /window\.CC_BUILD_STAMP = '2026-12-30\.p0-20-live-fix';/);
 });
 
 test('p0-16: inline scripts parse', () => {

@@ -494,6 +494,20 @@ test('15. update action persists status/notes for Marcus leads (server-side)', a
   assert.deepStrictEqual(saved.phones, [], 'phones cannot be set through update');
 });
 
+test('16. ALLISTER_INBOX_TOKEN scoped to import-seed/summary/verify-run only', async () => {
+  const accStore = makeMemStore({});
+  const env = { ALLISTER_INBOX_TOKEN: 'test-admin-not-real' };
+  const hdr = { authorization: 'Bearer test-admin-not-real' };
+  const sum = await api.handleRequest({ httpMethod:'GET', headers:hdr, queryStringParameters:{action:'summary'} }, { accStore, env });
+  assert.strictEqual(sum.statusCode, 200);
+  const list = await api.handleRequest({ httpMethod:'GET', headers:hdr, queryStringParameters:{action:'list'} }, { accStore, env });
+  assert.strictEqual(list.statusCode, 401, 'token must not list leads');
+  const del = await api.handleRequest({ httpMethod:'POST', headers:hdr, body: JSON.stringify({action:'delete',id:'x'}) }, { accStore, env });
+  assert.strictEqual(del.statusCode, 401, 'token must not delete');
+  const bad = await api.handleRequest({ httpMethod:'GET', headers:{authorization:'Bearer wrong'}, queryStringParameters:{action:'summary'} }, { accStore, env });
+  assert.strictEqual(bad.statusCode, 401);
+});
+
 (async () => {
   let passed = 0;
   let failed = 0;

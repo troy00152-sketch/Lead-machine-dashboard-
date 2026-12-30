@@ -56,7 +56,7 @@ test('existing: handoff_to_allister + status + ping + inbox',async()=>{reset();
  const h=await call({tool:'handoff_to_allister',args:{title:'T',patch,patch_sha256:sha}},GROK);
  assert.equal(h.status,200);assert.match(h.json.id,/^ho_/);
  const bad=await call({tool:'handoff_to_allister',args:{title:'T',patch,patch_sha256:'00'}},GROK);assert.equal(bad.status,400);
- const p=await call({tool:'handoff_ping'});assert.equal(p.json.count,1);assert.equal(p.json.latest.id,h.json.id);
+ const p=await call({tool:'handoff_ping'},ALLI);assert.equal(p.json.count,1);assert.equal(p.json.latest.id,h.json.id);
  assert.equal((await call({tool:'inbox_list'},GROK)).status,401);
  const l=await call({tool:'inbox_list'},ALLI);assert.equal(l.json.items.length,1);
  const u=await call({tool:'inbox_update',id:h.json.id,status:'received',note:'ok'},ALLI);
@@ -191,13 +191,13 @@ test('message_to_allister: grok auth, stored in Allister inbox shape, wakes ping
  const b={tool:'message_to_allister',args:{message_id:'a1',subject:'Question',message:'Which store?',handoff_id:'ho_9'}};
  assert.equal((await call(b)).status,401);
  assert.equal((await call(b,ALLI)).status,401);
- const before=await call({tool:'handoff_ping'});assert.equal(before.json.count,0);
+ const before=await call({tool:'handoff_ping'},ALLI);assert.equal(before.json.count,0);
  const r=await call(b,GROK);assert.equal(r.status,200);assert.equal(r.json.id,'msg_a1');assert.equal(r.json.duplicate,false);
  const rec=inbox().get('msg_a1');
  for(const k of ['id','title','summary','base_commit','patch','patch_sha256','files_changed','tests_run','troy_approval','status','createdAt','log'])assert.ok(k in rec,k);
  assert.equal(rec.kind,'message');assert.equal(rec.troy_approval,'none');assert.equal(rec.status,'pending');
  assert.equal(rec.title,'Question');assert.equal(rec.summary,'Which store?');assert.equal(rec.handoff_id,'ho_9');
- const p=await call({tool:'handoff_ping'});assert.equal(p.json.count,1);assert.equal(p.json.latest.id,'msg_a1');
+ const p=await call({tool:'handoff_ping'},ALLI);assert.equal(p.json.count,1);assert.equal(p.json.latest.id,'msg_a1');
  const l=await call({tool:'inbox_list'},ALLI);assert.equal(l.json.items[0].id,'msg_a1');
  const s=await call({tool:'get_handoff_status',args:{id:'msg_a1'}},GROK);assert.equal(s.status,200);
  // dedupe
@@ -223,10 +223,22 @@ test('list_ash_messages: grok read of backups, newest first',async()=>{reset();
  const r=await call({tool:'list_ash_messages',args:{limit:10}},GROK);
  assert.equal(r.status,200);assert.equal(r.json.count,2);assert.equal(r.json.messages[0].message_id,'b2');
  assert.equal(lib.toolClass('list_ash_messages'),'read');
- const p=await call({tool:'handoff_ping'});assert.equal(p.json.count,0); // backups do not wake Allister
+ const p=await call({tool:'handoff_ping'},ALLI);assert.equal(p.json.count,0); // backups do not wake Allister
 });
 
 test('prepare tools still proposal-only',async()=>{reset();
  const r=await call({tool:'prepare_deployment',operation:{action:'x'}},GROK);
  assert.equal(r.status,200);assert.equal(r.json.approvalRequest.executes,false);
+});
+
+test('inbox_get + long-poll ping: Allister token only',async()=>{reset();
+ inbox().set('msg_x',{id:'msg_x',createdAt:'2026-12-30T06:00:00Z',status:'pending',title:'hi'});
+ assert.equal((await call({tool:'inbox_get',id:'msg_x'})).status,401);
+ assert.equal((await call({tool:'inbox_get',id:'msg_x'},GROK)).status,401);
+ const g=await call({tool:'inbox_get',id:'msg_x'},ALLI);assert.equal(g.status,200);assert.equal(g.json.item.title,'hi');
+ assert.equal((await call({tool:'inbox_get',id:'nope'},ALLI)).status,404);
+ assert.equal((await call({tool:'handoff_ping'})).status,401);
+ const t0=Date.now();const p=await call({tool:'handoff_ping',wait:1,since:'msg_x'},ALLI);
+ assert.equal(p.json.latest.id,'msg_x');assert.ok(Date.now()-t0>=900,'long-poll waited');
+ const p2=await call({tool:'handoff_ping',wait:5,since:'other'},ALLI);assert.equal(p2.json.count,1);
 });

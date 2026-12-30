@@ -649,7 +649,13 @@ function parseCityState(addr) {
   const clean = (x) => String(x || '').replace(/[^a-z ]/g, ' ').split(/\s+/).filter(Boolean).map(normAddrTok).join('-');
   if (parts.length >= 2) {
     const tail = parts.slice(2).join(' ').trim();
-    const st = STATE_ABBR_ALL[tail] || ((tail.match(/\b([a-z]{2})\b/) || [])[1] || '');
+    let st = STATE_ABBR_ALL[tail] || ((tail.match(/\b([a-z]{2})\b/) || [])[1] || '');
+    if (!STATE_CODES.has(st) && parts.length === 2) {
+      const m2 = parts[1].match(/^(.+?)\s+([a-z]{2})$/);
+      if (m2 && STATE_CODES.has(m2[2])) {
+        return { city: clean(m2[1]), state: m2[2] };
+      }
+    }
     return { city: clean(parts[1]), state: STATE_CODES.has(st) ? st : '' };
   }
   const m = parts[0] && parts[0].match(/^.+?\b(?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|ct|court|pl|place|blvd|boulevard|way|ter|terrace|cir|circle|trl|trail|pkwy|parkway|hwy|highway|sq|square|aly|alley|xing|crossing|fwy|freeway|ext|extension|pt|point|cv|cove)(?:\s+(?:n|s|e|w|ne|nw|se|sw|north|south|east|west|northeast|northwest|southeast|southwest))?\s+([a-z ]+?)\s+([a-z]{2}|connecticut|indiana|florida|alabama|ohio|georgia|kentucky|tennessee|virginia|texas)$/);
@@ -1294,7 +1300,7 @@ function normApn(v) {
   return /\d/.test(a) && a.length >= 5 ? a : '';
 }
 const ENGINE_VERSION = 'p0-15';
-const CACHE_EPOCH = 'p0-19'; /* p0-19: bumps Blobs cache keys so all pre-p0-19 freezes/screen-fallbacks are dropped cleanly */ /* Dec28: orphan pre-78c1da1 p0-13 freeze/cache/pool (Birmingham Dec25 $171,403 Redfin freeze) */ /* Dec24: orphan freeze/cache/headline/pool/legal written by unbounded-legal build */ /* r13 underwriting hardening: orphan pre-r13 freeze/cache/headline */ /* Dec20 P1 sold-only: orphan p0-10 freeze/cache (active/pending/appraised qualified) */ /* Dec20 enrichment: assessor characteristics joined APN-first; orphan p0-7 freeze/cache */ /* Dec20 root-cause qualification gate: orphan p0-6 freeze/cache (2224 vacant/new-build/5bd selected set) */ /* r7 live-fix: orphan pre-county freeze/cache/headline keys (2224 verified0 live) */ /* Dec18 round2: canonical result every surface; p0-3 same-day poison (Hillside $156,479 / 2224 $204,688 / PI $190k surface-local reads) orphaned */ /* Dec17 Garrie: canonical identity no surface facts, NC TRIM/Brook Haven */ /* Dec17 fresh: exhausted-credit cache invalidated */ /* P0 canonical identity version */
+const CACHE_EPOCH = 'p0-20'; /* p0-19: bumps Blobs cache keys so all pre-p0-19 freezes/screen-fallbacks are dropped cleanly */ /* Dec28: orphan pre-78c1da1 p0-13 freeze/cache/pool (Birmingham Dec25 $171,403 Redfin freeze) */ /* Dec24: orphan freeze/cache/headline/pool/legal written by unbounded-legal build */ /* r13 underwriting hardening: orphan pre-r13 freeze/cache/headline */ /* Dec20 P1 sold-only: orphan p0-10 freeze/cache (active/pending/appraised qualified) */ /* Dec20 enrichment: assessor characteristics joined APN-first; orphan p0-7 freeze/cache */ /* Dec20 root-cause qualification gate: orphan p0-6 freeze/cache (2224 vacant/new-build/5bd selected set) */ /* r7 live-fix: orphan pre-county freeze/cache/headline keys (2224 verified0 live) */ /* Dec18 round2: canonical result every surface; p0-3 same-day poison (Hillside $156,479 / 2224 $204,688 / PI $190k surface-local reads) orphaned */ /* Dec17 Garrie: canonical identity no surface facts, NC TRIM/Brook Haven */ /* Dec17 fresh: exhausted-credit cache invalidated */ /* P0 canonical identity version */
 const COUNTY_BY_CITY = { 'birmingham-al':'jefferson','jacksonville-fl':'duval','indianapolis-in':'marion',
   'kinston-nc':'lenoir','pantego-nc':'beaufort','greenville-nc':'pitt','washington-nc':'beaufort','chocowinity-nc':'beaufort','bath-nc':'beaufort','belhaven-nc':'beaufort','waterbury-ct':'new-haven','aurora-nc':'beaufort','plantation-fl':'broward',
   'cleveland-oh':'cuyahoga','kansas-city-mo':'jackson','middletown-ct':'middlesex','fort-lauderdale-fl':'broward','ft-lauderdale-fl':'broward',
@@ -3360,7 +3366,13 @@ function deterministicCompsInner(subject, sales, priorArv) {
 function deterministicComps(subject, sales, priorArv) {
   let subjE = sanitizeAssumedFields(subject || {});
   const _svQ = subjectVerificationFor(subjE);
-  const poolE = (sales || []).filter(r => r && r.address && num(r.amount) > 0);
+  const _subjYrE = num(subjE.yearBuilt);
+  const poolE = (sales || []).filter(r => {
+    if (!r || !r.address || !(num(r.amount) > 0)) return false;
+    const _cYr = num(r.yearBuilt);
+    if (_cYr && _cYr >= 2020 && _subjYrE && _subjYrE > 1600 && (_subjYrE <= 1985 || (_cYr - _subjYrE) >= 40)) return false;
+    return true;
+  });
   /* Rule 1: Quarantined properties produce NO ARV — flag and stop, never guess. */
   if (isQuarantined(_svQ, subjE)) {
     const qDet = {
@@ -3974,7 +3986,13 @@ exports.handler = async (event) => {
     if (!(det.arv > 0) ||
         (poolHeadlineInvalidated && det.thin && !anchorSetQuality(subject, det).exact3)) {
       const tryPool = async (scope) => {
-        const pool = await marketPoolGet(event, subject, scope).catch(() => []);
+        const rawPool = await marketPoolGet(event, subject, scope).catch(() => []);
+        const _sYr = num(subject.yearBuilt);
+        const pool = rawPool.filter(a => {
+          const _cYr = num(a && a.yearBuilt);
+          if (_cYr && _cYr >= 2020 && (!_sYr || _sYr <= 1985 || (_cYr - _sYr) >= 40)) return false;
+          return true;
+        });
         if (!pool.length) return null;
         const d = deterministicComps(subject,
           pool.map(a => Object.assign({ widenedArea: scope !== 'zip' }, a)), null);
@@ -4326,7 +4344,7 @@ exports.handler = async (event) => {
    enough of the time budget). Still flagged -> ARV/MAO/LAO withheld, reasons
    attached in compAi log. Never changes a passing result's numbers. */
 const compAiEngineHandler = exports.handler;
-const COMP_AI_RETRY_MAX_FIRST_MS = 9000;
+const COMP_AI_RETRY_MAX_FIRST_MS = 7000; /* p0-20: never start a 2nd full pass if Pass 1 used >7s (Netlify 30s limit) */
 exports.handler = async (event) => {
   const t0 = Date.now();
   let reqBody = {};
@@ -4347,8 +4365,10 @@ exports.handler = async (event) => {
       side: 'server',
       alreadyRetried: clientFresh,
       retry: async () => {
-        if (Date.now() - t0 > COMP_AI_RETRY_MAX_FIRST_MS) return { __compAiRetryDeferred: true };
-        const freshEvent = Object.assign({}, event, { body: JSON.stringify(Object.assign({}, reqBody, { compAiFresh: true })) });
+        const _elapsed = Date.now() - t0;
+        if (_elapsed > COMP_AI_RETRY_MAX_FIRST_MS) return { __compAiRetryDeferred: true };
+        const _retryBudget = Math.max(5000, Math.min(11000, 21000 - _elapsed));
+        const freshEvent = Object.assign({}, event, { body: JSON.stringify(Object.assign({}, reqBody, { compAiFresh: true, budgetMs: _retryBudget })) });
         const r2 = await compAi.runFresh(() => compAiEngineHandler(freshEvent));
         try { return JSON.parse(r2.body); } catch (e) { return null; }
       },

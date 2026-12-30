@@ -61,7 +61,7 @@ test('p0-19: ONE shared request builder (CompAI.buildCompsRequest) normalizes Qu
     assert.equal(r1.budgetMs, r2.budgetMs);
     assert.deepEqual(r1, r2, 'Quick Offer and Analyze Property requests must be byte-for-byte identical');
   }
-  assert.equal(CompAI.CACHE_REV, 'p0-19');
+  assert.equal(CompAI.CACHE_REV, 'p0-20');
   assert.match(indexHtml, /CompAI\.buildCompsRequest/);
   assert.match(piJs, /CompAI\.buildCompsRequest/);
 });
@@ -101,11 +101,11 @@ test('p0-19: Comp AI flags 2025 new-build comps for 1930 subject (Birmingham $11
 });
 
 test('p0-19: unified server cache validator rejects old epoch, county-appraised reconciliation, and poisoned screen-fallback entries', async () => {
-  assert.match(geminiSrc, /const CACHE_EPOCH = 'p0-19';/, 'CACHE_EPOCH must be bumped to p0-19');
+  assert.match(geminiSrc, /const CACHE_EPOCH = 'p0-20';/, 'CACHE_EPOCH must be bumped to p0-19');
   assert.match(geminiSrc, /function serverCacheEntryValid\(/, 'unified serverCacheEntryValid must exist');
   assert.ok(geminiSrc.includes('serverCacheEntryValid'), 'serverCacheEntryValid wired in gemini-comps.js');
   // Client localStorage caches stamped with p0-19 and validated with CompAI
-  assert.match(indexHtml, /const COMP_SCREEN_CACHE_REV = 'p0-19';/);
+  assert.match(indexHtml, /const COMP_SCREEN_CACHE_REV = 'p0-20';/);
   assert.match(indexHtml, /c\.rev!==COMP_SCREEN_CACHE_REV/);
 
   // Runtime test: plant poisoned pre-p0-19 AND p0-19 freeze/screen-fallback entries for Birmingham
@@ -142,11 +142,11 @@ test('p0-19: unified server cache validator rejects old epoch, county-appraised 
 });
 
 test('p0-19: Dayton side panel count & badge fix + Comp AI visibly rendered on Quick Offer', () => {
-  assert.match(indexHtml, /const _selectedCount = \(_auditSel != null && _auditSel > 0\) \? _auditSel/);
+  assert.match(indexHtml, /const _selectedCount = _isCompAiBlocked \? \(\(d\.best3 \|\| \[\]\)\.length\) : \(\(_auditSel != null && _auditSel > 0\) \? _auditSel/);
   assert.match(indexHtml, /const isPicked = compPicks\.indexOf\(r\.address\) >= 0 \|\| r\.starred === true \|\| r\.kind === 'best';/);
   const matches = indexHtml.match(/compAiPanelHtml\(\)/g) || [];
   assert.ok(matches.length >= 4, 'compAiPanelHtml() must be rendered across Quick Offer branches + geminiCompsBox, got ' + matches.length);
-  assert.match(indexHtml, /window\.CC_BUILD_STAMP = '2026-12-29\.p0-19-comps-unified';/);
+  assert.match(indexHtml, /window\.CC_BUILD_STAMP = '2026-12-30\.p0-20-live-fix';/);
 });
 
 test('p0-19: FULL 3-CITY PARITY — Analyze Property and Quick Offer produce identical ARV, MAO, LAO, and comps within budget', { timeout: 90000 }, async () => {

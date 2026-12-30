@@ -15,6 +15,7 @@
     return { mao: mao, lao: lao, spread: mao - lao, tier: tier(arv) };
   }
   function legal(p) {
+    if (p && p.legalAmbiguous) return { text: 'NOT FOUND', status: p.legalStatus || 'AMBIGUOUS county parcels — no single legal confirmed' };
     var v = p && p.legalDescription;
     if (v) return { text: String(v), status: p.legalStatus ||
       ('FOUND — ' + (p.legalSource || 'source record') + ', verify vs recorded deed/title before contract') };
@@ -35,6 +36,16 @@
       p.legalDescription = cl.legal; p.legalSource = cl.source; p.legalStatus = cl.status;
       p.apn = cl.apn || null; /* never keep source APN beside county legal */
       p.legalCountyVerified = true;
+    } else if (cl.ambiguous && Array.isArray(cl.candidates) && cl.candidates.length > 1) {
+      /* p0-20: county found multiple unit parcels. Show every county
+         legal/APN. Do not keep one unit's legal as if it were confirmed. */
+      p.legalCountyVerified = false;
+      p.legalDescription = null; /* ambiguous text NEVER in legalDescription (contract path reads it) */
+      p.legalStatus = cl.status;
+      p.legalAmbiguous = true;
+      p.legalCandidates = cl.candidates;
+      if (cl.county && !p.county) p.county = cl.county;
+      if (cl.owner && !p.owner1) p.owner1 = cl.owner;
     } else {
       /* County did not confirm: a source-record legal may still show
          for manual review, but NEVER as FOUND — label it UNVERIFIED
@@ -1015,7 +1026,7 @@
         if (p.baths == null || +p.baths <= 0) p.baths = ev.subject.baths;
         p.bathsAssumed = !!ev.subject.bathsAssumed;
       }
-      var gev = null; var gdRawSaved = null; var listingSaved = null;
+      var gev = null; var gdRawSaved = null; var listingSaved = null; var compsFetchError = null;
       {
         /* Deterministic verified-anchor read ALWAYS consulted, even
            for a tier-0 full exact set: reconcile lets a tight closest
@@ -1072,7 +1083,9 @@
           var gr = await fetch('/.netlify/functions/gemini-comps', { method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(_piBody) });
-          var gdRaw = await gr.json().catch(function () { return null; });
+          if (!gr || !gr.ok) compsFetchError = gr ? ('HTTP ' + gr.status + (gr.status === 504 ? ' (server timeout)' : '')) : 'network error';
+          var gdRaw = (gr && gr.ok) ? await gr.json().catch(function () { return null; }) : null;
+          if (!gdRaw && !compsFetchError) compsFetchError = 'empty response';
           if (gdRaw && gdRaw.subject) { /* server legal/APN fills Analyze overview */
             if (!p.apn && gdRaw.subject.apn) p.apn = gdRaw.subject.apn;
             if (!p.legalDescription && gdRaw.subject.legal && !/^not found$/i.test(gdRaw.subject.legal)) {
@@ -1167,14 +1180,24 @@
         ' · Last sale: ' + money(p.lastSaleAmount) + ' ' + esc(p.lastSaleDate || '') + ' · Tax: ' + money(p.taxAmount) + '</p>' +
         '<h3>Legal Description</h3><p><b>' + esc(lg.text) + '</b><br><small>' + esc(lg.status) +
         ' · APN ' + esc(p.apn || 'NOT FOUND') + '</small></p>' +
+        /* p0-20: Analyze Property renders its OWN Comp AI panel & never mislabels a 504/timeout as "no exact sold anchor" */
+        '<div id="piCompAiBox">' + (
+          (g.CompAI && typeof g.CompAI.panelHtml === 'function' && gdRawSaved && gdRawSaved.compAi)
+            ? g.CompAI.panelHtml(gdRawSaved.compAi)
+            : (compsFetchError
+                ? '<div style="margin:8px 0;padding:10px 12px;border-radius:8px;border:1px solid #f59e0b;background:rgba(245,158,11,.12);color:#fde68a;font-size:12px"><b>Comp AI:</b> Comps request failed (' + esc(compsFetchError) + ') — results unavailable. Click Analyze Property to retry.</div>'
+                : '')
+        ) + '</div>' +
         '<h3>Sold Comparable Sales (exact anchors' + (ev.expansion && ev.expansion.tier > 0 ? ' \u2014 ' + esc(ev.expansion.label) : '') + (ev.expansion && ev.expansion.thin ? ', thin set' : '') + ')</h3>' +
         (ev.anchors.length ? ev.anchors.map(function (x, i) {
-          return '<p>⭐ #' + (i + 1) + ' ' + esc(x.address) + ' — <b>' + money(x.piPrice) + '</b> ' + esc(x.date || '') +
+          return '<p>⭐ #' + (i + 1) + ' ' + esc(x.address) + ' — <b>' + money((x.amount != null && +x.amount > 0) ? x.amount : ((x.price != null && +x.price > 0) ? x.price : x.piPrice)) + '</b>' + ((x.adjustedAmount != null && +x.adjustedAmount > 0 && +x.adjustedAmount !== +((x.amount != null && +x.amount > 0) ? x.amount : x.price)) ? ' <span style="color:#e6a200;font-weight:700">→ adjusted ' + money(x.adjustedAmount) + '</span>' : '') + ' ' + esc(x.date || '') +
             ' · ' + esc(x.distance == null ? '—' : x.distance) + ' mi · ' + esc(x.beds == null ? '—' : x.beds) + '/' +
             esc(x.baths == null ? '—' : x.baths) + ' · ' + esc(x.sqft || '—') + 'sf<br><small>Why: ' + esc(x.piWhy) + '</small></p>';
-        }).join('') : (ev.range && ev.range.est > 0
-          ? '<p>No exact sold anchor shown \u2014 underwriting below is the labeled close-match / headline read (see Confidence + Source), NOT withheld. Active listings, non-exact and distressed sales never substituted.</p>'
-          : '<p>No exact sold anchor even at widest search \u2014 ARV withheld, manual review. Active listings, non-exact and distressed sales never substituted.</p>')) +
+        }).join('') : (compsFetchError
+          ? '<p style="color:#fde68a;font-weight:700">⚠️ Comps request timed out or failed (' + esc(compsFetchError) + ') — numbers unavailable right now. Click Analyze Property to retry.</p>'
+          : (ev.range && ev.range.est > 0
+            ? '<p>No exact sold anchor shown \u2014 underwriting below is the labeled close-match / headline read (see Confidence + Source), NOT withheld. Active listings, non-exact and distressed sales never substituted.</p>'
+            : '<p>No exact sold anchor even at widest search \u2014 ARV withheld, manual review. Active listings, non-exact and distressed sales never substituted.</p>'))) +
         droppedHtml +
         '<h3>Underwriting</h3><div id="piMath"></div><p><small>Confidence: ' + esc(ev.confidence) + ' — ' +
         esc(piScrubValuationText(ev.confidenceText, addr)) +

@@ -200,7 +200,8 @@ function exactMatch(rec, q, query, opts) {
      street. Normalize both sides before comparing. */
   const ORD = { FIRST:'1ST', SECOND:'2ND', THIRD:'3RD', FOURTH:'4TH', FIFTH:'5TH',
     SIXTH:'6TH', SEVENTH:'7TH', EIGHTH:'8TH', NINTH:'9TH', TENTH:'10TH',
-    ELEVENTH:'11TH', TWELFTH:'12TH' };
+    ELEVENTH:'11TH', TWELFTH:'12TH', THIRTEENTH:'13TH', FOURTEENTH:'14TH', FIFTEENTH:'15TH',
+    SIXTEENTH:'16TH', SEVENTEENTH:'17TH', EIGHTEENTH:'18TH', NINETEENTH:'19TH', TWENTIETH:'20TH' };
   const normOrd = (arr) => arr.map(t => ORD[t] || t).join('');
   /* Cuyahoga writes numbered streets bare ("108"); leads write
      "108th" or "108". Same numbered street, not a different name. */
@@ -262,8 +263,114 @@ function seedFor(query) {
   return VERIFIED_SEED.find(x => x.street === street && x.city === city && x.state === state) || null;
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+/* p0-20: Pitt County NC stores ordinal streets as words ("THIRD") and
+   condo/townhouse units as "2110 A E THIRD ST" / "2110 B E THIRD ST".
+   NC OneMap subsequence LIKE on "3RD" misses THIRD, and exactMatch
+   rejects a unit letter, so cc-county-legal returned NOT FOUND even
+   though Pitt GIS has the parcels. Query Pitt GIS directly. A single
+   parcel is FOUND. Two or more unit parcels are AMBIGUOUS: list every
+   county legal/APN, never pick one. */
+const PITT_LEGAL_SOURCE = 'Pitt County, NC GIS assessor (gis.pittcountync.gov) CadastralPitt';
+function pittUnitMatch(physical, ps, query) {
+  if (ps && ps.name && /^[A-Z]$/.test(ps.name[0]) && ps.name[1] && !DIRS.has(ps.name[0]))
+    ps = Object.assign({}, ps, { name: ps.name.slice(1), core: ps.name[1] });
+  const raw = String(physical || '').replace(/\s+/g, ' ').trim();
+  if (!raw) return false;
+  if (exactMatch({ address: raw, city: '', zip: '' }, ps, Object.assign({}, query, { zip: '' }))) return true;
+  const m = raw.match(/^(\d+)\s+([A-Z])\s+(.+)$/i);
+  if (!m) return false;
+  const unit = m[2].toUpperCase();
+  if (DIRS.has(unit)) return false;
+  const stripped = m[1] + ' ' + m[3];
+  return exactMatch({ address: stripped, city: '', zip: '' }, ps, Object.assign({}, query, { zip: '' }));
+}
+async function pittLegalLookup(query, f) {
+  const ps = parseStreet(query && query.street);
+  if (!ps.num || !ps.core) return null;
+  const ORD = { '1ST':'FIRST','2ND':'SECOND','3RD':'THIRD','4TH':'FOURTH','5TH':'FIFTH','6TH':'SIXTH','7TH':'SEVENTH','8TH':'EIGHTH','9TH':'NINTH','10TH':'TENTH','11TH':'ELEVENTH','12TH':'TWELFTH','13TH':'THIRTEENTH','14TH':'FOURTEENTH','15TH':'FIFTEENTH','16TH':'SIXTEENTH','17TH':'SEVENTEENTH','18TH':'EIGHTEENTH','19TH':'NINETEENTH','20TH':'TWENTIETH' };
+  let core = String(ps.core || '').toUpperCase();
+  if (/^[A-Z]$/.test(core) && ps.name && ps.name[1]) core = String(ps.name[1]).toUpperCase(); /* typed unit letter is not street name */
+  const alt = ORD[core] || core;
+  const likes = [...new Set([core, alt].filter(Boolean))].map(n => "UPPER(LocationStreet) LIKE '" + escSql(n) + "%'").join(' OR ');
+  const url = 'https://gis.pittcountync.gov/gis/rest/services/PittOpenData/CadastralPitt/MapServer/0/query'
+    + '?where=' + encodeURIComponent('LocationNumber=' + (+ps.num) + ' AND (' + likes + ')')
+    + '&outFields=' + encodeURIComponent('PARCELNUMBER,NCPIN,LocationNumber,LocationDirection,LocationStreet,LocationType,Municipality,OwnerName,LegalDescription,PhysicalAddress,YearBuilt,HeatedSqFt,CurTaxValue')
+    + '&returnGeometry=false&f=json&resultRecordCount=25';
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), 6000) : null;
+  let d;
+  try {
+    const r = await f(url, ctrl ? { signal: ctrl.signal } : undefined);
+    d = await r.json();
+  } finally { if (timer) clearTimeout(timer); }
+  if (!d || d.error) return null;
+  const feats = (d.features || []).map(x => x.attributes || {});
+  const _qcity = String((query && query.city) || '').toUpperCase().replace(/[^A-Z ]/g, '').trim();
+  let hits = feats.filter(a => pittUnitMatch(a.PhysicalAddress || [a.LocationNumber, a.LocationDirection, a.LocationStreet, a.LocationType].filter(Boolean).join(' '), ps, query))
+    .filter(a => { const mun = String(a.Municipality || '').toUpperCase().replace(/[^A-Z ]/g, '').trim(); return !_qcity || !mun || mun === _qcity; });
+  /* Typed unit ("2110 A E 3rd St") resolves to that single parcel only. */
+  const _unitM = String((query && query.street) || '').toUpperCase().match(/^\s*\d+\s+([A-Z])\b(?!\s*(?:ST|AVE|RD|DR|LN|CT|PL|BLVD)\b)/);
+  if (_unitM && !DIRS.has(_unitM[1])) {
+    const _u = _unitM[1];
+    const _unitHits = hits.filter(a => new RegExp('^\\s*\\d+\\s+' + _u + '\\b', 'i').test(String(a.PhysicalAddress || '')));
+    if (_unitHits.length) hits = _unitHits;
+  }
+  const byApn = new Map();
+  for (const a of hits) {
+    const apn = clean(a.NCPIN) || clean(a.PARCELNUMBER);
+    byApn.set(apn || clean(a.PhysicalAddress) || '', a);
+  }
+  const uniq = [...byApn.values()];
+  if (!uniq.length) return null;
+  const source = PITT_LEGAL_SOURCE;
+  if (uniq.length > 1) {
+    const candidates = uniq.map(a => ({
+      address: clean(a.PhysicalAddress) || null,
+      legal: clean(a.LegalDescription) || null,
+      apn: clean(a.NCPIN) || clean(a.PARCELNUMBER) || null,
+      owner: clean(a.OwnerName) || null,
+    }));
+    const owners = [...new Set(candidates.map(c => c.owner).filter(Boolean))];
+    const years = [...new Set(uniq.map(a => +a.YearBuilt > 1600 ? Math.round(+a.YearBuilt) : null).filter(Boolean))];
+    const sqfts = [...new Set(uniq.map(a => +a.HeatedSqFt > 0 ? Math.round(+a.HeatedSqFt) : null).filter(Boolean))];
+    const vals = [...new Set(uniq.map(a => +a.CurTaxValue > 0 ? Math.round(+a.CurTaxValue) : null).filter(Boolean))];
+    const listed = candidates.map(c => (c.address || 'parcel') + ' — ' + (c.legal || 'legal not on record') + ' (APN ' + (c.apn || 'not on record') + ')').join('; ');
+    return {
+      found: false, ambiguous: candidates.length, legal: 'NOT FOUND', apn: null,
+      county: 'Pitt County, NC', source, candidates,
+      owner: owners.length === 1 ? owners[0] : null,
+      yearBuilt: years.length === 1 ? years[0] : null,
+      sqft: sqfts.length === 1 ? sqfts[0] : null,
+      appraisedValue: vals.length === 1 ? vals[0] : null,
+      status: 'AMBIGUOUS — ' + candidates.length + ' Pitt County parcels match this street address with different unit letters: ' + listed + '. Unit was not specified, so no single legal/APN is confirmed; verify with county/title, never guessed',
+    };
+  }
+  const a = uniq[0];
+  const legal = clean(a.LegalDescription);
+  if (!legal) return { found: false, legal: 'NOT FOUND', apn: clean(a.NCPIN) || null, county: 'Pitt County, NC', source,
+    status: 'APN found in ' + source + ' but legal field empty — NOT FOUND, never invented' };
+  return {
+    found: true, legal, apn: clean(a.NCPIN) || clean(a.PARCELNUMBER) || null,
+    county: 'Pitt County, NC', source, owner: clean(a.OwnerName) || null,
+    address: clean(a.PhysicalAddress) || null,
+    yearBuilt: +a.YearBuilt > 1600 ? Math.round(+a.YearBuilt) : null,
+    sqft: +a.HeatedSqFt > 0 ? Math.round(+a.HeatedSqFt) : null,
+    appraisedValue: +a.CurTaxValue > 0 ? Math.round(+a.CurTaxValue) : null,
+    retrievedAt: new Date().toISOString(),
+    status: 'FOUND — ' + source + '; verify vs recorded deed/title before contract (GIS is not title proof)',
+  };
+}
+
 async function lookup(query, fetchFn, event) {
   const f = fetchFn || fetch;
+  /* p0-20: Clean trailing state/ZIP out of query.city ("Greenville NC" / "Birmingham AL 35208") */
+  if (query && query.city) {
+    query = Object.assign({}, query, {
+      city: String(query.city).replace(/\s+[A-Za-z]{2}(?:\s+\d{5}(?:-\d{4})?)?\s*$/, '').trim()
+    });
+  }
+  const _legalDeadline = Date.now() + 10000; /* p0-20: hard 10s ceiling inside Netlify 30s limit — never 504/500 */
   const cacheKey = legalCacheKey(query);
   const store = cacheKey ? legalCacheStore(event) : null;
   if (store) {
@@ -279,6 +386,13 @@ async function lookup(query, fetchFn, event) {
   if (!ps.num || !ps.core) return { found: false, legal: 'NOT FOUND', apn: null, source: PROVIDERS[key].source,
     status: 'NOT FOUND — street number/name required for exact county match' };
   const prov = PROVIDERS[key];
+  /* Pitt/Greenville: county GIS first — OneMap misses THIRD and unit letters. */
+  if (key === 'nc' && (/greenville/i.test(String(query.city || '')) || /pitt/i.test(String(query.county || '')))) {
+    try {
+      const pitt = await pittLegalLookup(query, f);
+      if (pitt) return pitt;
+    } catch (e) { /* fall through to NC OneMap */ }
+  }
   /* ACCUMULATE across WHERE forms (Dec 17 Elizabeth): overwriting
      per form threw away the AVENUE F parcel when the later core
      form returned only FAIRFAX AVE, and uniqueness for a ZIP
@@ -294,11 +408,13 @@ async function lookup(query, fetchFn, event) {
        deterministic query error — retrying it only burns seconds
        (the quoted-ZIP clauses did exactly that), so move on to
        the next WHERE form instead. */
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const _rem = _legalDeadline - Date.now();
+      if (_rem < 800) { lastErr = lastErr || 'deadline reached'; break; }
       let timer = null;
       try {
         const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        timer = ctrl ? setTimeout(() => ctrl.abort(), 8000) : null;
+        timer = ctrl ? setTimeout(() => ctrl.abort(), Math.min(4500, _rem)) : null;
         const r = await f(url, ctrl ? { signal: ctrl.signal } : undefined);
         if (timer) clearTimeout(timer);
         if (r && r.ok === false && r.status >= 500) throw new Error('GIS HTTP ' + r.status);
@@ -321,6 +437,7 @@ async function lookup(query, fetchFn, event) {
       }
     }
     if (features.some(x => exactMatch(prov.parse(x.attributes || {}), ps, query))) break;
+    if (Date.now() >= _legalDeadline) break;
   }
   /* Truncated result set could hide a second matching parcel:
      never guess legal/APN off a partial county answer. */

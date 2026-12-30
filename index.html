@@ -41,7 +41,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-29.p0-19-comps-unified';
+window.CC_BUILD_STAMP = '2026-12-30.p0-20-live-fix';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -938,7 +938,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-29.p0-19-comps-unified</div><script>try{var _bs=document.getElementById("ccBuildStamp");if(_bs&&window.CC_BUILD_STAMP)_bs.textContent="Build "+window.CC_BUILD_STAMP;}catch(e){}</script></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-30.p0-20-live-fix</div><script>try{var _bs=document.getElementById("ccBuildStamp");if(_bs&&window.CC_BUILD_STAMP)_bs.textContent="Build "+window.CC_BUILD_STAMP;}catch(e){}</script></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -7487,7 +7487,7 @@ function compPayloadMatchesAddr(d, addr){
   return (typeof compAddrSameHouse === 'function') ? compAddrSameHouse(sa, addr) : String(sa).trim().toLowerCase() === String(addr).trim().toLowerCase();
 }
 function compScreenCacheKey(addr){ return 'ccScreenCacheV2:p0-15:' + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,'-'); }
-const COMP_SCREEN_CACHE_REV = 'p0-19'; /* p0-19: drops all pre-p0-19 browser Screen copies */
+const COMP_SCREEN_CACHE_REV = 'p0-20'; /* p0-19: drops all pre-p0-19 browser Screen copies */
 function compScreenCacheSet(addr,d){
   try{ if(!addr||!d||!(+d.arv>0)||d.insufficientReason||d.quarantineHold||d.compAiBlocked||compListingBlocked(d.listing)||!compPayloadMatchesAddr(d,addr)) return;
     if(typeof CompAI !== 'undefined' && CompAI && CompAI.validate(d, addr).verdict === 'flag') return;
@@ -11969,7 +11969,8 @@ function renderCompMapPanel(allRows, useSeed){
      selected, NOT legacy manual picks (header 0 vs audit 2/3/1). */
   const _detSurv = (typeof compScreenPayload!=='undefined'&&compScreenPayload&&compScreenPayload.deterministicRefactor&&Array.isArray(compScreenPayload.deterministicRefactor.surviving)) ? compScreenPayload.deterministicRefactor.surviving.length : null;
   const _auditSel = (typeof compAuditTrail!=='undefined'&&compAuditTrail&&compAuditTrail.counts&&compAuditTrail.counts.selected!=null) ? compAuditTrail.counts.selected : null;
-  const _selectedCount = (_auditSel != null && _auditSel > 0) ? _auditSel : ((_detSurv != null) ? _detSurv : picked.length); /* p0-19: audit selected count wins over partial detSurv */
+  const _isCompAiBlocked = !!(d && (d.compAiBlocked || (d.compAi && d.compAi.outcome === 'blocked')));
+  const _selectedCount = _isCompAiBlocked ? ((d.best3 || []).length) : ((_auditSel != null && _auditSel > 0) ? _auditSel : ((_detSurv != null) ? _detSurv : picked.length)); /* p0-20: blocked Comp AI never prints Selected comps: 3 with 0 listed */
   const adj = picked.map(r => (r.adjustedAmount != null && r.adjustedAmount >= 0.5 * r.amount && r.adjustedAmount <= 1.5 * r.amount) ? r.adjustedAmount : r.amount);
   const range = adj.length ? money(Math.min.apply(null, adj)) + ' – ' + money(Math.max.apply(null, adj)) : '—';
   const repairs = (typeof compRepairsValue === 'function') ? compRepairsValue() : 30000;
@@ -12678,6 +12679,17 @@ function compMergeCountyLegal(addr, cl){
   if(cl.owner && !prop.owner1){ prop.owner1=cl.owner; changed=true; }
   if(cl.county && !prop.county){ prop.county=cl.county; changed=true; }
   if(cl.appraisedValue>0 && !(prop.marketValue>0)){ prop.marketValue=cl.appraisedValue; changed=true; }
+  if(cl.yearBuilt && !prop.yearBuilt){ prop.yearBuilt=cl.yearBuilt; changed=true; }
+  if(cl.sqft && !prop.sqft){ prop.sqft=cl.sqft; changed=true; }
+  /* p0-20: two county parcels (unit letters) — show both county legals, never pick one. */
+  if(cl.ambiguous && Array.isArray(cl.candidates) && cl.candidates.length > 1){
+    const amb = cl.status || ('AMBIGUOUS — ' + cl.candidates.length + ' county parcels match this address');
+    if(prop.legalDescription){ prop.legalDescription = null; changed = true; } /* ambiguous text never in legalDescription — contract reads it */
+    if(prop.legalStatus !== amb){ prop.legalStatus = amb; changed = true; }
+    prop.legalCandidates = cl.candidates;
+    prop.legalAmbiguous = true;
+    if(prop.apn){ prop.apn = null; changed = true; }
+  }
   compDetailData.property=prop;
   return changed;
 }
@@ -12689,9 +12701,9 @@ function compMergePayloadSubject(addr, d){
   if(typeof compPayloadMatchesAddr === 'function' && !compPayloadMatchesAddr(d, addr)) return false;
   if(!compDetailData || (compDetailData.address && typeof compAddrSameHouse === 'function' && !compAddrSameHouse(compDetailData.address, addr))) compDetailData={property:null,avm:null,linkedProperties:[],address:addr,matchedAddress:addr};
   const prop=compDetailData.property||{address:addr}; let changed=false;
-  if(sj.apn && sj.apn!=='NOT FOUND' && prop.apn!==sj.apn){ prop.apn=sj.apn; changed=true; }
-  if(sj.legal && sj.legal!=='NOT FOUND' && prop.legalDescription!==sj.legal){ prop.legalDescription=sj.legal; changed=true; }
-  else if((sj.legal==='NOT FOUND' || /not found/i.test(String(sj.legalStatus||''))) && prop.legalDescription && sj.legalSource==='county-exact'){ prop.legalDescription=''; changed=true; }
+  if(!prop.legalAmbiguous && sj.apn && sj.apn!=='NOT FOUND' && prop.apn!==sj.apn){ prop.apn=sj.apn; changed=true; }
+  if(!prop.legalAmbiguous && sj.legal && sj.legal!=='NOT FOUND' && prop.legalDescription!==sj.legal){ prop.legalDescription=sj.legal; changed=true; }
+  else if(!prop.legalAmbiguous && (sj.legal==='NOT FOUND' || /not found/i.test(String(sj.legalStatus||''))) && prop.legalDescription && sj.legalSource==='county-exact'){ prop.legalDescription=''; changed=true; }
   if(sj.county && prop.county!==sj.county){ prop.county=sj.county; changed=true; }
   if(sj.owner && !prop.owner1){ prop.owner1=sj.owner; changed=true; }
   /* Dec24 5423620: beds/baths/sqft/year/evidence fresh too — stale
@@ -12709,7 +12721,7 @@ function compFetchCountyLegal(addr){
   window._compCountyLegal=window._compCountyLegal||{};
   window._compCountyLegalPending=window._compCountyLegalPending||{};
   const cached=window._compCountyLegal[key];
-  if(cached){ if(compMergeCountyLegal(addr,cached)) renderCompInsights(); return; }
+  if(cached){ if(compMergeCountyLegal(addr,cached)){ const _p=(compDetailData&&compDetailData.property)||null; if(_p) renderCompSubjectCard(_p,addr,(compDetailData&&compDetailData.matchedAddress)||addr,null,(compDetailData&&compDetailData.linkedProperties)||[]); renderCompInsights(); } return; }
   if(window._compCountyLegalPending[key]) return;
   window._compCountyLegalPending[key]=true;
   const parts=String(addr).split(',').map(x=>x.trim()).filter(Boolean);
@@ -12720,7 +12732,10 @@ function compFetchCountyLegal(addr){
     const m=String(addr).match(/^(.*?)\s+([A-Z]{2})\s+(\d{5})\s*$/i);
     if(m){ street=m[1].trim(); city=''; }
   }
-  if(city && sz && city.toUpperCase()===sz[1].toUpperCase()) city='';
+  if(city && sz){
+    city = city.replace(new RegExp('\\s+' + sz[1] + '(?:\\s+\\d{5}(?:-\\d{4})?)?$', 'i'), '').trim();
+    if(city.toUpperCase()===sz[1].toUpperCase()) city='';
+  }
   const q=new URLSearchParams({street:street,city:city,state:sz?sz[1]:'',zip:(sz&&sz[2])||compZipOf(addr)||''});
   fetch('/.netlify/functions/cc-county-legal?'+q.toString()).then(r=>r.json()).then(cl=>{
     delete window._compCountyLegalPending[key];
@@ -12754,8 +12769,17 @@ function renderCompSubjectCard(prop, typedAddr, matchedAddr, unavailable, linked
   if(headCard && (matchedAddr || typedAddr)) headCard.textContent = '📍 ' + (matchedAddr || typedAddr);
   el.style.display = 'block';
   if(unavailable){
-    el.innerHTML = '<div style="font-weight:800;font-size:14px;margin-bottom:4px">🏠 This is the property you searched</div><p style="color:var(--muted);font-size:13px;margin:0">Property record unavailable right now' + (typedAddr ? ' for ' + esc(typedAddr) : '') + ' — owned canonical/county evidence below; paid comp feed disconnected (Troy, Dec 20).</p>';
-    return;
+    const _clU = (typeof compCountyLegalCached === 'function') ? compCountyLegalCached(typedAddr) : null;
+    const _clAmb = (window._compCountyLegal||{})[typeof compCountyLegalKey==='function' ? compCountyLegalKey(typedAddr) : ''];
+    if((_clU && _clU.found) || (_clAmb && _clAmb.ambiguous && _clAmb.county)){
+      const src = _clU || _clAmb;
+      prop = { address: typedAddr, county: src.county || null, owner1: src.owner || null, yearBuilt: src.yearBuilt || null, sqft: src.sqft || null, marketValue: src.appraisedValue || null, apn: src.found ? (src.apn || null) : null, legalDescription: src.found ? src.legal : null, legalStatus: src.found ? null : (src.status || null), legalAmbiguous: !src.found, legalCandidates: src.candidates || null };
+      unavailable = false;
+    } else {
+      el.innerHTML = '<div style="font-weight:800;font-size:14px;margin-bottom:4px">🏠 This is the property you searched</div><p style="color:var(--muted);font-size:13px;margin:0">Property record unavailable right now' + (typedAddr ? ' for ' + esc(typedAddr) : '') + ' — owned canonical/county evidence below; paid comp feed disconnected (Troy, Dec 20).</p>';
+      compFetchCountyLegal(typedAddr);
+      return;
+    }
   }
   if(!prop){
     /* Dec 10, 2026: a ZIP-less address never reached a property feed,
@@ -12843,7 +12867,7 @@ function renderCompSubjectCard(prop, typedAddr, matchedAddr, unavailable, linked
     + '<div style="grid-column:1/-1"><span style="color:var(--muted)">Last sale:</span> <strong>' + esc(sale) + '</strong></div>'
     + '<div style="grid-column:1/-1"><span style="color:var(--muted)">County:</span> <strong>' + esc(compCountyForCard(prop, showAddr) || '—') + '</strong></div>'
     + '<div style="grid-column:1/-1"><span style="color:var(--muted)">APN:</span> <strong>' + esc(prop.apn || '—') + '</strong></div>'
-    + '<div style="grid-column:1/-1"><span style="color:var(--muted)">Legal description:</span> <strong>' + esc(prop.legalDescription || '—') + '</strong></div>'
+    + '<div style="grid-column:1/-1"><span style="color:var(--muted)">Legal description:</span> <strong>' + esc(prop.legalDescription || prop.legalStatus || '—') + '</strong></div>'
     + compMissingFieldsHtml(prop)
     + compDistressRow(prop)
     + '</div>'
@@ -12854,7 +12878,7 @@ function renderCompSubjectCard(prop, typedAddr, matchedAddr, unavailable, linked
   // house photo shows immediately when coverage exists.
   if (sv.photos.length && galleryGid) compStreetViewCheck(sv.metaLoc, galleryGid);
   /* County legal/APN merge — subject card + Property Detail Overview. */
-  if(!prop.apn || !prop.legalDescription || !compCountyForCard(prop, showAddr)) compFetchCountyLegal(showAddr); /* county missing fetches too */
+  if((!prop.apn || !prop.legalDescription || !compCountyForCard(prop, showAddr)) && !(window._compCountyLegal||{})[compCountyLegalKey(showAddr)]) compFetchCountyLegal(showAddr); /* cached (incl ambiguous) never refetch/render-loop */
 }
 /* ── Linked Properties (Nov 4, Troy: "some sellers mite have more then one
    house") — shows other properties owned by the same owner, via
@@ -12989,7 +13013,7 @@ function geminiCacheSet(addr, repairs, d, fallback){
   if(typeof compGeminiPayloadEvidenceOk === 'function' && !compGeminiPayloadEvidenceOk(addr, d)) return; /* B2 unverified stampable never caches */
   try{ const k=geminiCacheKey(addr, repairs); if(localStorage.getItem(k)) return; /* first same-day wins */
     const clean = Object.assign({}, d); delete clean.valuationApproved; delete clean.serverApproved; delete clean.underwritingApproved; /* approval never caches */
-    localStorage.setItem(k, JSON.stringify({ rev: 'p0-19', ts: Date.now(), d: clean, fallback: !!fallback })); }catch(e){}
+    localStorage.setItem(k, JSON.stringify({ rev: 'p0-20', ts: Date.now(), d: clean, fallback: !!fallback })); }catch(e){}
 }
 /* p0-17 Comp AI (client guard): shared rules in assets/comp-ai.js. Runs on every
    comps result before numbers render, including saved browser copies. Flag ->
@@ -13140,7 +13164,7 @@ async function runGeminiComps(){
         const geminiAsk = () => ccFetchTimeout('/.netlify/functions/gemini-comps', {
           method: 'POST', headers: {'Content-Type': 'application/json'},
           body: JSON.stringify(_reqBody),
-        }, 24000).then(r => r.json().catch(() => null)); /* round4 serial budget */
+        }, 28000).then(r => (r && r.ok) ? r.json().catch(() => null) : null).catch(() => null); /* p0-20: 28s client timeout > 22s server ceiling */
         /* Dec 12 Carolyn blank: retry ONCE automatically before error —
            but ONLY a fast failure. Retrying a slow/timed-out canonical
            leg doubled the hang (26s function limit x2 + Realie =
