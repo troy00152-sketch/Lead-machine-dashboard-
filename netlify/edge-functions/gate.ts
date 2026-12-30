@@ -565,7 +565,10 @@ async function handle(req: Request, context: any) {
     url.pathname === "/.netlify/functions/cc-sam-tools" ||
     // Guarded admin import (Dec 9, 2026): verifies SAM_INIT_SECRET
     // in-function, fail-closed when unset.
-    url.pathname === "/.netlify/functions/cc-sam-number-import"
+    url.pathname === "/.netlify/functions/cc-sam-number-import" ||
+    // Grok gateway (Dec 29, 2026): verifies GROK_GATEWAY_TOKEN
+    // in-function, fail-closed when unset. Read/proposal only.
+    url.pathname === "/.netlify/functions/cc-grok-gateway"
   ) {
     const res = await context.next();
     res.headers.set("x-robots-tag", "noindex, nofollow");
