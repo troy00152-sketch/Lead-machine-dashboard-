@@ -282,10 +282,15 @@
       + chip('Year Built', dash(v.yearBuilt)) + chip('Type', dash(v.type))
       + chip('Units', dash(v.units != null && v.units !== '' ? v.units : null)) + chip('Lot Size', lot)
       + chip('Owner', dash(v.owner)) + chip('Last Sale', v.lastSale && v.lastSale.amount != null ? money(v.lastSale.amount) + (v.lastSale.date ? ' · ' + fmtDate(String(v.lastSale.date).slice(0, 10)) : '') : '—')
-      + chip('APN', dash(v.apn))
+      + chip('APN', v.legalAmbiguous ? ('AMBIGUOUS — ' + ((v.legalCandidates && v.legalCandidates.length) || 2) + ' parcels match') : dash(v.apn))
       + chip('Assessor Market Value', v.countyValue != null ? money(v.countyValue) + (v.assessedYear ? ' (' + esc(String(v.assessedYear)) + ')' : '') : '—')
       + '</div>'
-      + '<div style="font-size:13px;line-height:1.5;margin-top:10px"><span style="color:var(--muted)">Legal Description:</span> ' + (v.legalDescription ? esc(v.legalDescription) : '—') + '</div>';
+      + '<div style="font-size:13px;line-height:1.5;margin-top:10px"><span style="color:var(--muted)">Legal Description:</span> '
+      + (v.legalAmbiguous
+          ? ('<span style="color:#ffcc66;font-weight:700">' + esc(v.legalStatus || ('AMBIGUOUS — ' + ((v.legalCandidates && v.legalCandidates.length) || 2) + ' county parcels match (specify unit/owner)')) + '</span>'
+            + ((v.legalCandidates && v.legalCandidates.length) ? '<ul style="margin:4px 0 0 18px;padding:0;font-size:12px">' + v.legalCandidates.map(function(c){ return '<li>' + esc([c.address, c.apn ? 'APN ' + c.apn : '', c.owner, c.legal].filter(Boolean).join(' · ')) + '</li>'; }).join('') + '</ul>' : ''))
+          : (v.legalDescription ? esc(v.legalDescription) : '—'))
+      + '</div>';
   }
   function dealInsightsHtml(v) {
     var s = v.sellability || {};

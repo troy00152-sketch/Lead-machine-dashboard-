@@ -60,6 +60,37 @@ function slimManualLead(l) {
   };
 }
 
+
+// Trigger the background index builder (15-minute budget) so the index
+// finishes regardless of how many times the caller retries.
+async function triggerProtectedIndexBuild(event, accStore, deps) {
+  const env = deps.env || process.env;
+  const secret = env.CC_TICK_SECRET || '';
+  if (!secret) return { started: false, reason: 'CC_TICK_SECRET not set; background builder not triggered' };
+  const lock = await lib.readProtectedIndexLock(accStore);
+  if (lock && lock.owner && Date.now() - (lock.heartbeatAt || lock.startedAt || 0) < 3 * 60 * 1000) {
+    return { started: false, running: true, reason: 'background builder already running' };
+  }
+  const base = String(env.URL || 'https://leadmachineapp.com').replace(/\/$/, '');
+  const doFetch = deps.fetchFn || fetch;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await doFetch(base + '/.netlify/functions/marcus-protected-index-background', {
+      method: 'POST',
+      signal: controller.signal,
+      headers: { 'Content-Type': 'application/json', 'x-cc-tick-secret': secret },
+      body: JSON.stringify({ source: 'import-seed' }),
+    });
+    if (res.status === 202 || res.status === 200) return { started: true, status: res.status };
+    return { started: false, status: res.status, reason: 'background trigger got HTTP ' + res.status };
+  } catch (e) {
+    return { started: false, reason: 'background trigger failed: ' + String((e && e.message) || e).slice(0, 200) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function handleRequest(event, deps = {}) {
   /* Allister admin token: import-seed/summary/verify-run ONLY (seed import
      runs outside browser, no lm_auth cookie). Full session still works all. */
@@ -300,7 +331,17 @@ async function handleRequest(event, deps = {}) {
       ]);
       let idxRes;
       try {
-        idxRes = await lib.refreshProtectedIndex(accStore, { [lib.CONTACTS_STORE]: contactsStore, [lib.CONVERSATIONS_STORE]: convStore }, { deadlineAt: Date.now() + 16000, persist: true });
+        const bgLock = await lib.readProtectedIndexLock(accStore);
+        const bgRunning = !!(bgLock && bgLock.owner && Date.now() - (bgLock.heartbeatAt || bgLock.startedAt || 0) < 3 * 60 * 1000);
+        if (bgRunning) {
+          // The background builder owns the index right now; do not write it concurrently.
+          const saved = (await lib.readStoreJsonStrict(accStore, lib.PROTECTED_INDEX_KEY, 'strong')) || { complete: false, stores: {} };
+          let pend = 0;
+          for (const b of Object.values(saved.stores || {})) pend += Math.max(0, (b.keyCount || 0) - Object.keys(b.entries || {}).length) + (b.unreadable || 0);
+          idxRes = { index: saved, complete: !!saved.complete, pending: pend, read: 0 };
+        } else {
+          idxRes = await lib.refreshProtectedIndex(accStore, { [lib.CONTACTS_STORE]: contactsStore, [lib.CONVERSATIONS_STORE]: convStore }, { deadlineAt: Date.now() + 16000, persist: true });
+        }
       } catch (e) {
         return json(500, { ok: false, code: 'PROTECTED_INDEX_READ_FAILED', error: 'protected-contact index scan failed: ' + String((e && e.message) || e).slice(0, 300), retryable: true, leadsWritten: false });
       }
@@ -309,6 +350,7 @@ async function handleRequest(event, deps = {}) {
         for (const b of Object.values((idxRes.index && idxRes.index.stores) || {})) unreadableTotal += (b && b.unreadable) || 0;
         const stores = {};
         for (const [n, b] of Object.entries((idxRes.index && idxRes.index.stores) || {})) stores[n] = { keyCount: b.keyCount || 0, indexed: Object.keys(b.entries || {}).length, unreadable: b.unreadable || 0 };
+        console.log('[marcus import-seed] 503', JSON.stringify({ market: mId, dryRun, code: unreadableTotal ? 'PROTECTED_INDEX_UNREADABLE_RECORDS' : 'PROTECTED_INDEX_INCOMPLETE', pending: idxRes.pending, read: idxRes.read, stores }));
         return json(503, {
           ok: false,
           code: unreadableTotal ? 'PROTECTED_INDEX_UNREADABLE_RECORDS' : 'PROTECTED_INDEX_INCOMPLETE',
@@ -322,6 +364,10 @@ async function handleRequest(event, deps = {}) {
           stores,
           retryable: !unreadableTotal,
           leadsWritten: false,
+          background: unreadableTotal ? null : await triggerProtectedIndexBuild(event, accStore, deps),
+          nextStep: unreadableTotal
+            ? 'Do not retry: report the stores field in this body.'
+            : 'The background builder finishes the index on its own. Retry the same import-seed request every few seconds until HTTP 200 (about 2-3 minutes). If pending stops going down for 3 minutes, report this body.',
         });
       }
       const contacts = lib.protectedRecordsFromIndex(idxRes.index);

@@ -141,7 +141,7 @@ function stableRowKey(x) {
 // NEVER got a turn. Fix: one 24s deadline inside Netlify's 26s,
 // grounding capped per-model, fed fallback gets whatever time is left
 // with fast models first (see cc-model-router gemini-comps chain).
-const TOTAL_BUDGET_MS = 24000;
+const TOTAL_BUDGET_MS = 19000; /* p0-22: finish cleanly inside Netlify 26-30s gateway timeout (prevents Greenville Analyze 504) */
 // Dec 11 10:04 PM ET: key valid (no 400) but sequential grounding
 // (Pro timeout, flash timeout) ate the whole budget, fed flash aborted.
 // Fix: fed-sales flash and Pro grounding RACE in parallel, first ok
@@ -1300,7 +1300,7 @@ function normApn(v) {
   return /\d/.test(a) && a.length >= 5 ? a : '';
 }
 const ENGINE_VERSION = 'p0-15';
-const CACHE_EPOCH = 'p0-20'; /* p0-19: bumps Blobs cache keys so all pre-p0-19 freezes/screen-fallbacks are dropped cleanly */ /* Dec28: orphan pre-78c1da1 p0-13 freeze/cache/pool (Birmingham Dec25 $171,403 Redfin freeze) */ /* Dec24: orphan freeze/cache/headline/pool/legal written by unbounded-legal build */ /* r13 underwriting hardening: orphan pre-r13 freeze/cache/headline */ /* Dec20 P1 sold-only: orphan p0-10 freeze/cache (active/pending/appraised qualified) */ /* Dec20 enrichment: assessor characteristics joined APN-first; orphan p0-7 freeze/cache */ /* Dec20 root-cause qualification gate: orphan p0-6 freeze/cache (2224 vacant/new-build/5bd selected set) */ /* r7 live-fix: orphan pre-county freeze/cache/headline keys (2224 verified0 live) */ /* Dec18 round2: canonical result every surface; p0-3 same-day poison (Hillside $156,479 / 2224 $204,688 / PI $190k surface-local reads) orphaned */ /* Dec17 Garrie: canonical identity no surface facts, NC TRIM/Brook Haven */ /* Dec17 fresh: exhausted-credit cache invalidated */ /* P0 canonical identity version */
+const CACHE_EPOCH = 'p0-22'; /* p0-22: orphan same-day caches written before the ambiguous-parcel guard (Greenville Parcel B) */ /* p0-19: bumps Blobs cache keys so all pre-p0-19 freezes/screen-fallbacks are dropped cleanly */ /* Dec28: orphan pre-78c1da1 p0-13 freeze/cache/pool (Birmingham Dec25 $171,403 Redfin freeze) */ /* Dec24: orphan freeze/cache/headline/pool/legal written by unbounded-legal build */ /* r13 underwriting hardening: orphan pre-r13 freeze/cache/headline */ /* Dec20 P1 sold-only: orphan p0-10 freeze/cache (active/pending/appraised qualified) */ /* Dec20 enrichment: assessor characteristics joined APN-first; orphan p0-7 freeze/cache */ /* Dec20 root-cause qualification gate: orphan p0-6 freeze/cache (2224 vacant/new-build/5bd selected set) */ /* r7 live-fix: orphan pre-county freeze/cache/headline keys (2224 verified0 live) */ /* Dec18 round2: canonical result every surface; p0-3 same-day poison (Hillside $156,479 / 2224 $204,688 / PI $190k surface-local reads) orphaned */ /* Dec17 Garrie: canonical identity no surface facts, NC TRIM/Brook Haven */ /* Dec17 fresh: exhausted-credit cache invalidated */ /* P0 canonical identity version */
 const COUNTY_BY_CITY = { 'birmingham-al':'jefferson','jacksonville-fl':'duval','indianapolis-in':'marion',
   'kinston-nc':'lenoir','pantego-nc':'beaufort','greenville-nc':'pitt','washington-nc':'beaufort','chocowinity-nc':'beaufort','bath-nc':'beaufort','belhaven-nc':'beaufort','waterbury-ct':'new-haven','aurora-nc':'beaufort','plantation-fl':'broward',
   'cleveland-oh':'cuyahoga','kansas-city-mo':'jackson','middletown-ct':'middlesex','fort-lauderdale-fl':'broward','ft-lauderdale-fl':'broward',
@@ -1518,7 +1518,9 @@ async function compsCacheGet(event, subject) {
   return null;
 }
 async function compsCacheSet(event, subject, payloadIn) {
-  const payload = stripValuationApproval(payloadIn); /* approval never caches (r14) */
+  let _eligible = false; try { _eligible = valuationApprovedFor(Object.assign({}, payloadIn, { cached: false })) === true; } catch (e) { _eligible = false; }
+  const payload = stripValuationApproval(payloadIn); /* approval flag never caches (r14); eligibility recorded separately (p0-22) */
+  if (payload && typeof payload === 'object') payload.cachedApprovalEligible = _eligible;
   if (!payload || payload.status !== 'ok' || !(+payload.arv > 0) || (payload.mao != null && payload.mao <= 0)) return { stored: false, existing: null };
   if (!payload.deterministic) return { stored: false, existing: null };
   /* p0-18: never freeze a partial-enrichment or spec-less new-build read (Birmingham $116,935 vs $74,323 parity) */
@@ -2973,6 +2975,24 @@ function stripValuationApproval(p) {
   delete out.valuationApproved; delete out.serverApproved; delete out.underwritingApproved; if(out.panelStatus==='APPROVED') out.panelStatus='REVIEW — NOT APPROVED';
   return out;
 }
+/* p0-22: a same-day cached result may keep approval ONLY when the cached
+   evidence itself still passes the full fresh approval predicate
+   (exact3, stampable, 3 anchors, not listed, subject PASS). The stored
+   flag is never trusted (it is stripped before caching); approval is
+   recomputed. Stale/screen fallbacks and Troy edits never re-approve. */
+function cachedApprovalRevalidated(p) {
+  if (!p || typeof p !== 'object') return false;
+  if (p.staleFallback || p.screenFallback || p.ownedFallback) return false;
+  if (p.headlineProvenance === 'troy-edit' || isTroyEditRecord(p)) return false;
+  if (!p.deterministic) return false;
+  if (p.cachedApprovalEligible !== true) return false; /* recorded at cache write, before the flag was stripped */
+  try {
+    const probe = Object.assign({}, p, { cached: false });
+    /* stripValuationApproval rewrote a genuine APPROVED panel to REVIEW when caching; eligibility above proves it was APPROVED. */
+    if (probe.panelStatus === 'REVIEW — NOT APPROVED') delete probe.panelStatus;
+    return valuationApprovedFor(probe) === true;
+  } catch (e) { return false; }
+}
 function deterministicCompsInner(subject, sales, priorArv) {
   /* Deep audit Dec 16: subject itself (any address form), duplicate
      house, missing bed/bath legs, missing/future/stale dates and
@@ -3726,6 +3746,7 @@ exports.handler = async (event) => {
          "not checked" hid the cause on every house. Exact LISTED
          gate unchanged; client falls back to the listing feed. */
       const cs = geminiCreditState(r.attempts);
+      try { console.log('listing-check failed', JSON.stringify({ address: subject && subject.address, geminiKeyPresent: !!apiKey, geminiCreditState: cs, attempts: r.attempts, diag: diagLine(r.attempts, []) })); } catch (e) {}
       return json(200, corsHeaders, { status: 'error', mode: 'listing', geminiCreditState: cs,
         listing: { status: 'not-checked', listed: false,
           label: (cs === 'exhausted'
@@ -3839,7 +3860,14 @@ exports.handler = async (event) => {
       if (!subject.propertyType && f.propertyType) subject.propertyType = f.propertyType;
       if (subject.units == null && f.units > 0) subject.units = f.units;
       if (!subject.yearBuilt && f.yearBuilt) subject.yearBuilt = f.yearBuilt;
-      if (!subject.apn && f.apn) subject.apn = normApn(f.apn) || null;
+      if (f.legalAmbiguous) {
+        subject.apn = null; subject.legal = null; subject.owner = null;
+        subject.legalAmbiguous = true;
+        subject.legalCandidates = f.legalCandidates || null;
+        subject.legalStatus = f.legalStatus || ('AMBIGUOUS — ' + ((f.legalCandidates && f.legalCandidates.length) || 2) + ' county parcels match this address');
+      } else {
+        if (!subject.apn && f.apn) subject.apn = normApn(f.apn) || null;
+      }
       /* Dec 23 (43 Cherry): evidence subjectFacts carried county
          appraised $146,907 but handler never copied it, so the
          appraised fallback depended on the 6s legal race and the
@@ -3895,7 +3923,8 @@ exports.handler = async (event) => {
       await screenFallbackSet(event, subject, lockedHit).catch(() => null); /* Dec27 seed server fallback from valid cached Screen */
       const repC = lockedHit.isLot ? 0 : repairs;
       const mathC = offerMath(lockedHit.arv, repC);
-      return json(200, corsHeaders, Object.assign({}, stripValuationApproval(lockedHit), { cached: true, valuationApproved: false, panelStatus: 'REVIEW — NOT APPROVED', sharedCache: true, repairs: repC, mao: mathC.mao, lao: mathC.lao, spread: mathC.spread, tier: mathC.tier, tierLabel: mathC.tierLabel }));
+      const _reAppr = cachedApprovalRevalidated(lockedHit);
+      return json(200, corsHeaders, Object.assign({}, stripValuationApproval(lockedHit), { cached: true, cachedApprovalRevalidated: _reAppr, valuationApproved: _reAppr, panelStatus: _reAppr ? 'APPROVED' : 'REVIEW — NOT APPROVED', sharedCache: true, repairs: repC, mao: mathC.mao, lao: mathC.lao, spread: mathC.spread, tier: mathC.tier, tierLabel: mathC.tierLabel }));
     }
     /* Rule 4: baths come from county records or are marked unknown (null), never inferred. */
     Object.assign(subject, sanitizeAssumedFields(subject));
@@ -4202,7 +4231,8 @@ exports.handler = async (event) => {
       await screenFallbackSet(event, subject, hit2).catch(() => null);
       const rep2 = hit2.isLot ? 0 : repairs;
       const math2 = offerMath(hit2.arv, rep2);
-      return json(200, corsHeaders, Object.assign({}, stripValuationApproval(hit2), { cached: true, valuationApproved: false, panelStatus: 'REVIEW — NOT APPROVED', sharedCache: true, repairs: rep2, mao: math2.mao, lao: math2.lao, spread: math2.spread, tier: math2.tier, tierLabel: math2.tierLabel }));
+      const _reAppr = cachedApprovalRevalidated(hit2);
+      return json(200, corsHeaders, Object.assign({}, stripValuationApproval(hit2), { cached: true, cachedApprovalRevalidated: _reAppr, valuationApproved: _reAppr, panelStatus: _reAppr ? 'APPROVED' : 'REVIEW — NOT APPROVED', sharedCache: true, repairs: rep2, mao: math2.mao, lao: math2.lao, spread: math2.spread, tier: math2.tier, tierLabel: math2.tierLabel }));
     }
     return json(200, corsHeaders, payload);
   }
@@ -4379,4 +4409,4 @@ exports.handler = async (event) => {
   }
 };
 
-exports._test = { CACHE_EPOCH, serverCacheEntryValid, compAiEngineHandler, cachedSubjectMatches, attachAiReader, cleanSubjectAddress, valuationApprovedFor, listingBlocksApproval, stripValuationApproval, anchorTie, effectiveNowMs, stableRowKey, propertyClassOf, compQualification, saleClassification, trustedSaleSource, payloadAnchorsRevalidate, freezePayloadValid, guardRead, verifiedSelectedDistinct, distinctAnchors, attachFactorBreakdowns, canonicalAuditTrail, auditSaleEvidence, compEvidenceClass, compFactorBreakdown, compMissingFactors, compMarketContext, compSelectionExplanation, COMP_EVIDENCE_LABEL, exact3EvidenceComplete, isTroyEditRecord, provenanceClaimTrusted, historicalHeadline, downgradeServedProvenance, ensureCanonicalAudit, auditAddrKey, subjectVerificationFor, priorVerifiedFacts, ENGINE_VERSION, cachePayloadValid, canonicalIdentity, countyForCityZip, COUNTY_BY_ZIP, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, screenFallbackKeys, screenFallbackRecord, screenFallbackSet, screenFallbackGet, applyScreenFallback, screenFallbackBlocked, canonicalFreezeKeys, canonicalFreezeGet, freezePayloadValid, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, tryListing, tryListingGrok, grokListingLabel, tierAnchors, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, parseCityState, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };
+exports._test = { CACHE_EPOCH, serverCacheEntryValid, compAiEngineHandler, cachedSubjectMatches, attachAiReader, cleanSubjectAddress, valuationApprovedFor, listingBlocksApproval, stripValuationApproval, cachedApprovalRevalidated, anchorTie, effectiveNowMs, stableRowKey, propertyClassOf, compQualification, saleClassification, trustedSaleSource, payloadAnchorsRevalidate, freezePayloadValid, guardRead, verifiedSelectedDistinct, distinctAnchors, attachFactorBreakdowns, canonicalAuditTrail, auditSaleEvidence, compEvidenceClass, compFactorBreakdown, compMissingFactors, compMarketContext, compSelectionExplanation, COMP_EVIDENCE_LABEL, exact3EvidenceComplete, isTroyEditRecord, provenanceClaimTrusted, historicalHeadline, downgradeServedProvenance, ensureCanonicalAudit, auditAddrKey, subjectVerificationFor, priorVerifiedFacts, ENGINE_VERSION, cachePayloadValid, canonicalIdentity, countyForCityZip, COUNTY_BY_ZIP, weightedP40, anchorWeight, COMP_TIERS, trustedProvenance, headlineTrusted, isPoolDerivedHeadline, adjustPoolAnchor, adjustPoolRead, geminiCreditState, anchorMarketKeys, subjectMarketKeys, marketPoolGet, marketPoolWrite, normApn, deterministicComps, establishedFor, seedHeadline, lockCachedPayload, mergeAnchorPool, subjectCountyLegal, canonicalFromDealRoom, compsCacheKeys, compsCacheGet, compsCacheSet, screenFallbackKeys, screenFallbackRecord, screenFallbackSet, screenFallbackGet, applyScreenFallback, screenFallbackBlocked, canonicalFreezeKeys, canonicalFreezeGet, freezePayloadValid, anchorPoolGet, anchorPoolSet, headlineKeys, headlineGet, headlineSet, legalCacheKeys, anchorSetQuality, applyHeadlineLock, etDay, widenPrompt, setCacheStore: (st) => { cacheStoreOverride = st; }, truliaSlugOk, truliaBodyOk, parseTruliaCandidates, parseTruliaRead, buildPrompt, buildShortGroundingPrompt, buildListingPrompt, parseListingRead, tryListing, tryListingGrok, grokListingLabel, tierAnchors, parseRead, parseListing, gateListing, exactAddressMatch, normAddress, parseCityState, verifyBest3, guardRead, conservativeArv, streetKey, offerMath, tierFor, listingCacheKeys, listingCacheGet, listingCacheSet, cleanSale, diagLine, trimSales, firstOk, MAX_SALES, MAX_TOKENS, TOTAL_BUDGET_MS, GROUNDING_ATTEMPTS, LISTING_ATTEMPTS };

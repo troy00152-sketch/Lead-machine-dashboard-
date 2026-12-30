@@ -41,7 +41,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-30.p0-21-comps-fix';
+window.CC_BUILD_STAMP = '2026-12-30.p0-22-comps-fix';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -1662,8 +1662,8 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
             <div style="font-weight:800;font-size:13px;margin-bottom:4px">🚦 Listing Check — FIRST, before any comp math</div>
             <p style="color:var(--muted);font-size:12px;margin:0 0 10px">If it's listed with a realtor, PASS immediately — no MAO, no LAO, no offer. Listing fields fill themselves in automatically — anything the feed can't find, check the listing by hand and set it here. The panel below shows the full picture: status, price + $/sqft, status-change date, above/below value, and the description.</p>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:10px">
-              <div><label class="lbl">Property address (for listing links)</label><input class="field" id="compListAddr" placeholder="e.g. 123 Main St, Indianapolis, IN 46205" oninput="updateCompLinks()" onkeydown="if(event.key==='Enter'){event.preventDefault();loadCompsForAddress();}" /><button class="btn primary" style="margin-top:8px" onclick="loadCompsForAddress()" title="Load everything for this address — comps, map, mortgage, and offer math">🔍 Search</button></div>
-              <div><label class="lbl">Listing status *</label><select class="field" id="compListStatus" onchange="globalThis._compListStatusSource='hand';calcComp();renderCompMap({preserveView:true})"><option value="">Not checked yet</option><option value="active">Active — listed with a realtor — PASS</option><option value="pending">Pending — under contract — PASS</option><option value="contingent">Contingent — under contract — PASS</option><option value="expired">Expired — no live listing</option><option value="withdrawn">Withdrawn — no live listing</option><option value="sold">Sold — PASS</option><option value="inactive">Inactive — reason unknown (confirm)</option><option value="not-listed">Not listed — clear to comp</option></select></div>
+              <div><label class="lbl">Property address (for listing links)</label><input class="field" id="compListAddr" placeholder="e.g. 123 Main St, Indianapolis, IN 46205" oninput="updateCompLinks()" onkeydown="if(event.key==='Enter'){event.preventDefault();compSearchMainField();}" /><button class="btn primary" style="margin-top:8px" onclick="compSearchMainField()" title="Load everything for this address — comps, map, mortgage, and offer math">🔍 Search</button></div>
+              <div><label class="lbl">Listing status *</label><select class="field" id="compListStatus" onchange="globalThis._compListStatusSource='hand';compGateAddr=((document.getElementById('compListAddr')||{}).value||'').trim()||compLoadedAddr;if(typeof compApplyListingGate==='function')compApplyListingGate(compGateAddr);calcComp();renderCompMap({preserveView:true})"><option value="">Not checked yet</option><option value="active">Active — listed with a realtor — PASS</option><option value="pending">Pending — under contract — PASS</option><option value="contingent">Contingent — under contract — PASS</option><option value="expired">Expired — no live listing</option><option value="withdrawn">Withdrawn — no live listing</option><option value="sold">Sold — PASS</option><option value="inactive">Inactive — reason unknown (confirm)</option><option value="not-listed">Not listed — clear to comp</option></select></div>
               <div><label class="lbl">Listing agent</label><input class="field" id="compListAgent" placeholder="Agent name / brokerage" oninput="calcComp()" /></div>
               <div><label class="lbl">List price ($)</label><input class="field" id="compListPrice" type="number" placeholder="Enter list price" oninput="calcComp()" /></div>
               <div><label class="lbl">Days on market</label><input class="field" id="compListDom" type="number" placeholder="Enter DOM" oninput="calcComp()" /></div>
@@ -1691,7 +1691,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
           <div id="compMortgageBox" style="margin-bottom:12px"><p style="color:var(--muted);font-size:13px">No mortgage data yet — it fills automatically when comparable sales load.</p></div>
           <div class="sec-title" style="font-size:14px">🏘️ Comparable Sales — Screen</div>
           <p style="color:var(--muted);font-size:12px;margin:0 0 10px">Comparable sales for the address above — a sale is verified only where the comp audit trail says so; otherwise it is unverified context. Pick your best 3 — headline Screen ARV stands (not approved unless the map panel shows Approved); picks average is context only, never ARV. Listed properties show comps reference-only.</p>
-          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><button class="btn primary" id="compLoadBtn" onclick="loadCompsForAddress()">🏘️ Load comparable sales</button><span id="compLoadMsg" style="font-size:12px;color:var(--muted)"></span></div>
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><button class="btn primary" id="compLoadBtn" onclick="compSearchMainField()">🏘️ Load comparable sales</button><span id="compLoadMsg" style="font-size:12px;color:var(--muted)"></span></div>
           <div style="font-size:12px;color:var(--muted);margin-bottom:10px">Map key: <span style="display:inline-block;background:#ff6b1a;color:#fff;font-weight:800;font-size:11px;padding:3px 8px;border-radius:8px">SUBJECT</span> &nbsp; <span style="display:inline-block;background:#2ecc71;color:#fff;font-weight:800;font-size:11px;padding:3px 8px;border-radius:8px">✓ picked comp — in Screen ARV math</span> &nbsp; <span style="display:inline-block;background:#1e8449;color:#fff;font-weight:800;font-size:11px;padding:3px 8px;border-radius:8px">comp</span> &nbsp; <span style="display:inline-block;background:#e6a200;color:#fff;font-weight:800;font-size:11px;padding:3px 8px;border-radius:8px">pending</span></div>
           <div id="compFilterChips" style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin:0 0 10px">
             <div><label class="lbl">Property Type</label><select class="field" id="compPropType" onchange="setCompPropType(this.value)"><option value="house">🏠 House</option><option value="land">🌱 Land</option></select></div>
@@ -7606,11 +7606,15 @@ function compListingGateFor(addr, liOpt){
       : geminiListingState.addr === addr)) ? geminiListingState.li : null);
   if(compListingBlocked(li)) return 'blocked';
   if(compListingResolved(li)) return 'resolved';
+  if(globalThis._compListStatusSource === 'hand' && typeof compStatus === 'function' && compStatus() === 'not-listed'){
+    const gAddr = (typeof compGateAddr !== 'undefined' && compGateAddr) ? compGateAddr : ((document.getElementById('compListAddr')||{}).value || '').trim();
+    if(addr && gAddr && (typeof compAddrSameHouse === 'function' ? compAddrSameHouse(gAddr, addr) : gAddr === addr)) return 'resolved';
+  }
   return 'unresolved'; /* checking / not-checked / no leg yet */
 }
 function compSetServerApproved(addr, d, fromCache){
   compServerApproved = null; compPendingApproved = null;
-  if(fromCache || (d && d.cached === true) || !compPayloadServerApproved(d) || !(+d.arv > 0) || !addr) return false; /* server-cached payload never approves (r14) */
+  if(fromCache || (d && d.cached === true && d.cachedApprovalRevalidated !== true) || !compPayloadServerApproved(d) || !(+d.arv > 0) || !addr) return false; /* client cache never approves; server same-day cache approves only when the server recomputed approval (p0-22) */
   if(compListingBlocked(d.listing)) return false; /* known listed on payload: no stash */
   const rec = { addr: String(addr), arv: Math.round(+d.arv) };
   const gate = compListingGateFor(addr, compListingResolved(d.listing) ? d.listing : null);
@@ -7630,7 +7634,7 @@ function compApplyListingGate(addr, li){
       compServerApproved = compPendingApproved; compPendingApproved = null; changed = true;
     }
   } else {
-    if(compPendingApproved){ compPendingApproved = null; changed = true; }
+    if(gate === 'blocked' && compPendingApproved){ compPendingApproved = null; changed = true; }
     if(compServerApproved && ((typeof compAddrSameHouse === 'function')
         ? compAddrSameHouse(compServerApproved.addr, addr)
         : compServerApproved.addr === addr)){ compServerApproved = null; changed = true; }
@@ -9067,21 +9071,50 @@ function compHashFor(addr){ return '#comps/' + encodeURIComponent(addr || ''); }
    address fields take it, a different-house snapshot is dropped,
    and restore/persist/sync all defer to it. Reload/Back with no
    explicit subject still restores the same house verbatim. */
+/* p0-22: ONE central reset for ALL per-property state on a house switch.
+   Clears every global, bumps geminiPanelSeq so stale in-flight responses
+   drop, and clears all DOM surfaces synchronously before the next load. */
+function compResetAllHouseState(newAddr){
+  if(typeof geminiPanelSeq !== 'undefined') geminiPanelSeq++;
+  compLoadedAddr = '';
+  compDetailData = null;
+  compScreenPayload = null;
+  compScreenPayloadAddr = '';
+  compHeadlineArv = 0;
+  compCanonicalArv = 0;
+  compExact3Stampable = false;
+  compAppraiserFallback = null;
+  if(typeof compAiBlockedAddr !== 'undefined') compAiBlockedAddr = '';
+  if(typeof compClearServerApproved === 'function') compClearServerApproved();
+  geminiListingState = null;
+  compRows = []; compPicks = []; compExcludedRows = [];
+  if(typeof compAuditTrail !== 'undefined') compAuditTrail = null;
+  compSubjectLat = null; compSubjectLng = null; compSubjectSqft = null;
+  compSubjectBeds = null; compSubjectBaths = null; compSubjectAvm = null;
+  compSubjectIsLot = false; compLotMarketValue = null; compLotAcres = null;
+  compConfidence = ''; compConfidenceText = ''; compBedBathMatch = null;
+  compStabilityWarns = [];
+  if(typeof compMapPanelSig !== 'undefined') compMapPanelSig = '';
+  window._compLoadFlight = null;
+  if(typeof resetCompListingGate === 'function') resetCompListingGate();
+  ['compARV','piArv'].forEach(function(id){ var e = document.getElementById(id); if(e) e.value = ''; });
+  ['compResult','compOfferLine','compPayoff','compTierTable','compWarnBar','countyVerifyBox'].forEach(function(id){ var e = document.getElementById(id); if(e) e.innerHTML = ''; });
+  var gb = document.getElementById('geminiCompsBox'); if(gb) gb.innerHTML = '';
+  var sc = document.getElementById('compSubjectCard');
+  if(sc) sc.innerHTML = '<div style="font-weight:800;font-size:14px;margin-bottom:4px">🏠 This is the property you searched</div><p style="color:var(--muted);font-size:13px;margin:0">Loading ' + esc(newAddr || 'property') + '…</p>';
+  if(typeof clearQuickOfferResult === 'function') clearQuickOfferResult();
+}
 function compExplicitSubject(addr){
   addr = String(addr || '').trim(); if(!addr) return addr;
+  const _sameLoaded = !!(compLoadedAddr && typeof compAddrSameHouse === 'function' && compAddrSameHouse(compLoadedAddr, addr));
+  const _samePayload = !!(compScreenPayloadAddr && typeof compAddrSameHouse === 'function' && compAddrSameHouse(compScreenPayloadAddr, addr));
+  const _hadPrior = !!(compLoadedAddr || compScreenPayloadAddr || (compDetailData && compDetailData.address));
   window._compExplicitAddr = addr;
-  /* Dec 20 cert 0023: heading lagged one search (123 Main over
-     Hillside, 6418 over Plantation/2224) — explicit subject sets
-     the searched-address heading NOW, every path (hash/typed/
-     programmatic), never waiting on updateCompLinks/input event. */
   const headNow = document.getElementById('compSubjectHead');
   if(headNow) headNow.textContent = '📍 ' + addr;
-  /* Dec 20 cert FAIL: after a dead-end search compLoadedAddr='' so
-     this different-house clear never fired and Plaza's headline/
-     field ARV rode into Hillside. Lock is keyed to the loaded
-     house: any explicit subject that is not that house (loaded
-     blank included) resets headline/canonical/field first. */
-  if(!(compLoadedAddr && typeof compAddrSameHouse === 'function' && compAddrSameHouse(compLoadedAddr, addr))){
+  if(_hadPrior && !_sameLoaded && !_samePayload){
+    compResetAllHouseState(addr);
+  } else if(!_sameLoaded){
     compHeadlineArv = 0; compCanonicalArv = 0; compScreenPayload = null; compScreenPayloadAddr = ''; compClearServerApproved();
     const arvLock = document.getElementById('compARV'); if(arvLock) arvLock.value = '';
     if(typeof clearQuickOfferResult === 'function') clearQuickOfferResult();
@@ -9551,8 +9584,9 @@ function compDetailViewData(){
        this case (see PropertyDetailView.viewLinksHtml), never a
        geocoder guess at an unrelated street. */
     noVerifiedLocation: !prop,
-    apn: (compScreenPayload && compScreenPayloadAddr && addr && compAddrSameHouse(compScreenPayloadAddr, addr) && compScreenPayload.subject && compScreenPayload.subject.apn && compScreenPayload.subject.apn!=='NOT FOUND') ? compScreenPayload.subject.apn : (prop ? (prop.apn || '') : ''),
-    legalDescription: (compScreenPayload && compScreenPayloadAddr && addr && compAddrSameHouse(compScreenPayloadAddr, addr) && compScreenPayload.subject && compScreenPayload.subject.legal && compScreenPayload.subject.legal!=='NOT FOUND') ? compScreenPayload.subject.legal : (prop ? (prop.legalDescription || '') : ''),
+    legalAmbiguous: !!(prop && prop.legalAmbiguous), legalStatus: (prop && prop.legalStatus) || null, legalCandidates: (prop && Array.isArray(prop.legalCandidates)) ? prop.legalCandidates : null,
+    apn: (prop && prop.legalAmbiguous) ? '' : ((compScreenPayload && compScreenPayloadAddr && addr && compAddrSameHouse(compScreenPayloadAddr, addr) && compScreenPayload.subject && compScreenPayload.subject.apn && compScreenPayload.subject.apn!=='NOT FOUND') ? compScreenPayload.subject.apn : (prop ? (prop.apn || '') : '')),
+    legalDescription: (prop && prop.legalAmbiguous) ? '' : ((compScreenPayload && compScreenPayloadAddr && addr && compAddrSameHouse(compScreenPayloadAddr, addr) && compScreenPayload.subject && compScreenPayload.subject.legal && compScreenPayload.subject.legal!=='NOT FOUND') ? compScreenPayload.subject.legal : (prop ? (prop.legalDescription || '') : '')),
     beds: (compScreenPayload && compScreenPayload.subject && compScreenPayload.subject.beds!=null) ? compScreenPayload.subject.beds : (prop ? prop.beds : null),
     baths: (compScreenPayload && compScreenPayload.subject && compScreenPayload.subject.baths!=null) ? compScreenPayload.subject.baths : (prop ? prop.baths : null),
     sqft: (compScreenPayload && compScreenPayload.subject && compScreenPayload.subject.sqft!=null) ? compScreenPayload.subject.sqft : (prop ? prop.sqft : (listing.sqft || null)),
@@ -10103,11 +10137,20 @@ function setQuickRepairs(amt){
   calcComp();
   updateQuickOfferResult();
 }
+/* p0-22: the field the user submits owns the house. Typing here clears
+   compLoadedAddr, after which sync used to copy the stale Quick Offer
+   address back over it. */
+function compSearchMainField(){
+  const m = document.getElementById('compListAddr'), q = document.getElementById('qoAddr');
+  const v = m ? m.value.trim() : '';
+  if(v){ try{ compExplicitSubject(v); }catch(e){} if(q) q.value = v; m.value = v; }
+  return loadCompsForAddress();
+}
 function syncQuickOfferAddr(keepLoaded){
   const qo = document.getElementById('qoAddr');
   const main = document.getElementById('compListAddr');
   if(!qo || !main) return;
-  /* Explicit new subject wins over any stale field (Dec 19 bug). */
+  /* Explicit new subject wins over any stale field (Dec 19 + p0-22 fix). */
   if(window._compExplicitAddr && main.value.trim() && compAddrSameHouse(window._compExplicitAddr, main.value)){
     qo.value = main.value.trim(); return;
   }
@@ -10301,6 +10344,9 @@ async function runQuickOffer(){
   /* Typed Quick Offer house is explicit — without this, sync let the
      loaded Hillside main address overwrite the typed qoAddr. */
   try{ if(typeof compExplicitSubject === 'function') compExplicitSubject(addr); }catch(e){}
+  /* p0-22: the address submitted in Quick Offer owns the main field too. */
+  const _qoMain = document.getElementById('compListAddr');
+  if(_qoMain && _qoMain.value.trim() !== addr && !(_qoMain.value.trim() && compAddrSameHouse(_qoMain.value, addr))){ _qoMain.value = addr; try{ updateCompLinks(); }catch(e){} }
   try{ syncQuickOfferAddr(); }catch(e){ if(typeof console !== 'undefined' && console.warn) console.warn('Quick Offer sync failed:', e); }
   if(status) status.textContent = '⚡ Loading property, comps, and offer math…';
   /* Dec24: NEVER auto hand-set not-listed — that flipped listing
@@ -11974,8 +12020,9 @@ function renderCompMapPanel(allRows, useSeed){
      selected, NOT legacy manual picks (header 0 vs audit 2/3/1). */
   const _detSurv = (typeof compScreenPayload!=='undefined'&&compScreenPayload&&compScreenPayload.deterministicRefactor&&Array.isArray(compScreenPayload.deterministicRefactor.surviving)) ? compScreenPayload.deterministicRefactor.surviving.length : null;
   const _auditSel = (typeof compAuditTrail!=='undefined'&&compAuditTrail&&compAuditTrail.counts&&compAuditTrail.counts.selected!=null) ? compAuditTrail.counts.selected : null;
-  const _isCompAiBlocked = !!(d && (d.compAiBlocked || (d.compAi && d.compAi.outcome === 'blocked')));
-  const _selectedCount = _isCompAiBlocked ? ((d.best3 || []).length) : ((_auditSel != null && _auditSel > 0) ? _auditSel : ((_detSurv != null) ? _detSurv : picked.length)); /* p0-20: blocked Comp AI never prints Selected comps: 3 with 0 listed */
+  const _dPanel = (typeof compScreenPayload !== 'undefined') ? compScreenPayload : null;
+  const _isCompAiBlocked = !!(_dPanel && (_dPanel.compAiBlocked || (_dPanel.compAi && _dPanel.compAi.outcome === 'blocked')));
+  const _selectedCount = _isCompAiBlocked ? ((_dPanel.best3 || []).length) : ((_auditSel != null && _auditSel > 0) ? _auditSel : ((_detSurv != null) ? _detSurv : picked.length)); /* p0-20/p0-22: use compScreenPayload, never undefined d */
   const adj = picked.map(r => (r.adjustedAmount != null && r.adjustedAmount >= 0.5 * r.amount && r.adjustedAmount <= 1.5 * r.amount) ? r.adjustedAmount : r.amount);
   const range = adj.length ? money(Math.min.apply(null, adj)) + ' – ' + money(Math.max.apply(null, adj)) : '—';
   const repairs = (typeof compRepairsValue === 'function') ? compRepairsValue() : 30000;
@@ -12706,6 +12753,14 @@ function compMergePayloadSubject(addr, d){
   if(typeof compPayloadMatchesAddr === 'function' && !compPayloadMatchesAddr(d, addr)) return false;
   if(!compDetailData || (compDetailData.address && typeof compAddrSameHouse === 'function' && !compAddrSameHouse(compDetailData.address, addr))) compDetailData={property:null,avm:null,linkedProperties:[],address:addr,matchedAddress:addr};
   const prop=compDetailData.property||{address:addr}; let changed=false;
+  if(sj.legalAmbiguous || /^AMBIGUOUS/i.test(String(sj.legalStatus||''))){
+    if(!prop.legalAmbiguous){ prop.legalAmbiguous=true; changed=true; }
+    if(prop.apn){ prop.apn=null; changed=true; }
+    if(prop.legalDescription){ prop.legalDescription=null; changed=true; }
+    if(prop.owner1){ prop.owner1=null; changed=true; }
+    if(Array.isArray(sj.legalCandidates) && sj.legalCandidates.length){ prop.legalCandidates=sj.legalCandidates; changed=true; }
+    if(sj.legalStatus && prop.legalStatus!==sj.legalStatus){ prop.legalStatus=sj.legalStatus; changed=true; }
+  }
   if(!prop.legalAmbiguous && sj.apn && sj.apn!=='NOT FOUND' && prop.apn!==sj.apn){ prop.apn=sj.apn; changed=true; }
   if(!prop.legalAmbiguous && sj.legal && sj.legal!=='NOT FOUND' && prop.legalDescription!==sj.legal){ prop.legalDescription=sj.legal; changed=true; }
   else if(!prop.legalAmbiguous && (sj.legal==='NOT FOUND' || /not found/i.test(String(sj.legalStatus||''))) && prop.legalDescription && sj.legalSource==='county-exact'){ prop.legalDescription=''; changed=true; }
@@ -12871,8 +12926,12 @@ function renderCompSubjectCard(prop, typedAddr, matchedAddr, unavailable, linked
     + '<div style="grid-column:1/-1"><span style="color:var(--muted)">Owner:</span> <strong>' + esc(owners || '—') + '</strong></div>'
     + '<div style="grid-column:1/-1"><span style="color:var(--muted)">Last sale:</span> <strong>' + esc(sale) + '</strong></div>'
     + '<div style="grid-column:1/-1"><span style="color:var(--muted)">County:</span> <strong>' + esc(compCountyForCard(prop, showAddr) || '—') + '</strong></div>'
-    + '<div style="grid-column:1/-1"><span style="color:var(--muted)">APN:</span> <strong>' + esc(prop.apn || '—') + '</strong></div>'
-    + '<div style="grid-column:1/-1"><span style="color:var(--muted)">Legal description:</span> <strong>' + esc(prop.legalDescription || prop.legalStatus || '—') + '</strong></div>'
+    + '<div style="grid-column:1/-1"><span style="color:var(--muted)">APN:</span> <strong>' + esc(prop.legalAmbiguous ? ('AMBIGUOUS — ' + ((prop.legalCandidates && prop.legalCandidates.length) || 2) + ' county parcels match (specify unit/owner)') : (prop.apn || '—')) + '</strong></div>'
+    + '<div style="grid-column:1/-1"><span style="color:var(--muted)">Legal description:</span> <strong>' + esc(prop.legalDescription || prop.legalStatus || '—') + '</strong>'
+    + ((prop.legalAmbiguous && Array.isArray(prop.legalCandidates) && prop.legalCandidates.length)
+        ? '<ul style="margin:4px 0 0 18px;padding:0;font-size:12px;color:#ffcc66">' + prop.legalCandidates.map(function(c){ return '<li>' + esc([c.address, c.apn ? 'APN ' + c.apn : '', c.owner, c.legal].filter(Boolean).join(' · ')) + '</li>'; }).join('') + '</ul>'
+        : '')
+    + '</div>'
     + compMissingFieldsHtml(prop)
     + compDistressRow(prop)
     + '</div>'
@@ -12931,7 +12990,20 @@ function geminiListingLineHtml(li){
   if(li.listed) return '<div id="geminiListingLine" style="color:#ff8080;font-weight:800;font-size:14px;margin-top:6px">⛔ LISTED — PASS (listed-first) · ' + money(li.price)
     + (li.mls ? ' · MLS#' + esc(li.mls) : '') + (li.listDate ? ' · listed ' + esc(li.listDate) : '')
     + (li.dom != null ? ' · ' + esc(li.dom) + ' DOM' : '') + (li.source ? ' · ' + esc(li.source) : '') + '</div>';
-  return '<div id="geminiListingLine" style="color:#e6a200;font-size:13px;margin-top:6px">⚠️ ' + esc(li.label || 'Listing not checked — hand-check before offering') + '</div>';
+  const _manualBtn = (li.status === 'not-checked')
+    ? ' <button type="button" class="btn small" style="margin-left:8px;padding:2px 8px;font-size:12px" onclick="compConfirmManualNotListed()">✓ Confirm not listed (hand-checked)</button>'
+    : '';
+  return '<div id="geminiListingLine" style="color:#e6a200;font-size:13px;margin-top:6px">⚠️ ' + esc(li.label || 'Listing not checked — hand-check before offering') + _manualBtn + '</div>';
+}
+function compConfirmManualNotListed(){
+  const st = document.getElementById('compListStatus');
+  if(st) st.value = 'not-listed';
+  globalThis._compListStatusSource = 'hand';
+  const cur = ((document.getElementById('compListAddr')||{}).value || '').trim() || compLoadedAddr || window._compExplicitAddr || '';
+  if(cur) compGateAddr = cur;
+  if(typeof compApplyListingGate === 'function') compApplyListingGate(cur);
+  if(typeof calcComp === 'function') calcComp();
+  if(typeof renderCompMap === 'function') try{ renderCompMap({preserveView:true}); }catch(e){}
 }
 function compSyncListingSelect(li){
   /* Dec26 daily: LISTING STATUS dropdown read "Not checked yet" on

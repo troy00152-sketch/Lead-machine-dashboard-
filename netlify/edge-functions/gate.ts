@@ -571,7 +571,10 @@ async function handle(req: Request, context: any) {
     url.pathname === "/.netlify/functions/cc-grok-gateway" ||
     // Marcus leads API (Dec 30, 2026): full session OR Allister inbox
     // token for import-seed/summary/verify-run, enforced in-function.
-    url.pathname === "/.netlify/functions/cc-marcus-leads-api"
+    url.pathname === "/.netlify/functions/cc-marcus-leads-api" ||
+    // Marcus protected-index background builder (Dec 30, 2026):
+    // verifies CC_TICK_SECRET in-function, fail-closed when unset.
+    url.pathname === "/.netlify/functions/marcus-protected-index-background"
   ) {
     const res = await context.next();
     res.headers.set("x-robots-tag", "noindex, nofollow");

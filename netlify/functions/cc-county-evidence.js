@@ -743,13 +743,32 @@ async function pittEvidence(q, fetchFn) {
     saleDate: /^\d{2}\/\d{4}$/.test(String(a.SalesMonthYear || '')) ? a.SalesMonthYear.slice(3) + '-' + a.SalesMonthYear.slice(0, 2) + '-15' : null,
     deedRef: (clean(a.DeedBook) ? 'deed ' + clean(a.DeedBook) + '/' + (clean(a.DeedPage) || '') : null),
     parcelNum: clean(a.PARCELNUMBER) });
-  const subjFeat = feats.find(f => countyLegal.exactMatch(parse(f.attributes || {}), ps, Object.assign({}, q, { zip: '' }))) || null;
+  let subjFeats = feats.filter(f => countyLegal.exactMatch(parse(f.attributes || {}), ps, Object.assign({}, q, { zip: '' })));
+  subjFeats = [...new Map(subjFeats.map((f, i) => [String((f.attributes || {}).PARCELNUMBER || i), f])).values()];
+  const typedUnit = /^\s*\d+\s*[- ]?\s*([A-Z])\s+(?=[A-Z0-9])/i.exec(String(q.street || ''));
+  if (subjFeats.length > 1 && typedUnit) {
+    const one = subjFeats.filter(f => { const m = /^\s*\d+\s*[- ]?\s*([A-Z])\s+/i.exec(String((f.attributes || {}).PhysicalAddress || '')); return m && m[1].toUpperCase() === typedUnit[1].toUpperCase(); });
+    if (one.length === 1) subjFeats = one;
+  }
+  const pittAmbiguous = subjFeats.length > 1;
+  const subjFeat = subjFeats[0] || null;
   let subjectFacts = null;
   if (subjFeat) {
     const r = parse(subjFeat.attributes || {});
+    const candList = pittAmbiguous ? subjFeats.map(f => {
+      const a = f.attributes || {};
+      const p = parse(a);
+      return { address: clean(a.PhysicalAddress) || p.address, apn: p.apn, legal: p.legal, owner: p.owner };
+    }) : null;
     subjectFacts = { beds: null, baths: null, sqft: r.sqft, yearBuilt: r.yearBuilt, propertyType: r.propertyType,
-      manufactured: r.manufactured, units: r.units || 1, lotAcres: r.lotAcres, apn: r.apn, legal: r.legal, owner: r.owner,
-      appraisedValue: r.appraisedValue, parcelNum: r.parcelNum, _factSource: source + ' parcel ' + (r.apn || ''),
+      manufactured: r.manufactured, units: r.units || 1, lotAcres: r.lotAcres,
+      apn: pittAmbiguous ? null : r.apn,
+      legal: pittAmbiguous ? null : r.legal,
+      owner: pittAmbiguous ? null : r.owner,
+      legalAmbiguous: pittAmbiguous,
+      legalCandidates: candList,
+      legalStatus: pittAmbiguous ? ('AMBIGUOUS — ' + subjFeats.length + ' county parcels match this address (specify unit/owner)') : null,
+      appraisedValue: r.appraisedValue, parcelNum: r.parcelNum, _factSource: source + (pittAmbiguous ? ' (ambiguous ' + subjFeats.length + ' parcels)' : ' parcel ' + (r.apn || '')),
       retrievedAt: new Date().toISOString().slice(0, 10) };
     const b = await arcgisQuery('https://gis.pittcountync.gov/gis/rest/services/PittOpenData/Tables/MapServer/13/query',
       { where: `PARCEL_NUM IN ('${escSql(r.parcelNum || '')}','${escSql(String(parseInt(r.parcelNum, 10)))}','${escSql(String(parseInt(r.parcelNum, 10)).padStart(7, '0'))}')`,

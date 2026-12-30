@@ -1271,7 +1271,8 @@ function openBlobStore(name, event) {
 
 // STRICT read: returns null ONLY when key does not exist; THROWS on any store error!
 // A failed read is NEVER treated as empty and can NEVER overwrite data.
-async function readStoreJsonStrict(store, key) {
+async function readStoreJsonStrict(store, key, consistency) {
+  // Never strong consistency: production Lambda-compat Blobs throws on it (see deals-api.js).
   const v = await store.get(key, { type: 'json' });
   if (v === null || v === undefined) return null;
   return v;
@@ -1355,8 +1356,13 @@ async function refreshProtectedIndex(accStore, stores, opts = {}) {
   // cache, not lead data, and a dry run that saved nothing restarted from
   // zero on every retry (Dec 30 seed-import 503 loop).
   const persist = opts.persist !== false;
-  const checkpointEvery = opts.checkpointEvery || 250;
-  const idx = (await readStoreJsonStrict(accStore, PROTECTED_INDEX_KEY)) || { version: 1, complete: false, stores: {} };
+  // Checkpoint by time, not by record count: rewriting the whole ~35k-entry
+  // index every 250 reads wasted budget.
+  const checkpointMs = opts.checkpointMs || 4000;
+  let lastCheckpointAt = Date.now();
+  // Strong consistency so the next call (or the background builder) sees the
+  // progress already saved.
+  const idx = (await readStoreJsonStrict(accStore, PROTECTED_INDEX_KEY, 'strong')) || { version: 1, complete: false, stores: {} };
   idx.stores = idx.stores || {};
   let pending = 0;
   let read = 0;
@@ -1370,6 +1376,7 @@ async function refreshProtectedIndex(accStore, stores, opts = {}) {
     await writeStoreJson(accStore, PROTECTED_INDEX_KEY, idx);
     checkpoints += 1;
     sinceCheckpoint = 0;
+    lastCheckpointAt = Date.now();
   }
   for (const [name, store] of Object.entries(stores)) {
     if (!store) continue;
@@ -1411,7 +1418,7 @@ async function refreshProtectedIndex(accStore, stores, opts = {}) {
         read += 1;
         bucket.entries[k] = Object.assign({ etag: etags.get(k) || null }, summarizeProtectedRecord(rec));
         sinceCheckpoint += 1;
-        if (sinceCheckpoint >= checkpointEvery && !outOfTime()) {
+        if (sinceCheckpoint > 0 && Date.now() - lastCheckpointAt >= checkpointMs && !outOfTime()) {
           try { await checkpoint(); } catch (e) { fatal = e; break; }
         }
       }
@@ -1442,6 +1449,27 @@ async function refreshProtectedIndex(accStore, stores, opts = {}) {
   if (idx.complete) idx.builtAt = idx.updatedAt;
   if (persist) await writeStoreJson(accStore, PROTECTED_INDEX_KEY, idx);
   return { index: idx, complete: idx.complete, pending, read, unreadable, checkpoints };
+}
+
+
+// Lock so only one background index builder runs at a time.
+const PROTECTED_INDEX_LOCK_KEY = 'marcus-protected-index-lock';
+const PROTECTED_INDEX_LOCK_STALE_MS = 3 * 60 * 1000;
+async function readProtectedIndexLock(accStore) {
+  return readStoreJsonStrict(accStore, PROTECTED_INDEX_LOCK_KEY, 'strong');
+}
+async function acquireProtectedIndexLock(accStore, owner, nowMs = Date.now()) {
+  const cur = await readProtectedIndexLock(accStore);
+  if (cur && cur.owner && nowMs - (cur.heartbeatAt || cur.startedAt || 0) < PROTECTED_INDEX_LOCK_STALE_MS) {
+    return { acquired: false, lock: cur };
+  }
+  const lock = { owner, startedAt: nowMs, heartbeatAt: nowMs };
+  await writeStoreJson(accStore, PROTECTED_INDEX_LOCK_KEY, lock);
+  return { acquired: true, lock };
+}
+async function releaseProtectedIndexLock(accStore, owner) {
+  const cur = await readProtectedIndexLock(accStore);
+  if (cur && cur.owner === owner) await writeStoreJson(accStore, PROTECTED_INDEX_LOCK_KEY, { owner: null, releasedAt: Date.now() });
 }
 
 // Flatten the index into pseudo-records the planner understands.
@@ -1730,6 +1758,10 @@ module.exports = {
   loadExistingAccLeadsStrict,
   listAllKeysStrict,
   PROTECTED_INDEX_KEY,
+  PROTECTED_INDEX_LOCK_KEY,
+  acquireProtectedIndexLock,
+  releaseProtectedIndexLock,
+  readProtectedIndexLock,
   refreshProtectedIndex,
   protectedRecordsFromIndex,
   recordRunStatus,

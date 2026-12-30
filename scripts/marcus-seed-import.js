@@ -47,10 +47,20 @@ async function post(body) {
     for (let c = 0; c < totalChunks; c += 1) {
       const chunk = leads.slice(c * chunkSize, (c + 1) * chunkSize);
       let attempt = 0;
+      let lastPending = Infinity;
+      let lastDropAt = Date.now();
       for (;;) {
         attempt += 1;
         const { status, data } = await post({ action: 'import-seed', market, leads: chunk, chunk: c + 1, totalChunks, dryRun });
-        if (status === 503 && data && data.retryable !== false && attempt < 40) { console.log(market, 'chunk', c + 1, 'indexing:', JSON.stringify({ code: data.code, pending: data.pending, read: data.recordsReadThisCall, progressSaved: data.progressSaved })); await new Promise((r) => setTimeout(r, 1000)); continue; }
+        if (status === 503 && data && data.retryable !== false) {
+          const pend = Number(data.pending);
+          // Keep retrying while the index is still making progress (pending falls)
+          // or the background builder is running; stop if nothing moves for 3 minutes.
+          if (Number.isFinite(pend) && pend < lastPending) { lastPending = pend; lastDropAt = Date.now(); }
+          const bg = data.background || {};
+          console.log(market, 'chunk', c + 1, 'indexing:', JSON.stringify({ code: data.code, pending: data.pending, read: data.recordsReadThisCall, progressSaved: data.progressSaved, background: bg.started ? 'started' : (bg.running ? 'running' : (bg.reason || null)) }));
+          if (Date.now() - lastDropAt < 180000 && attempt < 200) { await new Promise((r) => setTimeout(r, 3000)); continue; }
+        }
         if (status !== 200 || !data || !data.ok) {
           console.error(market, 'chunk', c + 1, 'FAILED HTTP', status, data && data.error);
           process.exit(1);

@@ -425,6 +425,90 @@ test('18. Unreadable (non-JSON) contact is recorded, progress kept, import stays
   assert.strictEqual(Object.keys(idx.stores['cc-enrollments'].entries).length, 3, 'readable records were indexed and saved');
 });
 
+
+test('21. Realistic scale (18,144 enrollments + 16,697 conversations): background builder finishes index, lock holds, import then succeeds', async () => {
+  const enroll = {};
+  for (let i = 0; i < 18144; i += 1) enroll['e' + i] = { address1: (i + 1) + ' Enroll St', city: 'Indianapolis', state: 'IN', postalCode: '46201' };
+  enroll.e7 = Object.assign({}, enroll.e7, { dnd: true });
+  const conv = { index: { threads: {} } };
+  for (let i = 0; i < 16696; i += 1) conv['1317555' + String(i).padStart(4, '0') + 'x' + i] = { phone: '3175550000', address1: (i + 1) + ' Conv St', city: 'Indianapolis', state: 'IN', messages: [] };
+  const contactsStore = makeMemStore(enroll);
+  const convStore = makeMemStore(conv);
+  const accStore = makeMemStore({});
+  // Build real saved progress, then trim conversations to 2,106 indexed (production at 12:38 PM).
+  const libT = require('../netlify/functions/marcus-list-hunter-lib');
+  await libT.refreshProtectedIndex(accStore, { 'cc-enrollments': contactsStore, 'cc-conversations': convStore }, { persist: true });
+  const idx = accStore.data.get('marcus-protected-index');
+  const ce = idx.stores['cc-conversations'].entries;
+  Object.keys(ce).slice(2106).forEach((k) => { delete ce[k]; });
+  idx.complete = false;
+  accStore.data.set('marcus-protected-index', idx);
+  let reads = 0;
+  for (const st of [contactsStore, convStore]) { const g = st.get.bind(st); st.get = async (k, o) => { reads += 1; return g(k, o); }; }
+  const bg = require('../netlify/functions/marcus-protected-index-background');
+  const r = await bg.buildProtectedIndex({}, { accStore, contactsStore, convStore, budgetMs: 120000 });
+  assert.strictEqual(r.complete, true, 'background build completes');
+  assert.ok(reads < 14700, 'already-saved progress reused, re-read only the rest: ' + reads);
+  const saved = accStore.data.get('marcus-protected-index');
+  assert.strictEqual(saved.complete, true);
+  assert.strictEqual(Object.keys(saved.stores['cc-conversations'].entries).length, 16696, 'index key skipped, all threads indexed');
+  const lock = accStore.data.get('marcus-protected-index-lock');
+  assert.ok(!lock || !lock.owner, 'lock released');
+  // Lock: a second builder exits while one holds the lock.
+  accStore.data.set('marcus-protected-index-lock', { owner: 'other', startedAt: Date.now(), heartbeatAt: Date.now() });
+  const r2 = await bg.buildProtectedIndex({}, { accStore, contactsStore, convStore, budgetMs: 5000 });
+  assert.strictEqual(r2.skipped, 'locked');
+  accStore.data.set('marcus-protected-index-lock', { owner: null });
+  // Background endpoint refuses without the tick secret.
+  const unauth = await bg.handler({ headers: {} });
+  assert.strictEqual(unauth.statusCode, 401);
+  // Import dry run now succeeds and respects protection.
+  const leads = [{ address: '8 Enroll St', city: 'Indianapolis', state: 'IN', zip: '46201' }, { address: '999 Fresh Ave', city: 'Indianapolis', state: 'IN', zip: '46201' }];
+  const res = await api.handleRequest({ httpMethod: 'POST', headers: {}, body: JSON.stringify({ action: 'import-seed', market: 'indianapolis', leads, dryRun: true }) },
+    { accStore, contactsStore, convStore, requireFull: () => ({ ok: true }) });
+  assert.strictEqual(res.statusCode, 200, res.body);
+  const b = JSON.parse(res.body);
+  assert.strictEqual(b.skippedProtected.total, 1);
+  assert.strictEqual(b.created, 1);
+  assert.ok(!accStore.data.has('market:indianapolis'), 'dry run wrote no leads');
+});
+
+test('22. Incomplete index triggers background builder once; while it runs import-seed does not write the index', async () => {
+  const contacts = {};
+  for (let i = 0; i < 50; i += 1) contacts['c' + i] = { address1: (i + 1) + ' Trig St', city: 'Indianapolis', state: 'IN', postalCode: '46201' };
+  const contactsStore = makeMemStore(contacts);
+  const accStore = makeMemStore({});
+  const calls = [];
+  const fetchFn = async (url, o) => { calls.push({ url, secret: o.headers['x-cc-tick-secret'] }); return { status: 202 }; };
+  const env = { CC_TICK_SECRET: 'tick-test-not-real' };
+  const call = () => api.handleRequest({ httpMethod: 'POST', headers: {}, body: JSON.stringify({ action: 'import-seed', market: 'indianapolis', leads: [], dryRun: true }) },
+    { accStore, contactsStore, convStore: makeMemStore({}), requireFull: () => ({ ok: true }), env, fetchFn });
+  const realNow = Date.now;
+  let skew = 0;
+  const g = contactsStore.get.bind(contactsStore);
+  contactsStore.get = async (k, o) => { skew += 3000; return g(k, o); };
+  Date.now = () => realNow() + skew;
+  let res;
+  try { res = await call(); } finally { Date.now = realNow; }
+  assert.strictEqual(res.statusCode, 503);
+  const b = JSON.parse(res.body);
+  assert.strictEqual(b.background.started, true);
+  assert.strictEqual(calls.length, 1);
+  assert.ok(/marcus-protected-index-background$/.test(calls[0].url));
+  assert.strictEqual(calls[0].secret, 'tick-test-not-real');
+  assert.ok(/background builder/.test(b.nextStep));
+  // Simulate builder holding the lock: import-seed must not rewrite the index.
+  accStore.data.set('marcus-protected-index-lock', { owner: 'bg', startedAt: realNow(), heartbeatAt: realNow() });
+  const before = JSON.stringify(accStore.data.get('marcus-protected-index'));
+  const writesBefore = accStore.writes;
+  const res2 = await call();
+  assert.strictEqual(res2.statusCode, 503);
+  assert.strictEqual(JSON.parse(res2.body).background.running, true);
+  assert.strictEqual(JSON.stringify(accStore.data.get('marcus-protected-index')), before);
+  assert.strictEqual(accStore.writes, writesBefore);
+  assert.strictEqual(calls.length, 1, 'no second trigger while running');
+});
+
 (async () => { calls += 1; return { ok: true, status: 200, async json() { return { ok: true }; } }; });
   const e = await client.syncExisting([]);
   assert.strictEqual(e.skipped, true);
