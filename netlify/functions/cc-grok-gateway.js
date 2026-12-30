@@ -5,6 +5,8 @@ const lib=require('./cc-grok-gateway-lib.js');
 const hits=new Map();
 function rateOk(id,now){const w=hits.get(id)||[];const recent=w.filter(t=>now-t<60000);recent.push(now);hits.set(id,recent);return recent.length<=60;}
 exports.handler=async(event)=>{
+ const {connectLambda}=require('@netlify/blobs');
+ connectLambda(event);
  const now=Date.now();
  const auth=lib.authGrok(event.headers&&(event.headers.authorization||event.headers.Authorization),process.env);
  if(!auth.ok)return{statusCode:401,body:JSON.stringify({error:auth.error})};
