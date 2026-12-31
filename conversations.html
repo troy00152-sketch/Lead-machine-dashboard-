@@ -4776,8 +4776,13 @@ async function panelApplyLegal(out, sj, runPhone){
        current pricing explicitly (blank/stale inputs on a thin or
        listed run must not blank a headline). No pricing yet = plain
        save, inputs are blank either way. */
-    await savePanelFields(null, {}); /* legal save never rewrites pricing */
-    if(state.panelComps === out) renderContactPanel();
+    /* Dec 31 live Plainfield run 2 blank: the comps display awaited this
+       contact save. Fill the fields now; save in the background (bounded,
+       errors ignored) and repaint when it lands. Display never waits. */
+    var _legalSave = Promise.resolve().then(function(){ return savePanelFields(null, {}); }).catch(function(){});
+    Promise.race([_legalSave, new Promise(function (res) { setTimeout(res, 8000); })]).then(function () {
+      if(state.panelComps === out) renderContactPanel();
+    }).catch(function(){});
     return true;
   }catch(e){ return false; }
 }
@@ -4786,6 +4791,45 @@ async function panelApplyLegal(out, sj, runPhone){
    rendered but contact ARV/MAO/LAO + Sam range stayed blank — second
    read never stamps was written for alongside-verified, not fallback-
    only. Fallback-only (no verified numbers, not listed) stamps. */
+/* Dec 31 Conversations copy: "withheld" only when CCCompsDisplay.decide()
+   actually withholds the ARV. Screen values on screen = say so. */
+var PANEL_SCREEN_NOTE = 'Screen values \u2014 not approved (not stamped). Stored ARV/MAO/LAO cleared.';
+var PANEL_SCREEN_MAO_NOTE = 'Screen ARV \u2014 not approved (not stamped); MAO/LAO withheld. Stored ARV/MAO/LAO cleared.';
+function panelUnapprovedMessage(out, d){
+  var hold = PANEL_UNAPPROVED_HOLD + ' NOT stamped. Stored ARV/MAO/LAO cleared.';
+  try{
+    if (typeof CCCompsDisplay === 'undefined' || !CCCompsDisplay || !d) return hold;
+    var li = (out && out.geminiListing) || d.listing || null;
+    var dec = CCCompsDisplay.decide(d, { listing: li });
+    if (!dec || !dec.showArv) return hold;
+    if (dec.checking) return 'Checking listing\u2026';
+    return dec.withholdMao ? PANEL_SCREEN_MAO_NOTE : PANEL_SCREEN_NOTE;
+  }catch(e){ return hold; }
+}
+/* Same-house cached Screen (never approved) for repaint while a rerun is in flight. */
+function panelCachedScreenFor(addr){
+  try{
+    if(!addr) return null;
+    var c = (typeof panelGeminiCacheGet === 'function') ? panelGeminiCacheGet(addr, 30000) : null;
+    var d = c && c.d ? c.d : null;
+    if(!d && typeof localStorage !== 'undefined'){
+      var slug = String(addr).toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      var keys = ['ccScreenCacheV2:p0-15:' + slug, 'ccScreenCacheV1:' + slug];
+      for (var i = 0; i < keys.length && !d; i++) {
+        var raw = localStorage.getItem(keys[i]); if(!raw) continue;
+        var sc = JSON.parse(raw);
+        if (sc && sc.d && +sc.d.arv > 0 && Date.now() - (sc.ts || 0) < 24*60*60*1000
+            && (!sc.rev || sc.rev === 'p0-23')) d = sc.d;
+      }
+    }
+    if(!d || !(+d.arv > 0) || d.quarantineHold) return null;
+    var sa = d.subject && d.subject.address;
+    if (sa && typeof panelAddrSameHouse === 'function' && !panelAddrSameHouse(sa, addr)
+        && panelStreetKey(sa) !== panelStreetKey(addr)) return null;
+    if (typeof CCCompsDisplay !== 'undefined' && CCCompsDisplay && !CCCompsDisplay.decide(d).showArv) return null;
+    return Object.assign({}, d, { valuationApproved: false, serverApproved: false, underwritingApproved: false, stampable: false, panelStatus: 'REVIEW \u2014 NOT APPROVED' });
+  }catch(e){ return null; }
+}
 async function panelStampGeminiFallback(out, d, runPhone){
   try{
     if(!out || !d || d.status !== 'ok') return;
@@ -4803,7 +4847,23 @@ async function panelStampGeminiFallback(out, d, runPhone){
     if(state.panelComps !== out) return;
     if(out.gemini && out.gemini !== d) return; /* cached placeholder superseded by fresh result */
     if(typeof panelCompsStale === 'function' && panelCompsStale(out, panelCompsAddress(resolvedThreadContact()))) return;
-    if(!d.arv){ if(d.insufficientReason){ out.message=d.insufficientReason; renderContactPanel(); } return; }
+    if(!d.arv){
+      /* Dec 31: a fresh read with no ARV never blanks a same-house cached
+         Screen; otherwise show the exact reason (never a silent blank). */
+      var _keep = out._priorScreen || panelCachedScreenFor(out.address);
+      if (_keep && +_keep.arv > 0 && !(typeof CCCompsDisplay !== 'undefined' && CCCompsDisplay && CCCompsDisplay.identityMissing(d))) {
+        out.gemini = _keep; out._geminiFromCache = true;
+        out.arv = Math.round(+_keep.arv);
+        var _km = panelCompsMath(out.arv, out.repairs); out.mao = _km.mao; out.lao = _km.lao;
+        if(out.status === 'thin' || out.status === 'norecord' || out.status === 'error' || !out.status) out.status = 'ok';
+        out.message = panelUnapprovedMessage(out, _keep) + ' (fresh read returned no ARV' + (d.insufficientReason ? ': ' + d.insufficientReason : '') + ' \u2014 showing cached Screen)';
+        renderContactPanel();
+        return;
+      }
+      out.message = d.insufficientReason || (out.message && out.status !== 'busy' ? out.message : '') || 'INSUFFICIENT \u2014 the comp read returned no ARV for this address; no numbers until evidence exists. Tap Run comps to retry.';
+      renderContactPanel();
+      return;
+    }
     /* CANONICAL (Dec 18 round2): server arv/MAO/LAO replace the
        surface-local best-3 average on screen every run — Run Comps
        must read the same numbers as Comps/Quick Offer/PI/Check-a-
@@ -4832,10 +4892,10 @@ async function panelStampGeminiFallback(out, d, runPhone){
       var _verdict = out.status === 'listed' ? 'LISTED'
         : (d && (d.valuationVerdict || d.verdict)) || 'SCREEN';
       panelClearStaleTrio(out.address);
-      out.message = PANEL_UNAPPROVED_HOLD + ' NOT stamped. Stored ARV/MAO/LAO cleared.';
+      out.message = panelUnapprovedMessage(out, d);
       renderContactPanel();
-      await savePanelFields(null, { _clear: true, _verdict: String(_verdict) });
-      if (state.panelComps === out) renderContactPanel();
+      /* Stored-trio clear is a background write; never holds the display. */
+      Promise.resolve().then(function(){ return savePanelFields(null, { _clear: true, _verdict: String(_verdict) }); }).catch(function(){});
       return;
     }
     /* Canonical stampable read stamps even if the provisional average
@@ -5001,19 +5061,27 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
        another house's panel — token + phone + street guard. */
     if (!geminiCurrent()) return;
     out._geminiRefreshing = false;
+    if ((!d || d.status !== 'ok') && !(cachedGemini && out._geminiFromCache) && out._priorScreen && +out._priorScreen.arv > 0) {
+      cachedGemini = { d: out._priorScreen };
+      out._geminiFromCache = true;
+      out.gemini = out._priorScreen;
+    }
     if ((!d || d.status !== 'ok') && cachedGemini && out._geminiFromCache) {
       renderContactPanel();
       return panelStampGeminiFallback(out, out.gemini, runPhone);
     }
     if (d && d.status === 'ok') {
       out._geminiFromCache = false;
-      if (out.message === PANEL_UNAPPROVED_HOLD + ' NOT stamped. Stored ARV/MAO/LAO cleared.') out.message = '';
+      if (out.message === PANEL_UNAPPROVED_HOLD + ' NOT stamped. Stored ARV/MAO/LAO cleared.' || out.message === PANEL_SCREEN_NOTE || out.message === PANEL_SCREEN_MAO_NOTE) out.message = '';
     }
     out.gemini = d || { status: 'error', error: 'unavailable right now — the numbers above still stand.' };
     renderContactPanel();
     return panelStampGeminiFallback(out, out.gemini, runPhone);
   }).catch(function (e) {
     if (!geminiCurrent()) return;
+    if (!(out._geminiRefreshing && cachedGemini && out._geminiFromCache) && out._priorScreen && +out._priorScreen.arv > 0 && !(out.gemini && out.gemini.status === 'ok' && +out.gemini.arv > 0)) {
+      cachedGemini = { d: out._priorScreen }; out._geminiFromCache = true; out.gemini = out._priorScreen; out._geminiRefreshing = true;
+    }
     if (out._geminiRefreshing && cachedGemini && out._geminiFromCache) {
       out._geminiRefreshing = false;
       renderContactPanel();
@@ -5038,8 +5106,15 @@ function panelCompsResultHtml(g) {
   if (!g || !g.status) {
     return '<div class="panel-comps-note">Runs comparable sales for the property address above — best 3 sales — ARV/MAO/LAO only on server approval + listing check — a sale is verified only where the comp audit trail says so.</div>';
   }
-  if (g.status === 'busy') {
-    return '<div class="panel-comps-note">Loading comparable sales…</div>';
+  if (g.status === 'busy' || (g.busy && !g.status)) {
+    var _pb = '';
+    try {
+      if (g._priorScreen && +g._priorScreen.arv > 0) {
+        _pb = panelScreenTrioHtml({ address: g.address, geminiListing: g._priorListing || g._priorScreen.listing || null }, g._priorScreen)
+          + '<div class="panel-comps-note">Refreshing — cached Screen above (NOT APPROVED) stays until the fresh read lands.</div>';
+      }
+    } catch (e) { _pb = ''; }
+    return '<div class="panel-comps-note">Loading comparable sales…</div>' + _pb;
   }
   /* Dec 23 dedupe: panelGeminiHtml renders the ONE listing line;
      listingWarn0 suppressed whenever that leg exists (Taylor Rd x2). */
@@ -5373,6 +5448,18 @@ async function runPanelComps() {
     return true;
   }
   base.busy = true; base.address = addr;
+  /* Dec 31 rerun: keep the same-house Screen from the previous run (or the
+     same-day cache) so the panel is never blank while the fresh read runs. */
+  try {
+    var _prevG = g;
+    if (_prevG && _prevG !== base && _prevG.gemini && _prevG.gemini.status === 'ok' && +_prevG.gemini.arv > 0
+        && !(typeof panelCompsStale === 'function' && panelCompsStale(_prevG, addr))
+        && !(typeof CCCompsDisplay !== 'undefined' && CCCompsDisplay && !CCCompsDisplay.decide(_prevG.gemini).showArv)) {
+      base._priorScreen = Object.assign({}, _prevG.gemini, { valuationApproved: false, serverApproved: false, stampable: false });
+      base._priorListing = _prevG.geminiListing || null;
+    }
+    if (!base._priorScreen) base._priorScreen = panelCachedScreenFor(addr);
+  } catch (e) { base._priorScreen = null; }
   state.panelComps = base; renderContactPanel();
   var d = null; var compSource = ''; var prSubject = null; var prData = null; var realieSubject = null; var realieBedBath = null; var rj = null;
   var providerAnswered = false; var realieAnswered = false; var realieBadInput = null;
@@ -5517,6 +5604,7 @@ async function runPanelComps() {
     if (!current()) return;
     var out = freshPanelComps();
     out.runSeq = mySeq; out.runPhone = runPhone;
+    if (state.panelComps && state.panelComps._priorScreen) { out._priorScreen = state.panelComps._priorScreen; out._priorListing = state.panelComps._priorListing || null; }
     out.address = addr; out.source = compSource; out.repairs = base.repairs; out.priorArv = base.priorArv || null; out.priorArvProvenance = base.priorArvProvenance || null;
     /* Found-house facts line (Dec 8, 2026): when a subject record
        exists, the thin result shows it — owner / beds / baths / sqft /

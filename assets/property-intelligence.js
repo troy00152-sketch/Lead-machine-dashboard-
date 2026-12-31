@@ -1156,6 +1156,37 @@
         if (runId !== piRunSeq) return;
         p = applyCountyLegal(p, cl);
       } catch (e3) { /* honest NOT FOUND stands */ }
+      /* Dec 31 Dayton: cc-county-legal has no Montgomery OH provider, so it
+         marked the gemini-comps county-confirmed legal/APN UNVERIFIED.
+         gemini-comps' confirmed subject evidence wins when present;
+         cc-county-legal stays the fallback only when it is absent. */
+      try {
+        var _gs = gdRawSaved && gdRawSaved.status === 'ok' ? gdRawSaved.subject : null;
+        if (_gs && !_gs.legalAmbiguous && !gdRawSaved.legalAmbiguous && !(cl && cl.ambiguous)) {
+          var _gLegal = String(_gs.legal || '').trim();
+          var _gApn = String(_gs.apn || '').trim();
+          var _gFound = /^FOUND/i.test(String(_gs.legalStatus || '')) && _gLegal && !/^not found$/i.test(_gLegal);
+          if (_gFound || (_gApn && !/^not found$/i.test(_gApn) && !(cl && cl.found))) {
+            if (_gFound) {
+              p.legalDescription = _gLegal;
+              p.legalStatus = _gs.legalStatus;
+              p.legalCountyVerified = true;
+              p.legalAmbiguous = false;
+            }
+            if (_gApn && !/^not found$/i.test(_gApn)) p.apn = _gApn;
+            if (_gs.county && !p.county) p.county = _gs.county;
+            if (_gs.owner && !p.owner1) p.owner1 = _gs.owner;
+          }
+        }
+      } catch (eG) {}
+      /* Approval: re-read the fresh gemini-comps approval for this run after the
+         listing leg (cached copies approve only when the server revalidated). */
+      try {
+        if (gdRawSaved && gdRawSaved.status === 'ok' && !piValuationApproved(addr, gdRawSaved.arv)) {
+          var _li2 = listingSaved || gdRawSaved.listing || null;
+          piSetApproved(addr, gdRawSaved, false, _li2);
+        }
+      } catch (eA) {}
       var saved = store() ? loadEdit(store(), addr) : null;
       var repairs = saved && saved.repairs != null ? saved.repairs
                   : (q('piRepairs').value === '' ? 30000 : +q('piRepairs').value);
@@ -1217,8 +1248,8 @@
             ? '<p>No exact sold anchor shown \u2014 underwriting below is the labeled close-match / headline read (see Confidence + Source), NOT withheld. Active listings, non-exact and distressed sales never substituted.</p>'
             : '<p>No exact sold anchor even at widest search \u2014 ARV withheld, manual review. Active listings, non-exact and distressed sales never substituted.</p>'))) +
         droppedHtml +
-        '<h3>Underwriting</h3><div id="piMath"></div><p><small>Confidence: ' + esc(ev.confidence) + ' — ' +
-        esc(piScrubValuationText(ev.confidenceText, addr)) +
+        '<h3>Underwriting</h3><div id="piMath"></div><p><small>Confidence: ' + (piValuationApproved(addr, gdRawSaved && gdRawSaved.arv) ? 'APPROVED — server-approved valuation, listing checked' : esc(ev.confidence) + ' — ' +
+        esc(piScrubValuationText(ev.confidenceText, addr))) +
         (supersededEdit && piValuationApproved(addr) ? '; fresh analysis superseded saved edited ARV $' + supersededEdit.toLocaleString() : '') +
         '<br>Source: ' + esc(piScrubValuationText(ev.source, addr)) + '</small></p>' +
         '<h3>Listing Check</h3><p>' + esc(listingSaved ? (listingSaved.listed ? ('LISTED — PASS · $'+Number(listingSaved.price||0).toLocaleString()+(listingSaved.mls?' · MLS#'+listingSaved.mls:'')+(listingSaved.source?' · '+listingSaved.source:'')) : (listingSaved.label || 'No exact-address listing found')) : 'Listing not checked — hand-check before offering') + '</p>' +
