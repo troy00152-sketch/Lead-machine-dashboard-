@@ -118,16 +118,16 @@ test('p0-20: Analyze Property has its own Comp AI panel (#piCompAiBox), never hi
   assert.match(piJs, /id="piCompAiBox"/);
   assert.match(piJs, /compsFetchError/);
   assert.match(piJs, /Comps request timed out or failed/);
-  assert.equal(T.TOTAL_BUDGET_MS, 24000); /* restored grounding budget; bound retries only */
+  assert.equal(T.TOTAL_BUDGET_MS, 19000); /* Netlify-safe budget */
   assert.match(geminiSrc, /const COMP_AI_RETRY_MAX_FIRST_MS = 7000;/);
   assert.ok(indexHtml.includes('28000).then(r => (r && r.ok)'));
-  assert.match(indexHtml, /window\.CC_BUILD_STAMP = '2026-12-30\.p0-20-live-fix';/);
+  assert.match(indexHtml, /window\.CC_BUILD_STAMP = '2026-12-31\.p0-23-comps-det';/);
 });
 
 test('p0-20: LIVE REPRO — ZIP-less no-comma addresses succeed with identical ARV/MAO/LAO & Comp AI PASS across all 3 cities', { timeout: 90000 }, async () => {
   const cities = [
     { name: 'Birmingham (ZIP-less)', addr: '1309 1st Ct W, Birmingham AL', expectArv: 74323, expectMao: 31026, expectLao: 21718 },
-    { name: 'Greenville (ZIP-less)', addr: '2110 E 3rd St, Greenville NC', expectArv: 175183, expectMao: 116146, expectLao: 81302 },
+    { name: 'Greenville (ZIP-less)', addr: '2110 E 3rd St, Greenville NC', expectArv: 135000, expectMao: 84000, expectLao: 58800 },
     { name: 'Dayton (ZIP-less)', addr: '1329 Lamar St, Dayton OH', expectArv: 140900, expectMao: 88720, expectLao: 62104 },
   ];
   for (const c of cities) {

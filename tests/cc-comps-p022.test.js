@@ -44,17 +44,47 @@ test('p0-22: Birmingham thin read stays unapproved on fresh and cached repeat', 
   }
 });
 
-test('p0-22: Greenville 2110 E 3rd St is ambiguous, never Parcel B', async () => {
+test('p0-22/p0-23: Greenville 2110 E 3rd St is ambiguous, never Parcel B, and deterministic across runs', async () => {
   const ev = await ce.evidenceFor({ street: '2110 E 3rd St', city: 'Greenville', state: 'NC', zip: '27858', address: '2110 E 3rd St, Greenville, NC 27858' }, null, null, { bypassCache: true });
   const f = ev && ev.subjectFacts;
   assert.ok(f, 'subject facts');
   assert.equal(f.legalAmbiguous, true);
   assert.equal(f.apn, null);
   assert.ok(Array.isArray(f.legalCandidates) && f.legalCandidates.length === 2);
-  const d = JSON.parse((await gc.handler({ httpMethod: 'POST', headers: { cookie }, body: JSON.stringify({ address: '2110 E 3rd St, Greenville, NC 27858', repairs: 30000 }) })).body);
-  assert.ok(d.subject.legalAmbiguous === true || /^AMBIGUOUS/i.test(String(d.subject.legalStatus || '')), 'ambiguous');
-  assert.ok(!d.subject.apn, 'no single APN');
-  assert.equal(d.arv, 175183);
+  const body = JSON.stringify({ address: '2110 E 3rd St, Greenville, NC 27858', repairs: 30000 });
+  const d1 = JSON.parse((await gc.handler({ httpMethod: 'POST', headers: { cookie }, body })).body);
+  const d2 = JSON.parse((await gc.handler({ httpMethod: 'POST', headers: { cookie }, body })).body);
+  assert.equal(d1.subject.legalAmbiguous, true, 'legalAmbiguous propagated on subject');
+  assert.ok(!d1.subject.apn, 'no single APN');
+  assert.ok(d1.arv > 0, 'positive deterministic ARV');
+  assert.equal(d1.arv, d2.arv, 'deterministic ARV across runs');
+  assert.equal(d1.mao, d2.mao, 'deterministic MAO across runs');
+  assert.equal(d1.lao, d2.lao, 'deterministic LAO across runs');
+});
+
+test('p0-23: Taylor Rd 1310 is ambiguous in both county evidence and gemini-comps, never single APN .001', async () => {
+  const ev = await ce.evidenceFor({ street: '1310 Taylor Rd', city: 'Chocowinity', state: 'NC', zip: '27817', address: '1310 Taylor Rd, Chocowinity, NC 27817' }, null, null, { bypassCache: true });
+  const f = ev && ev.subjectFacts;
+  assert.ok(f, 'subject facts');
+  assert.equal(f.legalAmbiguous, true);
+  assert.equal(f.apn, null);
+  assert.ok(Array.isArray(f.legalCandidates) && f.legalCandidates.length >= 2);
+  const d = JSON.parse((await gc.handler({ httpMethod: 'POST', headers: { cookie }, body: JSON.stringify({ address: '1310 Taylor Rd, Chocowinity, NC 27817', repairs: 30000 }) })).body);
+  assert.equal(d.subject.legalAmbiguous, true);
+  assert.equal(d.subject.apn, null);
+  assert.equal(d.valuationApproved, false);
+});
+
+test('p0-23: Stage 3 fallback is never valuationApproved', () => {
+  const v = gc._test.valuationApprovedFor;
+  const base = {
+    status: 'ok', cached: false, arv: 140900, mao: 88720, lao: 62104,
+    stampable: true, headlineProvenance: 'exact3', exact3EvidenceComplete: true,
+    anchorCount: 3, isLot: false, repairs: 30000,
+    subject: { address: '1329 Lamar St, Dayton, OH 45404' },
+    deterministicRefactor: { stage: 3, confidence: 'low' }
+  };
+  assert.equal(v(base), false, 'stage 3 must never approve');
 });
 
 test('p0-22: source guards for client fixes kept from review', () => {

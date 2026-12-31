@@ -101,11 +101,11 @@ test('p0-19: Comp AI flags 2025 new-build comps for 1930 subject (Birmingham $11
 });
 
 test('p0-19: unified server cache validator rejects old epoch, county-appraised reconciliation, and poisoned screen-fallback entries', async () => {
-  assert.match(geminiSrc, /const CACHE_EPOCH = 'p0-20';/, 'CACHE_EPOCH must be bumped to p0-19');
+  assert.match(geminiSrc, /const CACHE_EPOCH = 'p0-23';/, 'CACHE_EPOCH must be bumped to p0-23');
   assert.match(geminiSrc, /function serverCacheEntryValid\(/, 'unified serverCacheEntryValid must exist');
   assert.ok(geminiSrc.includes('serverCacheEntryValid'), 'serverCacheEntryValid wired in gemini-comps.js');
-  // Client localStorage caches stamped with p0-19 and validated with CompAI
-  assert.match(indexHtml, /const COMP_SCREEN_CACHE_REV = 'p0-20';/);
+  // Client localStorage caches stamped with p0-23 and validated with CompAI
+  assert.match(indexHtml, /const COMP_SCREEN_CACHE_REV = 'p0-23';/);
   assert.match(indexHtml, /c\.rev!==COMP_SCREEN_CACHE_REV/);
 
   // Runtime test: plant poisoned pre-p0-19 AND p0-19 freeze/screen-fallback entries for Birmingham
@@ -142,11 +142,11 @@ test('p0-19: unified server cache validator rejects old epoch, county-appraised 
 });
 
 test('p0-19: Dayton side panel count & badge fix + Comp AI visibly rendered on Quick Offer', () => {
-  assert.match(indexHtml, /const _selectedCount = _isCompAiBlocked \? \(\(d\.best3 \|\| \[\]\)\.length\) : \(\(_auditSel != null && _auditSel > 0\) \? _auditSel/);
+  assert.match(indexHtml, /const _selectedCount = _isCompAiBlocked \? \(\(_dPanel\.best3 \|\| \[\]\)\.length\) : \(\(_auditSel != null && _auditSel > 0\) \? _auditSel/);
   assert.match(indexHtml, /const isPicked = compPicks\.indexOf\(r\.address\) >= 0 \|\| r\.starred === true \|\| r\.kind === 'best';/);
   const matches = indexHtml.match(/compAiPanelHtml\(\)/g) || [];
   assert.ok(matches.length >= 4, 'compAiPanelHtml() must be rendered across Quick Offer branches + geminiCompsBox, got ' + matches.length);
-  assert.match(indexHtml, /window\.CC_BUILD_STAMP = '2026-12-30\.p0-20-live-fix';/);
+  assert.match(indexHtml, /window\.CC_BUILD_STAMP = '2026-12-31\.p0-23-comps-det';/);
 });
 
 test('p0-19: FULL 3-CITY PARITY — Analyze Property and Quick Offer produce identical ARV, MAO, LAO, and comps within budget', { timeout: 90000 }, async () => {
@@ -164,9 +164,9 @@ test('p0-19: FULL 3-CITY PARITY — Analyze Property and Quick Offer produce ide
       name: 'Greenville',
       qoAddr: '2110 E 3rd St, Greenville, NC 27858',
       apAddr: '2110 E 3rd St, Greenville, NC, 27858',
-      expectArv: 175183,
-      expectMao: 116146,
-      expectLao: 81302,
+      expectArv: 135000,
+      expectMao: 84000,
+      expectLao: 58800,
       maxMs: 15000,
     },
     {

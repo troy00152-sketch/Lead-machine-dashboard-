@@ -1300,7 +1300,7 @@ function normApn(v) {
   return /\d/.test(a) && a.length >= 5 ? a : '';
 }
 const ENGINE_VERSION = 'p0-15';
-const CACHE_EPOCH = 'p0-22'; /* p0-22: orphan same-day caches written before the ambiguous-parcel guard (Greenville Parcel B) */ /* p0-19: bumps Blobs cache keys so all pre-p0-19 freezes/screen-fallbacks are dropped cleanly */ /* Dec28: orphan pre-78c1da1 p0-13 freeze/cache/pool (Birmingham Dec25 $171,403 Redfin freeze) */ /* Dec24: orphan freeze/cache/headline/pool/legal written by unbounded-legal build */ /* r13 underwriting hardening: orphan pre-r13 freeze/cache/headline */ /* Dec20 P1 sold-only: orphan p0-10 freeze/cache (active/pending/appraised qualified) */ /* Dec20 enrichment: assessor characteristics joined APN-first; orphan p0-7 freeze/cache */ /* Dec20 root-cause qualification gate: orphan p0-6 freeze/cache (2224 vacant/new-build/5bd selected set) */ /* r7 live-fix: orphan pre-county freeze/cache/headline keys (2224 verified0 live) */ /* Dec18 round2: canonical result every surface; p0-3 same-day poison (Hillside $156,479 / 2224 $204,688 / PI $190k surface-local reads) orphaned */ /* Dec17 Garrie: canonical identity no surface facts, NC TRIM/Brook Haven */ /* Dec17 fresh: exhausted-credit cache invalidated */ /* P0 canonical identity version */
+const CACHE_EPOCH = 'p0-23'; /* p0-22: orphan same-day caches written before the ambiguous-parcel guard (Greenville Parcel B) */ /* p0-19: bumps Blobs cache keys so all pre-p0-19 freezes/screen-fallbacks are dropped cleanly */ /* Dec28: orphan pre-78c1da1 p0-13 freeze/cache/pool (Birmingham Dec25 $171,403 Redfin freeze) */ /* Dec24: orphan freeze/cache/headline/pool/legal written by unbounded-legal build */ /* r13 underwriting hardening: orphan pre-r13 freeze/cache/headline */ /* Dec20 P1 sold-only: orphan p0-10 freeze/cache (active/pending/appraised qualified) */ /* Dec20 enrichment: assessor characteristics joined APN-first; orphan p0-7 freeze/cache */ /* Dec20 root-cause qualification gate: orphan p0-6 freeze/cache (2224 vacant/new-build/5bd selected set) */ /* r7 live-fix: orphan pre-county freeze/cache/headline keys (2224 verified0 live) */ /* Dec18 round2: canonical result every surface; p0-3 same-day poison (Hillside $156,479 / 2224 $204,688 / PI $190k surface-local reads) orphaned */ /* Dec17 Garrie: canonical identity no surface facts, NC TRIM/Brook Haven */ /* Dec17 fresh: exhausted-credit cache invalidated */ /* P0 canonical identity version */
 const COUNTY_BY_CITY = { 'birmingham-al':'jefferson','jacksonville-fl':'duval','indianapolis-in':'marion',
   'kinston-nc':'lenoir','pantego-nc':'beaufort','greenville-nc':'pitt','washington-nc':'beaufort','chocowinity-nc':'beaufort','bath-nc':'beaufort','belhaven-nc':'beaufort','waterbury-ct':'new-haven','aurora-nc':'beaufort','plantation-fl':'broward',
   'cleveland-oh':'cuyahoga','kansas-city-mo':'jackson','middletown-ct':'middlesex','fort-lauderdale-fl':'broward','ft-lauderdale-fl':'broward',
@@ -1482,6 +1482,10 @@ function serverCacheEntryValid(v, subject, isFreeze) {
   if (!v || !cachedSubjectMatches(v.subject, subject)) return false;
   if (isFreeze ? !freezePayloadValid(v) : !cachePayloadValid(v)) return false;
   if (v.countyEvidence && v.countyEvidence.enrichmentPartial) return false;
+  /* p0-23 (Allister dec31 port): a cached payload flagged ambiguous but carrying one
+     guessed APN/legal is poison — recompute, never serve. */
+  if (v.subject && v.subject.legalAmbiguous && (v.subject.apn || (v.subject.legal && !/^(NOT FOUND|AMBIGUOUS)/i.test(String(v.subject.legal))))) return false;
+  if (v.subject && v.subject.apn && v.countyEvidence && v.countyEvidence.subjectFacts && v.countyEvidence.subjectFacts.legalAmbiguous) return false;
   const _basis = String(v.basis || '') + ' ' + (v.best3 || []).map(a => String((a && (a.why || a.reason)) || '')).join(' ');
   if (/county-appraised reconciliation|reconciled toward county appraised/i.test(_basis)) return false;
   if (compAi && compAi.validate(v, subject).verdict === 'flag') return false;
@@ -1590,6 +1594,13 @@ function screenFallbackBlocked(p) {
 }
 function screenFallbackRecord(payload) {
   if (!payload || !(+payload.arv > 0) || payload.insufficientReason) return null;
+  /* p0-23 (Allister dec31 port): partial-enrichment / ambiguous-parcel reads never
+     become the Screen fallback — the record drops countyEvidence, so the partial
+     flag would be lost and a flip-prone read restored later. */
+  if (payload.countyEvidence && payload.countyEvidence.enrichmentPartial) return null;
+  if (payload.evidencePartial) return null;
+  if (payload.subject && payload.subject.legalAmbiguous) return null;
+  if (payload.countyEvidence && payload.countyEvidence.subjectFacts && payload.countyEvidence.subjectFacts.legalAmbiguous) return null;
   if (screenFallbackBlocked(payload)) return null;
   const subj = payload.subject || {};
   const apn = normApn(subj.apn || payload.apn);
@@ -2948,6 +2959,9 @@ function valuationApprovedFor(p) {
     : (Array.isArray(p.best3) ? p.best3.length : 0));
   if (!(anchorCount >= 3)) return false;
   for (const f of VALUATION_SCREEN_FLAGS) if (p[f]) return false;
+  if (p.deterministicRefactor && Number(p.deterministicRefactor.stage) === 3) return false; /* p0-23: Stage 3 / 365d fallback is never Approved */
+  if (p.countyEvidence && p.countyEvidence.enrichmentPartial) return false; /* p0-23: partial enrichment is REVIEW only, never Approved */
+  if (p.subject && p.subject.legalAmbiguous) return false; /* p0-23: ambiguous parcels are never Approved */
   if (typeof p.isLot !== 'boolean') return false;
   if (p.repairs == null || !Number.isFinite(Number(p.repairs)) || Number(p.repairs) < 0) return false;
   if (p.isLot && Number(p.repairs) !== 0) return false;
@@ -2999,18 +3013,27 @@ function deterministicCompsInner(subject, sales, priorArv) {
      far sales used to anchor. Exact verified only, deterministic
      order (closest, newest, price, address) — same pool, same ARV
      every run, every surface. */
-  const seenAddr = new Set();
-  const fed = (sales || []).filter(r => {
-    if (!r || !(r.amount > 0) || !r.address) return false;
-    if (streetKey(r.address) === streetKey(subject.address)) return false;
-    if (typeof exactAddressMatch === 'function' && exactAddressMatch(r.address, subject.address)) return false;
-    const k = String(r.address).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
-      .split(/\s+/).filter(t => !/^\d{5}$/.test(t))
-      .map(t => ({ west: 'w', east: 'e', north: 'n', south: 's', street: 'st', avenue: 'ave', road: 'rd', drive: 'dr' }[t] || t)).join(' ');
-    if (seenAddr.has(k)) return false;
-    seenAddr.add(k);
-    return true;
-  }).map(r => {
+  /* p0-23 pool canonicalization (Allister dec31 port): best-copy dedupe per house
+     (_copyScore + stableRowKey tie-break), then a total order before pricing, so
+     upstream fetch order can never change which copy or which order is priced. */
+  const _dupKey = (r) => String(r.address).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+    .split(/\s+/).filter(t => !/^\d{5}$/.test(t))
+    .map(t => ({ west: 'w', east: 'e', north: 'n', south: 's', street: 'st', avenue: 'ave', road: 'rd', drive: 'dr' }[t] || t)).join(' ');
+  const _copyScore = (x) => ['date','beds','baths','sqft','distance','sourceUrl'].filter(f => x[f] != null && x[f] !== '').length +
+    2 * ['soldStatus','source','sourceRef'].filter(f => x[f] != null && x[f] !== '').length;
+  const _byHouse = new Map();
+  for (const r of (sales || [])) {
+    if (!r || !(r.amount > 0) || !r.address) continue;
+    if (streetKey(r.address) === streetKey(subject.address)) continue;
+    if (typeof exactAddressMatch === 'function' && exactAddressMatch(r.address, subject.address)) continue;
+    const k = _dupKey(r);
+    const prev = _byHouse.get(k);
+    if (!prev || _copyScore(r) > _copyScore(prev) ||
+        (_copyScore(r) === _copyScore(prev) && stableRowKey(r) < stableRowKey(prev))) _byHouse.set(k, r);
+  }
+  const fed = [..._byHouse.values()]
+    .sort((a, b) => stableRowKey(a).localeCompare(stableRowKey(b)) || anchorTie(a, b))
+    .map(r => {
     let out = (r.adjustedAmount != null &&
       !(r.adjustedAmount >= 0.5 * r.amount && r.adjustedAmount <= 1.5 * r.amount))
       ? Object.assign({}, r, { adjustedAmount: null }) : r;
@@ -3563,18 +3586,25 @@ async function lockCachedPayload(event, subject, payload, opts, room) {
       if (_clShared === undefined) _clShared = await subjectCountyLegal(subject.address, event).catch(() => null);
       return _clShared; }; /* Dec24: one bounded legal call, never two sequential */
     const sj = out.subject || {};
-    if (!sj.legal || /^not found$/i.test(String(sj.legal)) || !sj.apn) { /* Dec24 APN gains run2: fill missing APN too, identical twice */
-      const cl = await _legalOnce(); /* round10 was undefined legalPromise */
-    /* Round10 fetch subject specs/appraised BEFORE pool pricing. */
-    if (cl) { if (subject.beds == null && cl.beds > 0) subject.beds = cl.beds;
-      if (subject.baths == null && cl.baths > 0) subject.baths = cl.baths;
-      if (!(subject.sqft > 0) && cl.sqft > 0) subject.sqft = cl.sqft;
-      if (!(subject.appraisedValue > 0) && cl.appraisedValue > 0) subject.appraisedValue = cl.appraisedValue; }
-      if (cl && (cl.legal || cl.apn)) {
+    if (!sj.legalAmbiguous && (!sj.legal || /^not found$/i.test(String(sj.legal)) || !sj.apn)) { /* Dec24 APN gains run2 + p0-23: ambiguous never backfills a single APN */
+      const cl = await _legalOnce();
+      if (cl && cl.ambiguous) {
         out = Object.assign({}, out, { subject: Object.assign({}, sj, {
-          legal: (sj.legal && !/^not found$/i.test(String(sj.legal))) ? sj.legal : (cl.legal || sj.legal || 'NOT FOUND'),
-          apn: sj.apn || cl.apn || null, county: cl.county || sj.county || null,
-          owner: cl.owner || sj.owner || null, legalStatus: sj.legalStatus || cl.status }) });
+          legal: 'NOT FOUND', apn: null, owner: null, legalAmbiguous: true,
+          legalCandidates: Array.isArray(cl.candidates) ? cl.candidates : (sj.legalCandidates || null),
+          legalStatus: cl.status || ('AMBIGUOUS — ' + ((cl.candidates && cl.candidates.length) || 2) + ' county parcels match this address (specify unit/owner)') }) });
+      } else {
+        if (cl) { if (subject.beds == null && cl.beds > 0) subject.beds = cl.beds;
+          if (subject.baths == null && cl.baths > 0) subject.baths = cl.baths;
+          if (!(subject.sqft > 0) && cl.sqft > 0) subject.sqft = cl.sqft;
+          if (!(subject.appraisedValue > 0) && cl.appraisedValue > 0) subject.appraisedValue = cl.appraisedValue; }
+        if (cl && (cl.legal || cl.apn) && !(Number(cl.ambiguous) > 1 || (Array.isArray(cl.candidates) && cl.candidates.length > 1)) &&
+          !(out.countyEvidence && out.countyEvidence.subjectFacts && out.countyEvidence.subjectFacts.legalAmbiguous)) {
+          out = Object.assign({}, out, { subject: Object.assign({}, sj, {
+            legal: (sj.legal && !/^not found$/i.test(String(sj.legal))) ? sj.legal : (cl.legal || sj.legal || 'NOT FOUND'),
+            apn: sj.apn || cl.apn || null, county: cl.county || sj.county || null,
+            owner: cl.owner || sj.owner || null, legalStatus: sj.legalStatus || cl.status }) });
+        }
       }
     }
   } catch (e) {}
@@ -3748,10 +3778,10 @@ exports.handler = async (event) => {
       const cs = geminiCreditState(r.attempts);
       try { console.log('listing-check failed', JSON.stringify({ address: subject && subject.address, geminiKeyPresent: !!apiKey, geminiCreditState: cs, attempts: r.attempts, diag: diagLine(r.attempts, []) })); } catch (e) {}
       return json(200, corsHeaders, { status: 'error', mode: 'listing', geminiCreditState: cs,
-        listing: { status: 'not-checked', listed: false,
+        listing: { status: 'not-checked', listed: false, verifiedClear: false,
           label: (cs === 'exhausted'
-            ? 'Listing not checked — Gemini credits depleted; hand-check before offering'
-            : 'Listing not checked — hand-check before offering')
+            ? 'No listing found — not verified clear (Gemini credits depleted)'
+            : 'No listing found — not verified clear')
             + (() => { const ga = (r.attempts || []).filter(a => /grok/i.test(a.model || ''));
                 const ge = ga.length && (ga[ga.length - 1].error || (ga[ga.length - 1].httpStatus ? 'HTTP ' + ga[ga.length - 1].httpStatus : ''));
                 return ge ? ' (Grok: ' + ge + (ge === 'HTTP 402' ? ' — xAI prepaid credits depleted / spending limit; top-up needed' : '') + ')' : ''; })() },
@@ -3792,7 +3822,7 @@ exports.handler = async (event) => {
        24s); default/large budgets keep Dec 23/24 21s grace. */
     const evidenceCapMs = 21000; /* Dec26 daily: main-surface 18.5s cap blanked Birmingham/Taylor main cards while Conversations (21s) showed Screen trio — one cap every surface, inside 24s client kill */
     const rawEvidencePromise = (countyEvidence && process.env.CC_COUNTY_EVIDENCE_OFF !== '1')
-      ? countyEvidence.evidenceFor({ address: subject.address, city: subject.city || '', state: subject.state || '', zip: subject.zip || '', county: subject.county || '' }, null, event, { deadlineMs: 16000, bypassCache: !!(compAi && compAi.isFreshRun()) }).catch(() => null)
+      ? countyEvidence.evidenceFor({ address: subject.address, city: subject.city || '', state: subject.state || '', zip: subject.zip || '', county: subject.county || '' }, null, event, { deadlineMs: 18000, bypassCache: !!(compAi && compAi.isFreshRun()) }).catch(() => null)
       : Promise.resolve(null);
     const evidencePromise = Promise.race([rawEvidencePromise,
       new Promise(r => setTimeout(() => r(EVIDENCE_TIMEOUT), 17000))]);
@@ -3994,7 +4024,16 @@ exports.handler = async (event) => {
     const _evHasLegal = !!(countyEv && countyEv.subjectFacts && countyEv.subjectFacts.apn && countyEv.subjectFacts.legal);
     const cl = await Promise.race([legalPromise, new Promise(r => setTimeout(() => r(null),
       _evHasLegal ? 150 : Math.max(0, Math.min(6000, evidenceStart + 22500 - Date.now()))))]);
-    if (cl && cl.apn && !subject.apn) subject.apn = normApn(cl.apn) || null; /* APN alias keys written below */
+    /* p0-23 (Allister dec31 port): county-legal ambiguity is sticky — never fill one APN over an ambiguous record. */
+    if (cl && (Number(cl.ambiguous) > 1 || (Array.isArray(cl.candidates) && cl.candidates.length > 1))) {
+      subject.legalAmbiguous = true;
+      subject.legalCandidates = subject.legalCandidates || cl.candidates || null;
+      subject.legalStatus = subject.legalStatus || cl.status ||
+        ('AMBIGUOUS — ' + (Number(cl.ambiguous) || cl.candidates.length) + ' county parcels match this address (specify unit/owner)');
+      subject.apn = null;
+    }
+    if (cl && cl.apn && !subject.apn && !subject.legalAmbiguous &&
+        !(countyEv && countyEv.subjectFacts && countyEv.subjectFacts.legalAmbiguous)) subject.apn = normApn(cl.apn) || null; /* APN alias keys written below */
     /* ROUND8 OWNED FALLBACK — Gemini credits exhausted / feed capped
        must NEVER blank a found house (fresh Ya Chen + Pauline
        withheld live). Order: same-ZIP market pool anchors ->
@@ -4051,7 +4090,7 @@ exports.handler = async (event) => {
     }
     /* Round11: widened close-match read adjusts to subject on FIRST
        run too — else pool-headline invalidation makes repeat differ. */
-    if (det.closeMatchThin && /widened/i.test(det.basis || '') && det.best3 && det.best3.length && !det.poolAdjusted) {
+    if (det.closeMatchThin && /widened/i.test(det.basis || '') && det.best3 && det.best3.length && !det.poolAdjusted && !(countyEv && countyEv.enrichmentPartial)) {
       det = adjustPoolRead(subject, det, (cl && cl.appraisedValue) || subject.appraisedValue, cl);
       det.poolDerived = true; det.closeMatchThin = true; det.thin = true; det.doNotStamp = true;
     }
@@ -4128,17 +4167,26 @@ exports.handler = async (event) => {
            county evidence already carries APN/legal/owner/appraised
            — payload ignored it, APN/legal blank live. Evidence facts
            fill when legal leg misses; never invented. */
-        legal: (cl && cl.found && cl.legal) ? cl.legal
-          : ((countyEv && countyEv.subjectFacts && countyEv.subjectFacts.legal) || 'NOT FOUND'),
-        apn: (cl && cl.apn) || (countyEv && countyEv.subjectFacts && countyEv.subjectFacts.apn) || subject.apn || null,
+        legalAmbiguous: !!((cl && cl.ambiguous) || subject.legalAmbiguous || (countyEv && countyEv.subjectFacts && countyEv.subjectFacts.legalAmbiguous)),
+        legalCandidates: ((cl && cl.ambiguous && Array.isArray(cl.candidates) && cl.candidates.length) ? cl.candidates
+          : ((subject.legalAmbiguous && Array.isArray(subject.legalCandidates) && subject.legalCandidates.length) ? subject.legalCandidates
+            : ((countyEv && countyEv.subjectFacts && countyEv.subjectFacts.legalAmbiguous && Array.isArray(countyEv.subjectFacts.legalCandidates)) ? countyEv.subjectFacts.legalCandidates : null))),
+        legal: ((cl && cl.ambiguous) || subject.legalAmbiguous || (countyEv && countyEv.subjectFacts && countyEv.subjectFacts.legalAmbiguous)) ? 'NOT FOUND'
+          : ((cl && cl.found && cl.legal) ? cl.legal
+            : ((countyEv && countyEv.subjectFacts && countyEv.subjectFacts.legal) || 'NOT FOUND')),
+        apn: ((cl && cl.ambiguous) || subject.legalAmbiguous || (countyEv && countyEv.subjectFacts && countyEv.subjectFacts.legalAmbiguous)) ? null
+          : ((cl && cl.apn) || (countyEv && countyEv.subjectFacts && countyEv.subjectFacts.apn) || subject.apn || null),
         county: (cl && cl.county) || (countyEv && countyEv.county) || subject.county || null,
-        owner: (cl && cl.owner) || (countyEv && countyEv.subjectFacts && countyEv.subjectFacts.owner) || null,
-        legalStatus: (cl && cl.found && cl.status) ? cl.status
-          : ((countyEv && countyEv.subjectFacts && (countyEv.subjectFacts.legal || countyEv.subjectFacts.apn))
-            ? 'FOUND — ' + (countyEv.source || 'county assessor') + ' parcel ' + (countyEv.subjectFacts.apn || '') + '; verify vs recorded deed/title before contract (GIS is not title proof)'
-            : ((cl && cl.status && /no free county GIS provider wired/i.test(String(cl.status)) && countyEv && /subject parcel not found in /i.test(String(countyEv.status || '')))
-              ? 'NOT FOUND in ' + (countyEv.source || 'county GIS') + ' — identity unverified; never invented; pull county assessor/recorder before contract'
-              : ((cl && cl.status) || 'NOT FOUND — never invented; pull county assessor/recorder before contract'))),
+        owner: ((cl && cl.ambiguous) || subject.legalAmbiguous || (countyEv && countyEv.subjectFacts && countyEv.subjectFacts.legalAmbiguous)) ? null
+          : ((cl && cl.owner) || (countyEv && countyEv.subjectFacts && countyEv.subjectFacts.owner) || null),
+        legalStatus: ((cl && cl.ambiguous) || subject.legalAmbiguous || (countyEv && countyEv.subjectFacts && countyEv.subjectFacts.legalAmbiguous))
+          ? ((cl && cl.ambiguous && cl.status) || subject.legalStatus || (countyEv && countyEv.subjectFacts && countyEv.subjectFacts.legalStatus) || 'AMBIGUOUS — 2 county parcels match this address (specify unit/owner)')
+          : ((cl && cl.found && cl.status) ? cl.status
+            : ((countyEv && countyEv.subjectFacts && (countyEv.subjectFacts.legal || countyEv.subjectFacts.apn))
+              ? 'FOUND — ' + (countyEv.source || 'county assessor') + ' parcel ' + (countyEv.subjectFacts.apn || '') + '; verify vs recorded deed/title before contract (GIS is not title proof)'
+              : ((cl && cl.status && /no free county GIS provider wired/i.test(String(cl.status)) && countyEv && /subject parcel not found in /i.test(String(countyEv.status || '')))
+                ? 'NOT FOUND in ' + (countyEv.source || 'county GIS') + ' — identity unverified; never invented; pull county assessor/recorder before contract'
+                : ((cl && cl.status) || 'NOT FOUND — never invented; pull county assessor/recorder before contract')))),
         appraisedValue: (cl && cl.appraisedValue) || subject.appraisedValue || null },
       isLot, repairs: repairsEff, excluded: [], distressedRead: '', unsafe: '', read: det.headlineHeld ? 'Headline lock: established ARV stands; fresh set shown as screen-only context, nothing stamped.' : det.closeMatchThin ? 'Close-match thin: ' + det.anchorCount + ' selected anchor(s), LOW — numbers to work off, hand-check before offering.' : det.thin ? ((opts.rejectedPriorArv && Math.round(num(det.arv)) !== Math.round(num(opts.rejectedPriorArv))) ? 'Thin: fewer than 3 exact selected anchors — screen read only, prior ARV not used.' : 'Thin: fewer than 3 exact selected anchors — prior ARV stands.') : 'Selected anchors, weighted p40 ARV of adjusted anchors (sale verification per audit trail).',
       listing: { status: 'checking', listed: false, label: 'Checking listing…' },
@@ -4157,6 +4205,29 @@ exports.handler = async (event) => {
         verified: false,
         label: 'UNVERIFIED REFERENCE — historical headline retained for record; not a verified ARV, SCREEN/REVIEW until qualified comps prove it' };
       payload.verify = (payload.verify || []).concat([payload.headlineReference.label + '.']);
+    }
+    /* p0-23: ambiguous parcels are never Approved; when candidate parcels have DIFFERENT owners (e.g. Taylor Rd), withhold MAO/LAO while keeping SCREEN ARV. */
+    if (payload.subject && payload.subject.legalAmbiguous) {
+      payload.valuationApproved = false;
+      payload.stampable = false;
+      payload.doNotStamp = true;
+      payload.panelStatus = 'REVIEW — NOT APPROVED';
+      const _cands = Array.isArray(payload.subject.legalCandidates) ? payload.subject.legalCandidates : [];
+      const _owners = new Set(_cands.map(c => String((c && c.owner) || '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim()).filter(Boolean));
+      if (_owners.size > 1) {
+        payload.mao = null;
+        payload.lao = null;
+        payload.spread = null;
+        payload.maoWithheldReason = 'Ambiguous parcels (different owners) — MAO/LAO withheld until parcel/owner is confirmed';
+        payload.verify = (payload.verify || []).concat([payload.maoWithheldReason + '.']);
+      }
+    }
+    if (countyEv && countyEv.enrichmentPartial) {
+      payload.valuationApproved = false;
+      payload.stampable = false;
+      payload.doNotStamp = true;
+      payload.panelStatus = 'REVIEW — NOT APPROVED';
+      payload.verify = (payload.verify || []).concat(['Partial county enrichment (all-or-nothing un-enriched fallback) — SCREEN/REVIEW only, not cached or approved.']);
     }
     /* Dec 23: zero-evidence houses must state the EXACT reason,
        never a generic disconnected/busy line (Taylor Rd). */

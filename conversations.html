@@ -4141,9 +4141,15 @@ function panelScreenDealNoteHtml() {
     var lao = d.lao != null ? d.lao : d.screenLao;
     if (!(arv > 0) || d.quarantineHold || !(panelScreenEvidenceShape(d, arv) || (typeof panelSeedScreen==='function' && panelSeedScreen(g, d, arv)))) return '';
     var li = g.geminiListing || d.listing;
-    if (li && (li.listed === true || li.pass === true)) return '';
     var m = function (n) { return '$' + Number(n).toLocaleString(); };
-    return '<div data-screen-deal-note="1" style="color:#ffcc66;font-weight:800;font-size:13px;margin:6px 0">Screen (NOT APPROVED, not saved): ARV ' + m(arv) + ' · MAO ' + m(mao) + ' · LAO ' + m(lao) + ' — fields above stay blank until approved + listing checked.</div>';
+    if (li && (li.listed === true || li.pass === true)) {
+      return '<div data-screen-deal-note="1" class="panel-comps-warn" style="font-weight:800;margin:6px 0">⛔ LISTED — PASS (listed-first)' + (li.price ? ' · ' + m(li.price) : '') + (li.mls ? ' · MLS#' + esc(li.mls) : '') + (li.listDate ? ' · listed ' + esc(li.listDate) : '') + (li.dom != null ? ' · ' + esc(li.dom) + ' DOM' : '') + '</div>';
+    }
+    var _liLine = (li && li.label) ? (' · ' + esc(li.label)) : ' · No listing found — not verified clear';
+    if (d.maoWithheldReason) {
+      return '<div data-screen-deal-note="1" style="color:#ffcc66;font-weight:800;font-size:13px;margin:6px 0">Screen (NOT APPROVED, not saved): ARV ' + m(arv) + ' · MAO/LAO withheld' + _liLine + '</div>';
+    }
+    return '<div data-screen-deal-note="1" style="color:#ffcc66;font-weight:800;font-size:13px;margin:6px 0">Screen (NOT APPROVED, not saved): ARV ' + m(arv) + ' · MAO ' + m(mao) + ' · LAO ' + m(lao) + _liLine + '</div>';
   } catch (e) { return ''; }
 }
 function panelSeedScreen(g, d, arv){
@@ -4161,7 +4167,7 @@ function panelScreenTrioHtml(g, d) {
     : ((d.historicalHeadline && +d.historicalHeadline.arv) || (d.headlineReference && +d.headlineReference.arv) || 0));
   var _mao = d.mao != null ? d.mao : d.screenMao;
   var _lao = d.lao != null ? d.lao : d.screenLao;
-  if ((_mao == null || _lao == null) && _arv > 0 && typeof panelCompsMath === 'function') {
+  if (!d.maoWithheldReason && (_mao == null || _lao == null) && _arv > 0 && typeof panelCompsMath === 'function') {
     var _m = panelCompsMath(_arv, d.repairs != null ? d.repairs : 30000);
     if (_mao == null) _mao = _m.mao; if (_lao == null) _lao = _m.lao;
   }
@@ -4179,8 +4185,10 @@ function panelScreenTrioHtml(g, d) {
   var money = function (n) { return (n != null && Number(n) > 0) ? '$' + Number(n).toLocaleString() : '—'; };
   return '<div data-screen-trio="1" class="panel-comps-num" style="color:#ffcc66;font-weight:800">Screen ARV (NOT APPROVED) <b>' + money(_arv) + '</b>'
     + ' <span style="font-weight:400">· low confidence · ' + ((d.best3 && d.best3.length) ? d.best3.length + ' anchor(s)' : ((typeof panelSeedScreen==='function' && panelSeedScreen(g, d, _arv)) ? 'seed Screen, evidence unverified' : 'county appraised fallback, 0 anchors')) + ' · not stamped</span></div>'
-    + '<div data-screen-trio="1" class="panel-comps-num">Screen MAO ceiling <b>' + money(_mao) + '</b> · Screen LAO opening <b>' + money(_lao) + '</b>'
-    + ' <span style="color:var(--muted)">· ' + money(d.repairs) + ' repairs · do not quote/copy until approved + listing checked</span></div>';
+    + (d.maoWithheldReason
+      ? '<div data-screen-trio="1" class="panel-comps-num">Screen MAO/LAO <b>withheld</b> <span style="color:var(--muted)">· ' + esc(d.maoWithheldReason) + '</span></div>'
+      : '<div data-screen-trio="1" class="panel-comps-num">Screen MAO ceiling <b>' + money(_mao) + '</b> · Screen LAO opening <b>' + money(_lao) + '</b>'
+        + ' <span style="color:var(--muted)">· ' + money(d.repairs) + ' repairs · do not quote/copy until approved + listing checked</span></div>');
 }
 function panelStreetKey(addr) {
   var street = String(addr || '').split(',')[0].toLowerCase()
@@ -4557,7 +4565,7 @@ function panelGeminiListingHtml(g) {
       + (li.mls ? ' · MLS#' + esc(li.mls) : '') + (li.listDate ? ' · listed ' + esc(li.listDate) : '')
       + (li.dom != null ? ' · ' + esc(li.dom) + ' DOM' : '') + (li.source ? ' · ' + esc(li.source) : '') + '</div>';
   }
-  return '<div class="panel-comps-note">⚠️ ' + esc(li.label || 'Listing not checked — hand-check before offering') + '</div>';
+  return '<div class="panel-comps-note">⚠️ ' + esc(li.label || 'No listing found — not verified clear') + '</div>';
 }
 /* 0033-r2 B3/B2: ONE Screen disclosure in Conversations, same
    rule as the Comps tab — verified-selected is recounted from
@@ -4636,6 +4644,7 @@ function panelGeminiHtml(g) {
   var ownedRead = !d.geminiUsed && !d.model; var html = '<div style="margin-top:10px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px">'
     + '<div style="font-weight:800;font-size:13px">✨ ' + (ownedRead ? 'Owned deterministic read — LOW confidence' : g.geminiFallback ? 'Gemini-found anchors, owned math — LOW confidence (not exact)' : 'Gemini second read, owned math') + ' <span style="color:var(--muted);font-weight:400">· ' + esc(d.modeLabel || d.mode) + ' · ' + esc(d.model || '') + '</span></div>'
     + (((typeof panelScreenDisclosureHtml === 'function')) ? panelScreenDisclosureHtml(g) : '')
+    + (d.maoWithheldReason ? '<div class="panel-comps-warn" style="margin-top:4px;font-weight:700">⚠️ ' + esc(d.maoWithheldReason) + '</div>' : '')
     + (_ok
       ? '<div class="panel-comps-num">' + (ownedRead ? 'Owned ARV' : 'Gemini-anchor ARV') + ' <b>' + money(d.arv) + '</b>'
         + ((d.arvLow && d.arvHigh) ? ' <span style="color:var(--muted)">range ' + money(d.arvLow) + '–' + money(d.arvHigh) + '</span>' : '')
@@ -4649,9 +4658,17 @@ function panelGeminiHtml(g) {
     if (sj.beds != null || sj.baths != null) sjParts.push((sj.beds != null ? sj.beds : '—') + 'bd/' + (sj.baths != null ? sj.baths : '—') + 'ba' + (sj.bathsAssumed ? ' (baths assumed 1)' : ''));
     if (sj.sqft) sjParts.push(Number(sj.sqft).toLocaleString() + ' sqft');
     if (sj.owner) sjParts.push(esc(sj.owner));
-    sjParts.push('APN ' + esc(sj.apn || 'NOT FOUND'));
-    sjParts.push('Legal: ' + esc(sj.legal || 'NOT FOUND'));
-    html += '<div class="panel-comps-note">🏠 ' + sjParts.join(' · ') + (sj.legalStatus ? '<br><span style="font-size:11px">' + esc(sj.legalStatus) + '</span>' : '') + '</div>';
+    if (sj.legalAmbiguous) {
+      var _ac = Array.isArray(sj.legalCandidates) ? sj.legalCandidates : [];
+      sjParts.push('APN: AMBIGUOUS — ' + (_ac.length || 2) + ' county parcels match (specify unit/owner)');
+      sjParts.push('Legal: ' + esc(sj.legalStatus || 'AMBIGUOUS'));
+      var _candHtml = _ac.length ? '<ul style="margin:4px 0 0 18px;padding:0;font-size:11px;color:#ffcc66">' + _ac.map(function (c) { return '<li>' + esc([c.address, c.apn ? 'APN ' + c.apn : '', c.owner, c.legal].filter(Boolean).join(' · ')) + '</li>'; }).join('') + '</ul>' : '';
+      html += '<div class="panel-comps-note">🏠 ' + sjParts.join(' · ') + _candHtml + '</div>';
+    } else {
+      sjParts.push('APN ' + esc(sj.apn || 'NOT FOUND'));
+      sjParts.push('Legal: ' + esc(sj.legal || 'NOT FOUND'));
+      html += '<div class="panel-comps-note">🏠 ' + sjParts.join(' · ') + (sj.legalStatus ? '<br><span style="font-size:11px">' + esc(sj.legalStatus) + '</span>' : '') + '</div>';
+    }
   }
   html += panelGeminiListingHtml(g);
   if (d.basis) html += '<div class="panel-comps-note">Basis: ' + esc(panelScrubValuationText(d.basis, g.address, d.arv)) + ' — ARV is after-repair value; distressed sales shown separately, never blended in.</div>';
@@ -4724,7 +4741,7 @@ function panelGeminiCacheSet(addr, repairs, d, fallback){
    legal found, pLegal/pApn stayed empty). Pure extractor + applier:
    county/Realie legal exact-or-nothing, never NOT FOUND text saved. */
 function panelLegalFromSubject(sj){
-  if(!sj || typeof sj !== 'object') return null;
+  if(!sj || typeof sj !== 'object' || sj.legalAmbiguous) return null;
   var legal = String(sj.legal || sj.legalDescription || '').trim();
   var apn = String(sj.apn || '').trim();
   if(!legal || /^not found$/i.test(legal)) legal = '';
@@ -4863,8 +4880,8 @@ function panelListingFallback(out, serverDiag) {
     return { status: st || 'not-listed', listed: false, source: 'listing feed',
       label: out.listingNote || 'Listing checked — no live listing found.' };
   }
-  return { status: 'not-checked', listed: false,
-    label: serverDiag || 'Listing not checked — hand-check before offering' };
+  return { status: 'not-checked', listed: false, verifiedClear: false,
+    label: serverDiag || 'No listing found — not verified clear' };
 }
 function runPanelGemini(out, subjFacts, runPhone) {
   try { return runPanelGeminiInner(out, subjFacts, runPhone); } catch (e) { /* second read must never break comps */ return Promise.resolve(); }
@@ -5088,6 +5105,34 @@ function panelCompsSection() {
      address edited, refresh swapped the contact) renders as a fresh
      panel — previous house legal/APN/numbers never show here. */
   if (typeof panelCompsStale === 'function' && panelCompsStale(g, addr)) g = freshPanelComps();
+  /* p0-23: before clicking Run comps, hydrate same-day cached result from shared localStorage so Conversations matches main instead of staying blank. */
+  if (addr && !g.busy && (!g.status || (!g.gemini && !g.arv))) {
+    try {
+      var _cachedD = (typeof panelGeminiCacheGet === 'function') ? panelGeminiCacheGet(addr, 30000) : null;
+      if (!_cachedD && typeof localStorage !== 'undefined') {
+        var _sk = 'ccScreenCacheV2:p0-15:' + String(addr).toLowerCase().replace(/[^a-z0-9]+/g, '-');
+        var _sr = localStorage.getItem(_sk);
+        if (_sr) {
+          var _sc = JSON.parse(_sr);
+          if (_sc && _sc.rev === 'p0-23' && _sc.d && +_sc.d.arv > 0 && (Date.now() - (_sc.ts || 0) < 24 * 60 * 60 * 1000)) _cachedD = _sc.d;
+        }
+      }
+      if (_cachedD && +_cachedD.arv > 0) {
+        g = Object.assign(freshPanelComps(), {
+          status: 'done', address: addr, addr: addr,
+          arv: Math.round(+_cachedD.arv),
+          mao: (_cachedD.mao != null && +_cachedD.mao > 0) ? Math.round(+_cachedD.mao) : null,
+          lao: (_cachedD.lao != null && +_cachedD.lao > 0) ? Math.round(+_cachedD.lao) : null,
+          repairs: _cachedD.repairs || 30000,
+          gemini: Object.assign({}, _cachedD, { valuationApproved: false, stampable: false, panelStatus: 'REVIEW — NOT APPROVED' }),
+          listing: _cachedD.listing || { status: 'not-checked', listed: false, verifiedClear: false, label: 'No listing found — not verified clear' },
+          geminiListing: _cachedD.listing || { status: 'not-checked', listed: false, verifiedClear: false, label: 'No listing found — not verified clear' },
+          valuationApproved: false,
+          note: _cachedD.maoWithheldReason || 'Same-day cached Screen read — click Run comps to refresh.'
+        });
+      }
+    } catch (e) {}
+  }
   var busy = g.busy ? ' disabled' : '';
   return '<div class="panel-comps"><h3>🏘️ Comps</h3>' +
     '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +

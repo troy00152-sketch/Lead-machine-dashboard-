@@ -99,8 +99,8 @@ test('p0-18: Dayton (Montgomery County OH) finishes well within budget (<15s) wi
 
 test('p0-18: UI fixes — sidebar build stamp p0-18, no contradictory context-only label, fmtDate no UTC-5 day shift, bounded retry, PI parity, non-disclosure intact', async () => {
   // Sidebar build label
-  assert.match(html, /window.CC_BUILD_STAMP = '2026-12-30.p0-20-live-fix';/);
-  assert.match(html, /id="ccBuildStamp"[^>]*>Build 2026-12-30.p0-20-live-fix</);
+  assert.match(html, /window.CC_BUILD_STAMP = '2026-12-31.p0-23-comps-det';/);
+  assert.match(html, /id="ccBuildStamp"[^>]*>Build 2026-12-31.p0-23-comps-det</);
   assert.doesNotMatch(html, /final-elite-r21-hangup-wrap/);
   // Contradictory context-only label removed from mergeCanonicalAnchorsToMap
   assert.doesNotMatch(html, /canonical anchor — context only, not a selected comp/);

@@ -68,7 +68,7 @@ function etDayOf(ms) {
    Greenville NC' vs street/city/state fields) must hit ONE entry,
    or each form re-fetches flaky GIS and re-rolls the anchor set. */
 const _SUF = { street:'st', avenue:'ave', road:'rd', drive:'dr', lane:'ln', court:'ct', place:'pl', boulevard:'blvd', circle:'cir', trail:'trl', parkway:'pkwy', highway:'hwy', terrace:'ter', west:'w', east:'e', north:'n', south:'s', northwest:'nw', northeast:'ne', southwest:'sw', southeast:'se' };
-const EVIDENCE_CACHE_VERSION = 'ev9-p0-15';
+const EVIDENCE_CACHE_VERSION = 'ev10-p0-23'; /* p0-23: orphan stale/partial caches before deterministic Marion/Jefferson/NC ambiguity fixes */
 function evidenceCacheKey(query) {
   const q = Object.assign({}, query || {});
   if (!q.street && q.address) Object.assign(q, parseAddress(q.address));
@@ -505,23 +505,48 @@ async function ncEvidence(q, fetchFn) {
     const altStreet = String(q.street || '').toUpperCase().replace(/\b(1ST|2ND|3RD|4TH|5TH|6TH|7TH|8TH|9TH|10TH)\b/g, m => ORD_WORD[m]);
     const altName = streetName.toUpperCase().replace(/\b(1ST|2ND|3RD|4TH|5TH|6TH|7TH|8TH|9TH|10TH)\b/g, m => ORD_WORD[m]);
     let [subjSearch, streetSearch] = await Promise.all([
-      ncpts(county, 'SimpleParcelSearch?query=' + encodeURIComponent(q.street) + '&pageIndex=0&pageSize=5', fetchFn),
+      ncpts(county, 'SimpleParcelSearch?query=' + encodeURIComponent(q.street) + '&pageIndex=0&pageSize=10', fetchFn),
       ncpts(county, 'SimpleParcelSearch?query=' + encodeURIComponent(streetName) + '&pageIndex=0&pageSize=100', fetchFn)]);
-    const findHit = (sr) => ((sr && sr.results) || []).find(r =>
-      countyLegal && countyLegal.exactMatch({ address: r.propertyAddress1, city: q.city, zip: q.zip }, ps, Object.assign({}, q, { zip: '' })));
-    let hit = findHit(subjSearch);
-    if (!hit && altStreet !== String(q.street || '').toUpperCase()) {
-      const alt = await ncpts(county, 'SimpleParcelSearch?query=' + encodeURIComponent(altStreet) + '&pageIndex=0&pageSize=5', fetchFn);
-      hit = findHit(alt);
-      if (!hit) { /* house-number + ordinal street name, no directional */
+    if (!subjSearch || !Array.isArray(subjSearch.results)) {
+      await new Promise(res => setTimeout(res, 250));
+      subjSearch = await ncpts(county, 'SimpleParcelSearch?query=' + encodeURIComponent(q.street) + '&pageIndex=0&pageSize=10', fetchFn);
+    }
+    const findHits = (sr) => {
+      const list = ((sr && sr.results) || []).filter(r =>
+        countyLegal && countyLegal.exactMatch({ address: r.propertyAddress1, city: q.city, zip: q.zip }, ps, Object.assign({}, q, { zip: '' })));
+      const dedup = [...new Map(list.map((r, i) => [String(r.formattedPin || r.id || i), r])).values()];
+      dedup.sort((a, b) => String(a.formattedPin || a.id || '').localeCompare(String(b.formattedPin || b.id || '')));
+      return dedup;
+    };
+    let hits = findHits(subjSearch);
+    if (!hits.length && altStreet !== String(q.street || '').toUpperCase()) {
+      const alt = await ncpts(county, 'SimpleParcelSearch?query=' + encodeURIComponent(altStreet) + '&pageIndex=0&pageSize=10', fetchFn);
+      hits = findHits(alt);
+      if (!hits.length) { /* house-number + ordinal street name, no directional */
         const alt2 = await ncpts(county, 'SimpleParcelSearch?query=' + encodeURIComponent(ps.num + ' ' + altName) + '&pageIndex=0&pageSize=10', fetchFn);
-        hit = findHit(alt2);
+        hits = findHits(alt2);
       }
       const altStreetSearch = await ncpts(county, 'SimpleParcelSearch?query=' + encodeURIComponent(altName) + '&pageIndex=0&pageSize=100', fetchFn);
       if (altStreetSearch && (altStreetSearch.results || []).length) streetSearch = altStreetSearch;
     }
+    const hit = hits[0] || null;
     let subjectFacts = null;
-    if (hit) {
+    if (hits.length > 1) {
+      const detail = await ncpts(county, 'getParcelDetails?ParcelId=' + encodeURIComponent(hit.id), fetchFn);
+      const baseFacts = ncDetailFacts(detail, source + ' (ambiguous ' + hits.length + ' parcels)') || {};
+      const candList = hits.map(r => ({
+        address: clean(r.propertyAddress1) || q.street,
+        apn: clean(r.formattedPin) || String(r.id || ''),
+        legal: clean(r.propertyDescription) || null,
+        owner: (Array.isArray(r.owners) && r.owners[0] && clean(r.owners[0].completeName)) || null
+      }));
+      subjectFacts = Object.assign({}, baseFacts, {
+        apn: null, legal: null, owner: null,
+        legalAmbiguous: true,
+        legalCandidates: candList,
+        legalStatus: 'AMBIGUOUS — ' + hits.length + ' county parcels match this address (specify unit/owner)'
+      });
+    } else if (hit) {
       const detail = await ncpts(county, 'getParcelDetails?ParcelId=' + encodeURIComponent(hit.id), fetchFn);
       subjectFacts = ncDetailFacts(detail, source + ' parcel ' + (hit.formattedPin || hit.id));
     }
@@ -707,6 +732,31 @@ function mergePittNcpts(pitt, fb) {
       if (subjectFacts[f] == null) subjectFacts[f] = fb.subjectFacts[f];
     subjectFacts.units = Math.max(num(pitt.subjectFacts.units) || 1, num(fb.subjectFacts.units) || 1);
   }
+  /* p0-23 (Allister dec31 port): ambiguity is sticky across the merge. An ambiguous
+     source leaves apn/legal/owner null on purpose; the gap-fill above used to take
+     them from the other source's single parcel. Either source ambiguous => no
+     single APN/legal/owner, ever. */
+  if (subjectFacts && ((pitt.subjectFacts && pitt.subjectFacts.legalAmbiguous) ||
+      (fb.subjectFacts && fb.subjectFacts.legalAmbiguous))) {
+    const cand = [];
+    const seenCand = new Set();
+    for (const src of [pitt.subjectFacts, fb.subjectFacts]) {
+      for (const c of ((src && src.legalCandidates) || [])) {
+        const k = String((c && (c.apn || c.legal || c.address)) || '');
+        if (k && !seenCand.has(k)) { seenCand.add(k); cand.push(c); }
+      }
+      if (src && src.apn && !seenCand.has(String(src.apn))) {
+        seenCand.add(String(src.apn));
+        cand.push({ address: null, apn: src.apn, legal: src.legal || null, owner: src.owner || null });
+      }
+    }
+    subjectFacts = Object.assign({}, subjectFacts, {
+      legalAmbiguous: true, legalCandidates: cand.length ? cand : (subjectFacts.legalCandidates || null),
+      apn: null, legal: null, owner: null,
+      legalStatus: (/^AMBIGUOUS/i.test(String(subjectFacts.legalStatus || '')) && subjectFacts.legalStatus) ||
+        ('AMBIGUOUS — ' + Math.max(2, cand.length) + ' county parcels match this address (specify unit/owner)'),
+    });
+  }
   if (!subjectFacts) {
     return Object.assign({}, pitt, { adapter: 'pitt-gis+ncpts-merge', subjectFacts: null, anchors: [],
       reason: 'subject parcel not found in Pitt County/NCPTS records for this exact address — identity unverified, no ARV/MAO/LAO' });
@@ -745,6 +795,7 @@ async function pittEvidence(q, fetchFn) {
     parcelNum: clean(a.PARCELNUMBER) });
   let subjFeats = feats.filter(f => countyLegal.exactMatch(parse(f.attributes || {}), ps, Object.assign({}, q, { zip: '' })));
   subjFeats = [...new Map(subjFeats.map((f, i) => [String((f.attributes || {}).PARCELNUMBER || i), f])).values()];
+  subjFeats.sort((a, b) => String((a.attributes || {}).PARCELNUMBER || '').localeCompare(String((b.attributes || {}).PARCELNUMBER || '')));
   const typedUnit = /^\s*\d+\s*[- ]?\s*([A-Z])\s+(?=[A-Z0-9])/i.exec(String(q.street || ''));
   if (subjFeats.length > 1 && typedUnit) {
     const one = subjFeats.filter(f => { const m = /^\s*\d+\s*[- ]?\s*([A-Z])\s+/i.exec(String((f.attributes || {}).PhysicalAddress || '')); return m && m[1].toUpperCase() === typedUnit[1].toUpperCase(); });
@@ -800,7 +851,7 @@ async function pittEvidence(q, fetchFn) {
     /* p0-19: tighter +-0.018/0.015 envelope + simplified geometry cuts Pitt GIS payload 499KB -> 181KB (4x faster on Lambda). */
     const _env = { geometry: [center.lon - 0.018, center.lat - 0.015, center.lon + 0.018, center.lat + 0.015].join(','),
       geometryType: 'esriGeometryEnvelope', inSR: '4326', spatialRel: 'esriSpatialRelIntersects',
-      outFields: fields, returnGeometry: 'true', maxAllowableOffset: '0.001', geometryPrecision: '4', outSR: '4326', resultRecordCount: '1000' };
+      outFields: fields, returnGeometry: 'true', maxAllowableOffset: '0.001', geometryPrecision: '4', outSR: '4326', orderByFields: 'OBJECTID ASC', resultRecordCount: '1000' };
     const _pittPages = async (where, maxPages) => {
       const out = [];
       for (let pg = 0; pg < maxPages; pg++) {
@@ -826,6 +877,7 @@ async function pittEvidence(q, fetchFn) {
         ...parcelLatLng(f.geometry) });
     }
   }
+  anchors.sort(anchorTie);
   return { adapter: 'pitt-gis', county: 'Pitt County, NC', source, subjectFacts, anchors,
     reason: subjectFacts ? null : 'subject parcel not found in Pitt County/NCPTS records for this exact address — identity unverified, Screen never Approved' };
 }
@@ -1856,8 +1908,9 @@ async function inEvidence(q, fetchFn) {
     basePromise = subjLookup.then(async (s) => {
       if (s.subjectFacts && s.subjectFacts.parcel7 && !/vacant/i.test(String(s.subjectFacts.propertyType || ''))) {
         const subj = Object.assign({ address: q.street + (q.city ? ', ' + q.city : '') + ', IN ' + (q.zip || '') }, s.subjectFacts);
-        const enriched = (await marionPrcEnrich([subj], q, fetchFn))[0];
-        if (enriched) s.subjectFacts = enriched;
+        const arr = await marionPrcEnrich([subj], q, fetchFn, null, Date.now() + 4500);
+        if (arr && arr._paoPartial) s._subjectPrcPartial = true;
+        else if (arr && arr[0]) s.subjectFacts = arr[0];
       }
       return s;
     }).catch(() => null);
@@ -2076,10 +2129,8 @@ async function alEvidence(q, fetchFn) {
     const m = String(anchors[i].sourceRef || '').match(/instrument\s+(\S+)/i);
     if (m && (_instrCnt.get(m[1]) || 0) >= 2) anchors.splice(i, 1);
   }
-  if (anchors.length > 48) {
-    anchors.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || ((a.distance == null ? 99 : a.distance) - (b.distance == null ? 99 : b.distance)));
-    anchors.length = 48;
-  }
+  anchors.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || ((a.distance == null ? 99 : a.distance) - (b.distance == null ? 99 : b.distance)) || anchorTie(a, b));
+  if (anchors.length > 48) anchors.length = 48;
   if (base && base.subjectFacts && alCenterForSubject) Object.assign(base.subjectFacts, parcelLatLngOf(alCenterForSubject));
   return { adapter: 'al-jefferson-capture', county: base ? base.county : null,
     source: 'Jefferson County AL GIS + CAPture deed records', subjectFacts: base ? base.subjectFacts : null, anchors,
@@ -2277,22 +2328,33 @@ async function duvalPaoEnrich(records, fetchFn, subjectFacts) {
 async function jeffersonCaptureEnrich(records, fetchFn, subjectFacts) {
   const out = records.slice();
   const idx = prioritizeEnrichCandidates(out.map((r, i) => [r, i]).filter(([r]) => r.apn), 48, null, subjectFacts); /* include same-street sales appended after the nearest envelope sales */
-  await Promise.all(idx.map(async ([r, j]) => {
-    const body = { method: 'POST', headers: { 'Content-Type': 'application/json', 'Referring-Page': 'https://eringcapture.jccal.org/propsearch' },
-        body: JSON.stringify({ tenantUrl: 'https://eringcapture.jccal.org', expressUrl: 'https://jeffersonexpress.capturecama.com', reserved: '', parcelno: r.apn, recordyear: 2026 }) };
-    let d = await fetchJson('https://jeffersonexpress.capturecama.com/GetBldgDetail', body, fetchFn, 8000);
-    if (!Array.isArray(d) || !d[0]) d = await fetchJson('https://jeffersonexpress.capturecama.com/GetBldgDetail', body, fetchFn, 8000);
-    const b = Array.isArray(d) ? d[0] : null;
-    if (!b) return;
-    const parcel = { apn: r.apn, address: r.address,
-      beds: num(b.NumBedrooms) > 0 ? num(b.NumBedrooms) : null,
-      baths: num(b.NumBaths) > 0 ? num(b.NumBaths) : null,
-      sqft: num(b.LivingArea) >= 100 ? num(b.LivingArea) : null, /* living, not HC/adj/total */
-      yearBuilt: num(b.YrBuilt) >= 1600 ? num(b.YrBuilt) : null,
-      propertyType: clean(b.BldgTypeDesc), buildings: 1,
-      units: num(b.NumApts) > 0 ? num(b.NumApts) : null };
-    out[j] = enrich.enrichRecord(r, parcel, 'Jefferson County AL CAPture CAMA building record', 'apn');
-  }));
+  let missed = 0;
+  /* p0-23: batch 8 at a time so CAPture does not throttle 48 concurrent POSTs and drop yearBuilt on 2025 new-builds (Birmingham $177K vs $74,323). */
+  for (let off = 0; off < idx.length; off += 8) {
+    await Promise.all(idx.slice(off, off + 8).map(async ([r, j]) => {
+      const body = { method: 'POST', headers: { 'Content-Type': 'application/json', 'Referring-Page': 'https://eringcapture.jccal.org/propsearch' },
+          body: JSON.stringify({ tenantUrl: 'https://eringcapture.jccal.org', expressUrl: 'https://jeffersonexpress.capturecama.com', reserved: '', parcelno: r.apn, recordyear: 2026 }) };
+      let d = await fetchJson('https://jeffersonexpress.capturecama.com/GetBldgDetail', body, fetchFn, 8000);
+      if (!Array.isArray(d)) d = await fetchJson('https://jeffersonexpress.capturecama.com/GetBldgDetail', body, fetchFn, 8000);
+      if (!Array.isArray(d)) { missed++; return; }
+      const b = d[0] || null;
+      if (!b) return;
+      const parcel = { apn: r.apn, address: r.address,
+        beds: num(b.NumBedrooms) > 0 ? num(b.NumBedrooms) : null,
+        baths: num(b.NumBaths) > 0 ? num(b.NumBaths) : null,
+        sqft: num(b.LivingArea) >= 100 ? num(b.LivingArea) : null, /* living, not HC/adj/total */
+        yearBuilt: num(b.YrBuilt) >= 1600 ? num(b.YrBuilt) : null,
+        propertyType: clean(b.BldgTypeDesc), buildings: 1,
+        units: num(b.NumApts) > 0 ? num(b.NumApts) : null };
+      out[j] = enrich.enrichRecord(r, parcel, 'Jefferson County AL CAPture CAMA building record', 'apn');
+    }));
+  }
+  if (missed > 0) {
+    /* p0-23 all-or-nothing rule: if ANY CAPture fetch fails after retries, return the exact un-enriched records slice so partial runs are deterministic, never cached, and never approved. */
+    const unenriched = records.slice();
+    unenriched._paoPartial = true;
+    return unenriched;
+  }
   return out;
 }
 /* Marion PRC PDF by 7-digit parcel (Service.svc): beds, full/half
@@ -2328,11 +2390,11 @@ async function fetchMarionPrc(parcel7, fetchFn, maxTries, deadlineAt) {
   const url = 'https://maps.indy.gov/AssessorPropertyCards.Reports.Service/Service.svc/PropertyCard/' + parcel7;
   const tries = maxTries || 2;
   for (let i = 1; i <= tries; i++) {
-    if (deadlineAt && deadlineAt - Date.now() < 1600) return null;
-    const rem = deadlineAt ? Math.min(4500, deadlineAt - Date.now() - 700) : 5000;
+    if (deadlineAt && deadlineAt - Date.now() < 600) return null;
+    const rem = deadlineAt ? Math.max(1000, Math.min(2500, deadlineAt - Date.now() - 250)) : 2500;
     const buf = await fetchBuffer(url, fetchFn, rem);
     if (buf && buf.length > 1000) return buf;
-    if (i < tries) await new Promise(res => setTimeout(res, 150 * i));
+    if (i < tries) await new Promise(res => setTimeout(res, 120 * i));
   }
   return null;
 }
@@ -2340,8 +2402,9 @@ async function marionPrcEnrich(records, q, fetchFn, subjectFacts, deadlineAt, pr
   const out = records.slice();
   if (out.length === 1 && out[0] && out[0].parcel7 && !/vacant/i.test(String(out[0].propertyType || ''))) {
     const r = out[0];
-    const buf = await fetchMarionPrc(r.parcel7, fetchFn, 4);
+    const buf = await fetchMarionPrc(r.parcel7, fetchFn, 4, deadlineAt);
     const prc = buf ? parseMarionPrc(buf, r.apn, r.parcel7) : null;
+    if (!prc) out._paoPartial = true;
     if (prc) {
       const parcel = Object.assign({}, r, prc);
       let rec = enrich.enrichRecord(r, parcel, 'Marion County IN assessor PRC (CAMA) + GIS parcel', 'apn');
@@ -2354,7 +2417,8 @@ async function marionPrcEnrich(records, q, fetchFn, subjectFacts, deadlineAt, pr
     const d = String(apn || '').replace(/[^0-9]/g, '');
     return d.length === 18 ? d.replace(/^(\d{2})(\d{2})(\d{2})(\d{3})(\d{3})(\d{3})(\d{3})$/, '$1-$2-$3-$4-$5.$6-$7') : null;
   };
-  const candPairs = prioritizeEnrichCandidates(out.map((r, j) => [r, j]).filter(([r]) => !/vacant/i.test(String(r.propertyType || ''))), 4, null, subjectFacts);
+  const candPairs = prioritizeEnrichCandidates(out.map((r, j) => [r, j]).filter(([r]) => !/vacant/i.test(String(r.propertyType || ''))), 4, null, subjectFacts)
+    .sort((a, b) => String(b[0].date || '').localeCompare(String(a[0].date || '')) || ((a[0].amount || 0) - (b[0].amount || 0)) || String(a[0].apn || '').localeCompare(String(b[0].apn || '')) || String(a[0].address || '').localeCompare(String(b[0].address || '')));
   const parcels = Array.isArray(preParcels) ? preParcels.slice() : [];
   const haveApns = new Set(parcels.map(p => String(p.apn || '').replace(/[^0-9]/g, '')).filter(Boolean));
   const missingStateParcels = [...new Set(candPairs
@@ -2368,9 +2432,10 @@ async function marionPrcEnrich(records, q, fetchFn, subjectFacts, deadlineAt, pr
           outFields: GIS_MARKETS.marion.outFields, returnGeometry: 'false', resultRecordCount: '50' }, fetchFn, 4500, 2000).catch(() => [])
     : Promise.resolve([]);
   const preDoneIdx = new Set();
+  let marionPartial = false;
   if (missingStateParcels.length && parcels.length) {
     for (const [r, j] of candPairs) {
-      if (deadlineAt && deadlineAt - Date.now() < 1600) break;
+      if (deadlineAt && deadlineAt - Date.now() < 600) { marionPartial = true; break; }
       const m = enrich.matchParcel(r, parcels, { state: 'IN', county: 'Marion', city: q.city, zip: q.zip });
       if (!m.parcel || !m.parcel.parcel7 || /vacant/i.test(String(m.parcel.propertyType || r.propertyType || ''))) continue;
       preDoneIdx.add(j);
@@ -2382,6 +2447,7 @@ async function marionPrcEnrich(records, q, fetchFn, subjectFacts, deadlineAt, pr
         if (prc._bathConflict) rec.enrichmentConflicts = (rec.enrichmentConflicts || []).concat([{ field: 'baths', note: prc._bathConflict }]);
         out[j] = rec;
       } else {
+        marionPartial = true;
         out[j] = enrich.enrichRecord(r, m.parcel, 'Marion County IN GIS assessor parcel', m.method);
       }
     }
@@ -2407,14 +2473,21 @@ async function marionPrcEnrich(records, q, fetchFn, subjectFacts, deadlineAt, pr
      PropertyCard bursts; sequential (1 at a time) succeeds reliably (~1.2s/call). */
   const isSingle = jobs.length === 1;
   for (let i = 0; i < jobs.length; i += 1) {
-    if (deadlineAt && deadlineAt - Date.now() < 1600) break;
+    if (deadlineAt && deadlineAt - Date.now() < 600) { marionPartial = true; break; }
     const [r, j, m] = jobs[i];
-    const buf = await fetchMarionPrc(m.parcel.parcel7, fetchFn, isSingle ? 4 : 3, deadlineAt);
+    const buf = await fetchMarionPrc(m.parcel.parcel7, fetchFn, isSingle ? 2 : 2, deadlineAt);
     const prc = buf ? parseMarionPrc(buf, r.apn, m.parcel.parcel7) : null;
+    if (!prc) marionPartial = true;
     const parcel = Object.assign({}, m.parcel, prc || {});
     let rec = enrich.enrichRecord(r, parcel, 'Marion County IN assessor PRC (CAMA) + GIS parcel', m.method);
     if (prc && prc._bathConflict) rec.enrichmentConflicts = (rec.enrichmentConflicts || []).concat([{ field: 'baths', note: prc._bathConflict }]);
     out[j] = rec;
+  }
+  if (marionPartial) {
+    /* p0-23 all-or-nothing rule: if ANY comp PRC fetch fails after bounded retries, return the exact un-enriched records slice so every partial cold run produces the identical deterministic result, never cached and never approved. */
+    const unenriched = records.slice();
+    unenriched._paoPartial = true;
+    return unenriched;
   }
   return out;
 }
@@ -2548,7 +2621,7 @@ async function enrichEvidence(r, q, fetchFn, deadlineAt) {
       anchors = anchors.map(a => (a.enrichment || /Broward County Property Appraiser/.test(String(a.source || '')))
         ? a : stampSameRecord([a], a.source)[0]);
     }
-    else if (r.adapter === 'in-dlgf-sdf') anchors = await marionPrcEnrich(anchors, q, fetchFn, sf, deadlineAt, r._envParcels);
+    else if (r.adapter === 'in-dlgf-sdf') anchors = await marionPrcEnrich(anchors, q, fetchFn, sf, Math.min(deadlineAt - 4000, Date.now() + 5500), r._envParcels);
     else if (r.adapter === 'al-jefferson-capture') anchors = await jeffersonCaptureEnrich(stampSameRecord(anchors, r.source), fetchFn, r.subjectFacts);
     else if (r.adapter === 'pitt-gis' || r.adapter === 'pitt-gis+ncpts-merge') anchors = await pittEnrich(anchors, fetchFn, r.subjectFacts);
     else if (anchors.length) anchors = stampSameRecord(anchors, r.source);
@@ -2571,9 +2644,9 @@ async function enrichEvidence(r, q, fetchFn, deadlineAt) {
     } else if (subjectFacts && r.adapter === 'in-dlgf-sdf') {
       if (!(subjectFacts.beds > 0 && subjectFacts.sqft > 0)) {
         const subj = Object.assign({ address: q.street + (q.city ? ', ' + q.city : '') + ', IN ' + (q.zip || '') }, subjectFacts);
-        subjectFacts = (await marionPrcEnrich([subj], q, fetchFn))[0];
-        if (!(subjectFacts && subjectFacts.beds > 0 && subjectFacts.sqft > 0))
-          subjectFacts = (await marionPrcEnrich([subj], q, fetchFn))[0];
+        const arr1 = await marionPrcEnrich([subj], q, fetchFn, null, deadlineAt);
+        subjectFacts = arr1[0];
+        if (arr1 && arr1._paoPartial) partial = true;
       }
     } else if (subjectFacts && r.adapter === 'al-jefferson-capture') {
       const subj = Object.assign({ address: q.street + (q.city ? ', ' + q.city : '') + ', AL ' + (q.zip || '') }, subjectFacts);
@@ -2594,9 +2667,21 @@ async function enrichEvidence(r, q, fetchFn, deadlineAt) {
      PAO/PRC does not serialize a second hung enrichment. Await
      subject first, then anchors. Anchor priority uses the core
      subject facts already in hand, same as the parallel original. */
-  const anchorPromise = runAnchorBranch(r.subjectFacts);
-  const subjectFacts = await bounded(subjectBranch, r.subjectFacts || null);
-  const anchors0 = await bounded(anchorPromise, r.anchors || []);
+  let subjectFacts, anchors0;
+  if (r.adapter === 'in-dlgf-sdf') {
+    /* p0-23: maps.indy.gov returns HTTP 400 on concurrent PRC requests — finish subject PRC before starting anchor PRC. */
+    subjectFacts = await bounded(subjectBranch, r.subjectFacts || null);
+    if (r._subjectPrcPartial && !(subjectFacts && subjectFacts.beds > 0 && subjectFacts.sqft > 0)) partial = true;
+    anchors0 = await bounded(runAnchorBranch(subjectFacts || r.subjectFacts), r.anchors || []);
+    if (partial) {
+      /* All-or-nothing: if subject OR any comp PRC failed, use the exact un-enriched anchor set so every partial run is 100% identical. */
+      anchors0 = (r.anchors || []).slice();
+    }
+  } else {
+    const anchorPromise = runAnchorBranch(r.subjectFacts);
+    subjectFacts = await bounded(subjectBranch, r.subjectFacts || null);
+    anchors0 = await bounded(anchorPromise, r.anchors || []);
+  }
   const anchors = await bounded(fillExactDistances(anchors0, subjectFacts, q, fetchFn), anchors0);
   return Object.assign({}, r, { anchors, subjectFacts, enrichmentPartial: partial || undefined });
 }
@@ -3090,7 +3175,7 @@ async function evidenceFor(query, fetchFn, event, opts) {
   } catch (e) {} }
   const _result = await evidenceForUncached(query, fetchFn, opts);
   applyNjSr1aLiving(_result);
-  if (_store && _result && _result.verifiedAnchorCount >= 1) { /* Dec23 Deveron: facts-only/0-anchor never cached — transient thin leg must retry, not freeze appraised fallback all day */
+  if (_store && _result && _result.verifiedAnchorCount >= 1 && !_result.enrichmentPartial) { /* Dec23 Deveron + p0-23: facts-only/0-anchor and partial enrichment never cached */
     try { await _store.setJSON(_cacheKey, Object.assign({}, _result, { _cachedAt: Date.now() })); } catch (e) {} }
   return _result;
 }

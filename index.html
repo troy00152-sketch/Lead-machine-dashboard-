@@ -41,7 +41,7 @@
    restore, and every 2 min — a different stamp on the server means a
    newer deploy, so reload once (hash preserved, loop-guarded, never
    while Troy is typing). Bump the stamp on every index deploy. */
-window.CC_BUILD_STAMP = '2026-12-30.p0-22-comps-fix';
+window.CC_BUILD_STAMP = '2026-12-31.p0-23-comps-det';
 function ccBuildStampOf(text){
   const m = String(text || '').match(/CC_BUILD_STAMP\s*=\s*'([^']+)'/);
   return m ? m[1] : null;
@@ -938,7 +938,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
       <a class="nav-item" href="/clients-admin.html" style="text-decoration:none"><span class="ico">🏢</span> Resale Clients</a>
       <a class="nav-item" href="/frontier.html" style="text-decoration:none"><span class="ico">🚀</span> Frontier Modules</a>
       <!-- Troy Dec19: Enable AI/profile ALL the way down inside scrolling nav, never blocking Settings/Resale Clients -->
-      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-30.p0-20-live-fix</div><script>try{var _bs=document.getElementById("ccBuildStamp");if(_bs&&window.CC_BUILD_STAMP)_bs.textContent="Build "+window.CC_BUILD_STAMP;}catch(e){}</script></div>
+      <div class="bp-ai bp-ai-bottom"><b style="color:#fff">✦ AI Deal Intelligence</b><div style="margin:6px 0">Real Command Center data only — hot replies, appointments, contracts and closings.</div><a class="btn primary" href="/commander.html" style="text-decoration:none;display:inline-block">Enable AI →</a><div style="margin-top:10px;color:#fff;font-weight:700">Troy Thomas</div><div>Direct Property Buyers</div><div id="ccBuildStamp" style="margin-top:6px;font-size:10px;opacity:.65">Build 2026-12-31.p0-23-comps-det</div><script>try{var _bs=document.getElementById("ccBuildStamp");if(_bs&&window.CC_BUILD_STAMP)_bs.textContent="Build "+window.CC_BUILD_STAMP;}catch(e){}</script></div>
     </nav><div class="sidebar-foot">
       <button class="theme-toggle theme-toggle-sm" id="themeToggleSide" onclick="cycleTheme()" title="Toggle dark/light mode">🌙</button>
       <span class="lbl" id="themeLabelSide">Dark mode</span>
@@ -1663,7 +1663,7 @@ body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
             <p style="color:var(--muted);font-size:12px;margin:0 0 10px">If it's listed with a realtor, PASS immediately — no MAO, no LAO, no offer. Listing fields fill themselves in automatically — anything the feed can't find, check the listing by hand and set it here. The panel below shows the full picture: status, price + $/sqft, status-change date, above/below value, and the description.</p>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:10px">
               <div><label class="lbl">Property address (for listing links)</label><input class="field" id="compListAddr" placeholder="e.g. 123 Main St, Indianapolis, IN 46205" oninput="updateCompLinks()" onkeydown="if(event.key==='Enter'){event.preventDefault();compSearchMainField();}" /><button class="btn primary" style="margin-top:8px" onclick="compSearchMainField()" title="Load everything for this address — comps, map, mortgage, and offer math">🔍 Search</button></div>
-              <div><label class="lbl">Listing status *</label><select class="field" id="compListStatus" onchange="globalThis._compListStatusSource='hand';compGateAddr=((document.getElementById('compListAddr')||{}).value||'').trim()||compLoadedAddr;if(typeof compApplyListingGate==='function')compApplyListingGate(compGateAddr);calcComp();renderCompMap({preserveView:true})"><option value="">Not checked yet</option><option value="active">Active — listed with a realtor — PASS</option><option value="pending">Pending — under contract — PASS</option><option value="contingent">Contingent — under contract — PASS</option><option value="expired">Expired — no live listing</option><option value="withdrawn">Withdrawn — no live listing</option><option value="sold">Sold — PASS</option><option value="inactive">Inactive — reason unknown (confirm)</option><option value="not-listed">Not listed — clear to comp</option></select></div>
+              <div><label class="lbl">Listing status *</label><select class="field" id="compListStatus" onchange="globalThis._compListStatusSource='hand';compGateAddr=((document.getElementById('compListAddr')||{}).value||'').trim()||compLoadedAddr;if(typeof compApplyListingGate==='function')compApplyListingGate(compGateAddr);calcComp();renderCompMap({preserveView:true})"><option value="">Not checked yet</option><option value="active">Active — listed with a realtor — PASS</option><option value="pending">Pending — under contract — PASS</option><option value="contingent">Contingent — under contract — PASS</option><option value="expired">Expired — no live listing</option><option value="withdrawn">Withdrawn — no live listing</option><option value="sold">Sold — PASS</option><option value="inactive">Inactive — reason unknown (confirm)</option><option value="not-listed">Not listed (hand-set) — not verified clear</option></select></div>
               <div><label class="lbl">Listing agent</label><input class="field" id="compListAgent" placeholder="Agent name / brokerage" oninput="calcComp()" /></div>
               <div><label class="lbl">List price ($)</label><input class="field" id="compListPrice" type="number" placeholder="Enter list price" oninput="calcComp()" /></div>
               <div><label class="lbl">Days on market</label><input class="field" id="compListDom" type="number" placeholder="Enter DOM" oninput="calcComp()" /></div>
@@ -4286,7 +4286,7 @@ function listingGateHtml(l){
     + '<div style="margin-top:8px"><button class="btn ghost" style="padding:4px 8px" onclick="setListingStatus(\'' + l.id + '\',\'\')">Clear status</button></div>'
     + listingGateFields(l);
   }
-  if(effStatus === 'not-listed') return '<div style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px"><span style="color:var(--green);font-weight:800">✓ Not listed — clear to comp</span> <span style="color:var(--muted)">(photo above is the house)</span> <button class="btn ghost" style="padding:4px 8px;margin-left:8px" onclick="setListingStatus(\'' + l.id + '\',\'listed\')">Mark listed</button></div>' + links;
+  if(effStatus === 'not-listed') return '<div style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px"><span style="color:#e6a200;font-weight:800">⚠️ Not listed (hand-set) — not verified clear</span> <span style="color:var(--muted)">(photo above is the house)</span> <button class="btn ghost" style="padding:4px 8px;margin-left:8px" onclick="setListingStatus(\'' + l.id + '\',\'listed\')">Mark listed</button></div>' + links;
   return '<div style="background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px">'
     + '<div style="font-weight:800;margin-bottom:4px">🚦 Listing Check — FIRST, before any comp math</div>'
     + '<div style="color:var(--muted);margin-bottom:8px">⚠️ Listing status not checked. If it\'s listed with a realtor, PASS immediately.</div>'
@@ -7493,7 +7493,7 @@ function compPayloadMatchesAddr(d, addr){
   return (typeof compAddrSameHouse === 'function') ? compAddrSameHouse(sa, addr) : String(sa).trim().toLowerCase() === String(addr).trim().toLowerCase();
 }
 function compScreenCacheKey(addr){ return 'ccScreenCacheV2:p0-15:' + String(addr||'').toLowerCase().replace(/[^a-z0-9]+/g,'-'); }
-const COMP_SCREEN_CACHE_REV = 'p0-20'; /* p0-19: drops all pre-p0-19 browser Screen copies */
+const COMP_SCREEN_CACHE_REV = 'p0-23'; /* p0-23: drops all pre-p0-23 browser Screen copies */
 function compScreenCacheSet(addr,d){
   try{ if(!addr||!d||!(+d.arv>0)||d.insufficientReason||d.quarantineHold||d.compAiBlocked||compListingBlocked(d.listing)||!compPayloadMatchesAddr(d,addr)) return;
     if(typeof CompAI !== 'undefined' && CompAI && CompAI.validate(d, addr).verdict === 'flag') return;
@@ -7719,7 +7719,8 @@ function leadValuationApproved(l, arvOpt){
   return compValuationApproved(addr, arvOpt);
 }
 function compUnapprovedHoldHtml(){
-  return '<div data-valuation-hold="1" style="background:#3d2e0d;border:1px solid #e6a200;border-radius:8px;padding:10px 12px;font-size:13px;font-weight:800;color:#ffcc66;margin:8px 0">⛔ ' + COMP_UNAPPROVED_HOLD + '</div>';
+  const _liBanner = (typeof geminiListingState !== 'undefined' && geminiListingState && geminiListingState.li && geminiListingState.li.listed && typeof geminiListingLineHtml === 'function') ? geminiListingLineHtml(geminiListingState.li) : '';
+  return _liBanner + '<div data-valuation-hold="1" style="background:#3d2e0d;border:1px solid #e6a200;border-radius:8px;padding:10px 12px;font-size:13px;font-weight:800;color:#ffcc66;margin:8px 0">⛔ ' + COMP_UNAPPROVED_HOLD + '</div>';
 }
 /* SCREEN TRIO (Troy Dec 23, 2026 — same rule as Conversations):
    low-confidence Screen ARV/MAO/LAO from real anchors SHOWS,
@@ -7753,8 +7754,10 @@ function compScreenTrioHtml(d, dispArv, dispMao, dispLao, repairs){
   const money = n => (n != null && Number(n) > 0) ? '$' + Number(n).toLocaleString() : '—';
   return ((typeof compDeterministicToggleHtml==='function')?compDeterministicToggleHtml(d):'') + '<div data-screen-trio="1" style="font-size:15px;margin-top:6px;color:#ffcc66;font-weight:800">Screen ARV (NOT APPROVED) <b>' + money(dispArv) + '</b>'
     + ' <span style="font-weight:400;font-size:12px">· low confidence · ' + ((d.best3 && d.best3.length) ? d.best3.length + ' anchor(s)' : ((typeof compSeedScreen==='function' && compSeedScreen(d, compScreenPayloadAddr || compLoadedAddr, dispArv)) ? 'seed Screen, evidence unverified' : 'county appraised fallback, 0 anchors')) + ' · not stamped</span></div>'
-    + '<div data-screen-trio="1" style="font-size:13px;margin-top:2px">Screen MAO ceiling <b>' + money(dispMao) + '</b> · Screen LAO opening <b>' + money(dispLao) + '</b>'
-    + ' <span style="color:var(--muted);font-size:12px">· ' + money(repairs) + ' repairs · do not quote/copy until approved + listing checked</span></div>';
+    + (d.maoWithheldReason
+      ? '<div data-screen-trio="1" style="font-size:13px;margin-top:2px">Screen MAO/LAO <b>withheld</b> <span style="color:var(--muted);font-size:12px">· ' + esc(d.maoWithheldReason) + '</span></div>'
+      : '<div data-screen-trio="1" style="font-size:13px;margin-top:2px">Screen MAO ceiling <b>' + money(dispMao) + '</b> · Screen LAO opening <b>' + money(dispLao) + '</b>'
+        + ' <span style="color:var(--muted);font-size:12px">· ' + money(repairs) + ' repairs · do not quote/copy until approved + listing checked</span></div>');
 }
 /* Dec24 MAIN CARDS: one Screen source for KPI panel + Quick Offer +
    calcComp. Same numbers as lower trio (canonical ARV, tier math),
@@ -10628,7 +10631,7 @@ function calcComp(){
     clearQuickOfferResult();
     return;
   }
-  if(gate) gate.innerHTML = ((typeof compListingTruth === 'function' && compListingTruth(addrNow).stalePass) ? '<div style="font-size:12px;color:#e6a200;font-weight:800">⚠️ Stale listing status on file (' + esc(compStatus()) + ', ' + esc(compListingTruth(addrNow).source) + ') — not verified listed; exact listing check governs. Screen only, hand-check before offering.</div>' : '') + ((typeof geminiListingState !== 'undefined' && geminiListingState && geminiListingState.li && geminiListingState.li.status === 'not-checked') ? '<div style="font-size:12px;color:#e6a200">⚠️ ' + esc(geminiListingState.li.label || 'Listing not checked — hand-check before offering') + '</div>' : (st && st.value === 'not-listed') ?  '<div style="font-size:12px;color:#e6a200">⚠️ Not listed (hand-set) — not verified clear. Hand-check before offering.</div>' : (compStatus() === 'expired' || compStatus() === 'withdrawn' || compStatus() === 'inactive') ? '<div style="font-size:12px;color:#e6a200">' + esc(compStatusLabel()) + ' — no live listing found, not verified clear.</div>' : '<div style="font-size:12px;color:var(--muted)">⚠️ Listing status not checked — check before offering.</div>');
+  if(gate) gate.innerHTML = ((typeof compListingTruth === 'function' && compListingTruth(addrNow).stalePass) ? '<div style="font-size:12px;color:#e6a200;font-weight:800">⚠️ Stale listing status on file (' + esc(compStatus()) + ', ' + esc(compListingTruth(addrNow).source) + ') — not verified listed; exact listing check governs. Screen only, hand-check before offering.</div>' : '') + ((typeof geminiListingState !== 'undefined' && geminiListingState && geminiListingState.li && geminiListingState.li.status === 'not-checked') ? '<div style="font-size:12px;color:#e6a200">⚠️ ' + esc(geminiListingState.li.label || 'No listing found — not verified clear') + '</div>' : (st && st.value === 'not-listed') ?  '<div style="font-size:12px;color:#e6a200">⚠️ ' + (globalThis._compListStatusSource === 'hand' ? 'No listing found (hand-checked) — not verified clear.' : 'No listing found — not verified clear.') + '</div>' : (compStatus() === 'expired' || compStatus() === 'withdrawn' || compStatus() === 'inactive') ? '<div style="font-size:12px;color:#e6a200">' + esc(compStatusLabel()) + ' — no live listing found, not verified clear.</div>' : '<div style="font-size:12px;color:var(--muted)">⚠️ Listing status not checked — check before offering.</div>');
   renderCompInsights();
   renderCompList(); /* re-render on every gate change: clears the listed-only "reference only" banners and restores pick checkboxes when switching back to not-listed */
   /* LISTING-STATUS WITHHOLD (Dec 5, 2026 — 6418 5th Ct S: the feed
@@ -12023,7 +12026,8 @@ function renderCompMapPanel(allRows, useSeed){
   const _auditSel = (typeof compAuditTrail!=='undefined'&&compAuditTrail&&compAuditTrail.counts&&compAuditTrail.counts.selected!=null) ? compAuditTrail.counts.selected : null;
   const _dPanel = (typeof compScreenPayload !== 'undefined') ? compScreenPayload : null;
   const _isCompAiBlocked = !!(_dPanel && (_dPanel.compAiBlocked || (_dPanel.compAi && _dPanel.compAi.outcome === 'blocked')));
-  const _selectedCount = _isCompAiBlocked ? ((_dPanel.best3 || []).length) : ((_auditSel != null && _auditSel > 0) ? _auditSel : ((_detSurv != null) ? _detSurv : picked.length)); /* p0-20/p0-22: use compScreenPayload, never undefined d */
+  const _best3Len = (_dPanel && Array.isArray(_dPanel.best3)) ? _dPanel.best3.length : null;
+  const _selectedCount = _isCompAiBlocked ? ((_dPanel.best3 || []).length) : ((_auditSel != null && _auditSel > 0) ? _auditSel : ((_detSurv != null && _detSurv > 0) ? _detSurv : (_best3Len != null ? _best3Len : picked.length))); /* p0-20/p0-23 */
   const adj = picked.map(r => (r.adjustedAmount != null && r.adjustedAmount >= 0.5 * r.amount && r.adjustedAmount <= 1.5 * r.amount) ? r.adjustedAmount : r.amount);
   const range = adj.length ? money(Math.min.apply(null, adj)) + ' – ' + money(Math.max.apply(null, adj)) : '—';
   const repairs = (typeof compRepairsValue === 'function') ? compRepairsValue() : 30000;
@@ -12994,7 +12998,7 @@ function geminiListingLineHtml(li){
   const _manualBtn = (li.status === 'not-checked')
     ? ' <button type="button" class="btn small" style="margin-left:8px;padding:2px 8px;font-size:12px" onclick="compConfirmManualNotListed()">✓ Confirm not listed (hand-checked)</button>'
     : '';
-  return '<div id="geminiListingLine" style="color:#e6a200;font-size:13px;margin-top:6px">⚠️ ' + esc(li.label || 'Listing not checked — hand-check before offering') + _manualBtn + '</div>';
+  return '<div id="geminiListingLine" style="color:#e6a200;font-size:13px;margin-top:6px">⚠️ ' + esc(li.label || 'No listing found — not verified clear') + _manualBtn + '</div>';
 }
 function compConfirmManualNotListed(){
   const st = document.getElementById('compListStatus');
@@ -13014,6 +13018,12 @@ function compSyncListingSelect(li){
   const st = document.getElementById('compListStatus'); if(!st || !li) return false;
   const v = li.listed === true ? 'active' : (li.status === 'not-found' ? 'not-listed' : '');
   st.value = v; globalThis._compListStatusSource = v ? 'feed' : '';
+  /* p0-23 (Allister dec31 port): exact listed leg fills price/MLS/date/DOM too — dropdown said Active while fields stayed blank (2224 run2). */
+  if(li.listed === true){
+    const setF = (id, val) => { const e = document.getElementById(id); if(e && val != null && val !== '') e.value = val; };
+    setF('compListPrice', li.price); setF('compListMls', li.mls);
+    setF('compListDate', li.listDate); setF('compListDom', li.dom);
+  }
   return true;
 }
 function fireGeminiListingCheck(addr){
@@ -13029,11 +13039,25 @@ function fireGeminiListingCheck(addr){
     method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({ mode: 'listing', subject: { address: addr } }),
   }, 25000) /* Dec 23: 15s client kill beat the server listing race */.then(r => r.json().catch(() => null)).then(d => {
-    const li = (d && d.listing) || { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' };
+    const li = (d && d.listing) || { status: 'not-checked', listed: false, verifiedClear: false, label: 'No listing found — not verified clear' };
     if(!listingCurrent()) return; /* stale — another house owns the panel */
     geminiListingState.li = li;
     const el = document.getElementById('geminiListingLine');
     if(el) el.outerHTML = geminiListingLineHtml(li);
+    if(li && li.listed){
+      const gb = document.getElementById('geminiCompsBox');
+      if(gb){ gb.querySelectorAll('[data-screen-trio]').forEach(function(n){ n.remove(); }); }
+      const qr = document.getElementById('qoResult');
+      if(qr){
+        qr.querySelectorAll('[data-screen-trio]').forEach(function(n){ n.remove(); });
+        if(!qr.querySelector('#qoListedBanner')){
+          const bn = document.createElement('div');
+          bn.id = 'qoListedBanner';
+          bn.innerHTML = geminiListingLineHtml(li);
+          qr.prepend(bn);
+        }
+      }
+    }
     if(li && li.status==='not-found' && globalThis._compListStatusSource!=='hand' && compListingBlocked({status:compStatus()})){
       ['compListStatus','compListAgent','compListPrice','compListDom','compListDate','compListMls'].forEach(id=>{const e=document.getElementById(id); if(e)e.value='';});
       globalThis._compListStatusSource='';
@@ -13045,7 +13069,7 @@ function fireGeminiListingCheck(addr){
     if(typeof calcComp === 'function') calcComp(); /* repaint gate+Screen+overview identical */
   }).catch(() => {
     if(!listingCurrent()) return;
-    geminiListingState.li = { status: 'not-checked', listed: false, label: 'Listing not checked — hand-check before offering' };
+    geminiListingState.li = { status: 'not-checked', listed: false, verifiedClear: false, label: 'No listing found — not verified clear' };
     const el = document.getElementById('geminiListingLine');
     if(el) el.outerHTML = geminiListingLineHtml(geminiListingState.li);
     compApplyListingGate(addr, geminiListingState.li); if(typeof calcComp === 'function') calcComp(); /* Screen trio stays, exact failure label */

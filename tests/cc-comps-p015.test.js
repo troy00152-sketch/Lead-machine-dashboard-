@@ -33,7 +33,7 @@ function makeMemStore() {
 
 test('Bug 1: cc-county-evidence cache key is versioned to ev9-p0-15', () => {
   const evSrc = fs.readFileSync(path.join(ROOT, 'netlify/functions/cc-county-evidence.js'), 'utf8');
-  assert.match(evSrc, /const EVIDENCE_CACHE_VERSION = 'ev9-p0-15'/);
+  assert.match(evSrc, /const EVIDENCE_CACHE_VERSION = 'ev10-p0-23'/);
   assert.doesNotMatch(evSrc, /return 'ev8-density2:'/);
 });
 
