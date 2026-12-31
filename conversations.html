@@ -1055,6 +1055,7 @@
      Conversations Run Comps never loaded it, so a listed house
      showed "listing status not checked" and MAO/LAO got stamped. -->
 <script src="assets/listing-insights.js" defer></script>
+<script src="assets/cc-comps-display.js" defer></script>
 <link rel="stylesheet" href="/cc-design.css">
 <script src="/cc-design.js" defer></script>
 <script>
@@ -4045,7 +4046,7 @@ function panelAddrSameHouse(a, b) {
   return true;
 }
 function panelSetApproved(addr, d, fromCache, g) {
-  panelApprovedState = (!fromCache && !(d && d.cached === true) && panelPayloadApproved(d)
+  panelApprovedState = (!fromCache && !(d && d.cached === true && d.cachedApprovalRevalidated !== true) && panelPayloadApproved(d)
       && +d.arv > 0 && addr && panelListingResolved(g))
     ? { addr: String(addr), arv: Math.round(+d.arv) } : null;
   return !!panelApprovedState;
@@ -4142,14 +4143,16 @@ function panelScreenDealNoteHtml() {
     if (!(arv > 0) || d.quarantineHold || !(panelScreenEvidenceShape(d, arv) || (typeof panelSeedScreen==='function' && panelSeedScreen(g, d, arv)))) return '';
     var li = g.geminiListing || d.listing;
     var m = function (n) { return '$' + Number(n).toLocaleString(); };
+    var _listedNote = '';
     if (li && (li.listed === true || li.pass === true)) {
-      return '<div data-screen-deal-note="1" class="panel-comps-warn" style="font-weight:800;margin:6px 0">⛔ LISTED — PASS (listed-first)' + (li.price ? ' · ' + m(li.price) : '') + (li.mls ? ' · MLS#' + esc(li.mls) : '') + (li.listDate ? ' · listed ' + esc(li.listDate) : '') + (li.dom != null ? ' · ' + esc(li.dom) + ' DOM' : '') + '</div>';
+      _listedNote = '<div data-screen-deal-note="1" class="panel-comps-warn" style="font-weight:800;margin:6px 0">⛔ LISTED — PASS (listed-first)' + (li.price ? ' · ' + m(li.price) : '') + (li.mls ? ' · MLS#' + esc(li.mls) : '') + (li.listDate ? ' · listed ' + esc(li.listDate) : '') + (li.dom != null ? ' · ' + esc(li.dom) + ' DOM' : '') + '</div>';
     }
     var _liLine = (li && li.label) ? (' · ' + esc(li.label)) : ' · No listing found — not verified clear';
+    if (typeof CCCompsDisplay !== 'undefined' && CCCompsDisplay && !CCCompsDisplay.decide(d, { listing: li }).showArv) return _listedNote;
     if (d.maoWithheldReason) {
-      return '<div data-screen-deal-note="1" style="color:#ffcc66;font-weight:800;font-size:13px;margin:6px 0">Screen (NOT APPROVED, not saved): ARV ' + m(arv) + ' · MAO/LAO withheld' + _liLine + '</div>';
+      return _listedNote + '<div data-screen-deal-note="1" style="color:#ffcc66;font-weight:800;font-size:13px;margin:6px 0">Screen (NOT APPROVED, not saved): ARV ' + m(arv) + ' · MAO/LAO withheld' + _liLine + '</div>';
     }
-    return '<div data-screen-deal-note="1" style="color:#ffcc66;font-weight:800;font-size:13px;margin:6px 0">Screen (NOT APPROVED, not saved): ARV ' + m(arv) + ' · MAO ' + m(mao) + ' · LAO ' + m(lao) + _liLine + '</div>';
+    return _listedNote + '<div data-screen-deal-note="1" style="color:#ffcc66;font-weight:800;font-size:13px;margin:6px 0">Screen (NOT APPROVED, not saved): ARV ' + m(arv) + ' · MAO ' + m(mao) + ' · LAO ' + m(lao) + _liLine + '</div>';
   } catch (e) { return ''; }
 }
 function panelSeedScreen(g, d, arv){
@@ -4179,14 +4182,15 @@ function panelScreenTrioHtml(g, d) {
   }
   var _li = (g && g.geminiListing) || d.listing || null;
   var _blocked = ['active','pending','contingent','listed','for sale','for-sale','forsale','under contract','under-contract','coming soon','coming-soon'];
-  if (_li && (_li.listed === true || _li.pass === true
-      || _blocked.indexOf(String(_li.status || _li.listingStatus || '').trim().toLowerCase()) >= 0)) return panelUnapprovedHoldHtml();
-  if (d.listing && d.listing !== _li && (d.listing.listed === true || d.listing.pass === true)) return panelUnapprovedHoldHtml();
+  /* Listed blocks approval/offers, not the Screen trio. */
+  var _dec = (typeof CCCompsDisplay !== 'undefined' && CCCompsDisplay) ? CCCompsDisplay.decide(d, { listing: _li }) : null;
+  if (_dec && !_dec.showArv) return panelUnapprovedHoldHtml();
   var money = function (n) { return (n != null && Number(n) > 0) ? '$' + Number(n).toLocaleString() : '—'; };
-  return '<div data-screen-trio="1" class="panel-comps-num" style="color:#ffcc66;font-weight:800">Screen ARV (NOT APPROVED) <b>' + money(_arv) + '</b>'
+  var _scrLbl = (_dec && _dec.label) ? _dec.label : 'Screen ARV (NOT APPROVED)';
+  return '<div data-screen-trio="1" class="panel-comps-num" style="color:#ffcc66;font-weight:800">' + esc(_scrLbl) + ' <b>' + money(_arv) + '</b>'
     + ' <span style="font-weight:400">· low confidence · ' + ((d.best3 && d.best3.length) ? d.best3.length + ' anchor(s)' : ((typeof panelSeedScreen==='function' && panelSeedScreen(g, d, _arv)) ? 'seed Screen, evidence unverified' : 'county appraised fallback, 0 anchors')) + ' · not stamped</span></div>'
-    + (d.maoWithheldReason
-      ? '<div data-screen-trio="1" class="panel-comps-num">Screen MAO/LAO <b>withheld</b> <span style="color:var(--muted)">· ' + esc(d.maoWithheldReason) + '</span></div>'
+    + ((d.maoWithheldReason || (_dec && _dec.withholdMao))
+      ? '<div data-screen-trio="1" class="panel-comps-num">Screen MAO/LAO <b>withheld</b> <span style="color:var(--muted)">· ' + esc(d.maoWithheldReason || (_dec && _dec.reason) || 'MAO/LAO withheld') + '</span></div>'
       : '<div data-screen-trio="1" class="panel-comps-num">Screen MAO ceiling <b>' + money(_mao) + '</b> · Screen LAO opening <b>' + money(_lao) + '</b>'
         + ' <span style="color:var(--muted)">· ' + money(d.repairs) + ' repairs · do not quote/copy until approved + listing checked</span></div>');
 }
@@ -4558,7 +4562,7 @@ function panelGeminiListingHtml(g) {
   var money = function (n) { return '$' + Number(n).toLocaleString(); };
   var li = g && g.geminiListing;
   if (li === undefined || li === null) {
-    return (g && (g.gemini || g.status)) ? '<div class="panel-comps-note">🔎 Checking listing… trio withheld until the listing check resolves.</div>' : '';
+    return (g && (g.gemini || g.status)) ? '<div class="panel-comps-note">🔎 Checking listing…</div>' : '';
   }
   if (li.listed) {
     return '<div class="panel-comps-warn" style="font-weight:800">⛔ LISTED — PASS (listed-first) · ' + money(li.price)
@@ -4797,6 +4801,7 @@ async function panelStampGeminiFallback(out, d, runPhone){
     /* Switched house while legal was saving: no render/stamp for the old. */
     if(!state.selectedThread || state.selectedThread.phone !== runPhone) return;
     if(state.panelComps !== out) return;
+    if(out.gemini && out.gemini !== d) return; /* cached placeholder superseded by fresh result */
     if(typeof panelCompsStale === 'function' && panelCompsStale(out, panelCompsAddress(resolvedThreadContact()))) return;
     if(!d.arv){ if(d.insufficientReason){ out.message=d.insufficientReason; renderContactPanel(); } return; }
     /* CANONICAL (Dec 18 round2): server arv/MAO/LAO replace the
@@ -4808,13 +4813,13 @@ async function panelStampGeminiFallback(out, d, runPhone){
     var cm = panelCompsMath(out.arv, out.repairs);
     out.mao = cm.mao; out.lao = cm.lao; out.tier = cm.tier; out.tierLabel = panelCompsTierLabel(out.arv);
     out.canonicalArv = out.arv; out.canonicalStampable = d.stampable === true;
-    if(out.status === 'thin' || out.status === 'norecord') out.status = 'ok';
+    if(out.status === 'thin' || out.status === 'norecord' || out.status === 'error') out.status = 'ok';
     /* CONTAINMENT STAMP GATE (r15): stamp/display only on fresh
        server valuationApproved + resolved listing not-found.
        Listing still pending = wait; the listing leg re-calls this. */
     if (out.geminiListing == null && panelPayloadApproved(d) && !out._geminiFromCache) {
       out.stamped = false;
-      out.message = 'Checking listing\u2026 trio withheld until the listing check resolves.';
+      out.message = 'Checking listing\u2026';
       renderContactPanel();
       return;
     }
@@ -4922,8 +4927,15 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
   out.gemini = { status: 'busy' };
   out.geminiListing = null; /* Checking listing… until parallel call lands */
   renderContactPanel();
+  var _convListingFailSafe = setTimeout(function () {
+    if (!geminiCurrent() || out.geminiListing != null) return;
+    out.geminiListing = { status: 'not-checked', listed: false, verifiedClear: false, label: 'No listing found — not verified clear' };
+    panelClearApproved();
+    renderContactPanel();
+  }, 12000);
   panelFetchJsonTimeout('/.netlify/functions/gemini-comps',
-    { mode: 'listing', subject: { address: out.address } }, 30000).then(function (d) {
+    { mode: 'listing', subject: { address: out.address } }, 12000).then(function (d) {
+    clearTimeout(_convListingFailSafe);
     if (!geminiCurrent()) return;
     var li = d && d.listing;
     /* Gemini depleted/failed (not-checked) -> listing-feed fallback
@@ -4933,6 +4945,7 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
     renderContactPanel();
     if (out.gemini && out.gemini.status === 'ok') return panelStampGeminiFallback(out, out.gemini, runPhone);
   }).catch(function () {
+    clearTimeout(_convListingFailSafe);
     if (!geminiCurrent()) return;
     out.geminiListing = panelListingFallback(out, null);
     panelClearApproved();
@@ -4944,8 +4957,16 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
     out._geminiFromCache = true; /* cached never approves/stamps trio */
     out.gemini = (out.geminiFallback || cachedGemini.fallback)
       ? Object.assign({}, cachedGemini.d, { confidence: 'low' }) : cachedGemini.d;
+    out._geminiRefreshing = true;
+    /* Paint the cached Screen immediately, never approved, then re-earn
+       approval from a fresh server read below. */
+    if (+out.gemini.arv > 0) {
+      out.arv = Math.round(+out.gemini.arv);
+      var _cmCached = panelCompsMath(out.arv, out.repairs);
+      out.mao = _cmCached.mao; out.lao = _cmCached.lao;
+      if (out.status === 'thin' || out.status === 'norecord' || out.status === 'error') out.status = 'ok';
+    }
     renderContactPanel();
-    return panelStampGeminiFallback(out, out.gemini, runPhone);
   }
   var geminiAsk = function () {
     return panelFetchJsonTimeout('/.netlify/functions/gemini-comps', {
@@ -4979,11 +5000,25 @@ function runPanelGeminiInner(out, subjFacts, runPhone) {
     /* Thread/address switch or newer run mid-flight: never write
        another house's panel — token + phone + street guard. */
     if (!geminiCurrent()) return;
+    out._geminiRefreshing = false;
+    if ((!d || d.status !== 'ok') && cachedGemini && out._geminiFromCache) {
+      renderContactPanel();
+      return panelStampGeminiFallback(out, out.gemini, runPhone);
+    }
+    if (d && d.status === 'ok') {
+      out._geminiFromCache = false;
+      if (out.message === PANEL_UNAPPROVED_HOLD + ' NOT stamped. Stored ARV/MAO/LAO cleared.') out.message = '';
+    }
     out.gemini = d || { status: 'error', error: 'unavailable right now — the numbers above still stand.' };
     renderContactPanel();
     return panelStampGeminiFallback(out, out.gemini, runPhone);
   }).catch(function (e) {
     if (!geminiCurrent()) return;
+    if (out._geminiRefreshing && cachedGemini && out._geminiFromCache) {
+      out._geminiRefreshing = false;
+      renderContactPanel();
+      return panelStampGeminiFallback(out, out.gemini, runPhone);
+    }
     out.gemini = { status: 'error', error: (e && e.panelTimeout)
       ? 'INSUFFICIENT — canonical comp read timed out after 30s; no numbers until it answers. Tap Run comps to retry.'
       : 'unavailable right now — the numbers above still stand.' };
@@ -5018,11 +5053,12 @@ function panelCompsResultHtml(g) {
   var _ok = panelValuationApproved(g.address, g.arv);
   var src = g.source ? '<div class="panel-comps-note">Source: ' + esc(g.source) + (g.confidence ? ' · ' + esc(g.confidence) + ' confidence' : '') + (g.basis ? ' · basis: ' + esc(panelScrubValuationText(g.basis, g.address, g.arv)) + ' (distressed sales never anchor ARV)' : '') + (g.confidenceText ? ' — ' + esc(panelScrubValuationText(g.confidenceText, g.address, g.arv)) : '') + ((g.distressedContext && g.distressedContext.length) ? '<br>⚠️ Distressed/as-is context excluded from ARV: ' + g.distressedContext.map(function (c) { return esc(c.address) + ' · $' + Number(c.amount).toLocaleString(); }).join(' · ') : '') + '</div>' : '';
   if (g.status === 'listed') {
+    var _listedPayload = g.gemini || { status: 'ok', arv: g.screenArv || g.arv, mao: g.screenMao || g.mao, lao: g.screenLao || g.lao, best3: g.best || [], repairs: g.repairs, listing: g.geminiListing || { listed: true, status: 'active' } };
     return '<div class="panel-comps-warn">⛔ LISTED — PASS — ' + esc(panelScrubValuationText(g.message || 'Listed with a realtor', g.address, g.arv)) + ((g.listingPrice || (g.geminiListing && g.geminiListing.price)) ? ' · $' + Number(g.listingPrice || g.geminiListing.price).toLocaleString() : '') + ((g.listingMls || (g.geminiListing && g.geminiListing.mls)) ? ' · MLS#' + esc(g.listingMls || g.geminiListing.mls) : '') + '<br><span>Listed-first: no offer.</span></div>' +
       (g.isFallback ? '<div class="panel-comps-warn">📐 Close-match fallback — LOW confidence, NOT exact matches.</div>' : '') +
       panelCompsAllRows(g) +
       (((typeof panelScreenDisclosureHtml === 'function')) ? panelScreenDisclosureHtml(g) : '') +
-      panelUnapprovedHoldHtml() +
+      panelScreenTrioHtml(g, _listedPayload) +
       '<div class="panel-comps-note">Listed — do not offer. Existing ARV/MAO/LAO on this contact left unchanged (not stamped).</div>' + (typeof panelGeminiHtml === 'function' ? panelGeminiHtml(g) : '') + src;
   }
   if (g.status === 'thin') {

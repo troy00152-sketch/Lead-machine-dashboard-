@@ -80,8 +80,11 @@
     return { street: street, city: city, state: state, zip: zip };
   }
   function normCounty(c) {
-    return str(c).toLowerCase().replace(/,\s*[a-z .]+$/, function (m) { return normState(m.replace(/^,\s*/, '')) ? '' : m; })
+    var t = str(c).toLowerCase().replace(/,\s*[a-z .]+$/, function (m) { return normState(m.replace(/^,\s*/, '')) ? '' : m; })
       .replace(/\b(county|parish|borough)\b/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+    /* "Beaufort County, NC County, NC" is the same county as "Beaufort County, NC". */
+    t = t.replace(/\s+([a-z]{2})$/, function (m, st) { return normState(st) ? '' : m; }).trim() || t;
+    return t;
   }
   function countyState(c) {
     var m = str(c).match(/,\s*([A-Za-z .]+)\s*$/);

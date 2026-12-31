@@ -547,7 +547,8 @@ async function lookup(query, fetchFn, event) {
       if (store && cacheKey) { try { await store.setJSON(cacheKey, seeded); } catch (e) {} }
       return seeded;
     }
-    return { found: false, legal: 'NOT FOUND', apn: null, county: prov.county || (query.county ? query.county + ' County, ' + (query.state || 'NC') : null), source: prov.source,
+    const _normBareCounty = (c) => String(c || '').trim().replace(/\s+county(?:,\s*[a-z]{2})?\s*$/i, '').trim();
+    return { found: false, legal: 'NOT FOUND', apn: null, county: prov.county || (query.county ? _normBareCounty(query.county) + ' County, ' + (query.state || 'NC') : null), source: prov.source,
       status: 'NOT FOUND in ' + prov.source + (lastErr ? ' (' + lastErr + ')' : '') + ' — never invented; verify county assessor/recorder before contract' };
   }
   if (uniq.length > 1 && (new Set(uniq.map(r => r.legal)).size > 1 || new Set(uniq.map(r => r.apn)).size > 1))

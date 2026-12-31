@@ -17,6 +17,7 @@
 <script src="assets/property-detail-view.js" defer></script>
 <script src="assets/comps-self-audit.js" defer></script>
 <script src="assets/comp-ai.js" defer></script>
+<script src="assets/cc-comps-display.js" defer></script>
 <script src="assets/buyer-match-score.js" defer></script>
 <!-- buyer-map-data.js (280KB) lazy-loads on first buyer/portfolio map open (Dec 23, 2026 perf resume) -->
 <script src="assets/buyer-map.js" defer></script>
@@ -2512,7 +2513,7 @@ function propDetailHtml(p, i){
     <div><strong>👤 Owner:</strong> ${esc(owner)}</div>
     <div><strong>✉️ Owner mailing:</strong> ${esc(mailStr)}</div>
     <div><strong>🏠 Type:</strong> ${esc(p.propertyType || '—')} ${p.ownerOccupied===true?'· <span class="badge green">Owner Occupied</span>':p.ownerOccupied===false?'· <span class="badge blue">Non-Owner Occupied</span>':''}</div>
-    <div><strong>📐 Lot:</strong> ${p.lotSize ? Number(p.lotSize).toLocaleString() + ' sqft' : '—'} ${p.county?'· '+esc(p.county)+' County':''}</div>
+    <div><strong>📐 Lot:</strong> ${p.lotSize ? Number(p.lotSize).toLocaleString() + ' sqft' : '—'} ${p.county?'· '+esc(/\bcounty\b/i.test(String(p.county))?p.county:p.county+' County'):''}</div>
     <div><strong>💰 Tax assessed:</strong> ${taxHtml}</div>
     <div><strong>🔄 Last sale:</strong> ${saleHtml}</div>
     ${p.assessorID?`<div><strong>🗂️ APN:</strong> ${esc(p.assessorID)}</div>`:''}
@@ -7619,8 +7620,11 @@ function compSetServerApproved(addr, d, fromCache){
   if(compListingBlocked(d.listing)) return false; /* known listed on payload: no stash */
   const rec = { addr: String(addr), arv: Math.round(+d.arv) };
   const gate = compListingGateFor(addr, compListingResolved(d.listing) ? d.listing : null);
+  const _liSettledFailed = !!(typeof geminiListingState !== 'undefined' && geminiListingState && geminiListingState.li
+    && geminiListingState.li.status === 'not-checked'
+    && (!geminiListingState.addr || (typeof compAddrSameHouse === 'function' ? compAddrSameHouse(geminiListingState.addr, addr) : geminiListingState.addr === addr)));
   if(gate === 'resolved') compServerApproved = rec;
-  else if(gate === 'unresolved') compPendingApproved = rec; /* trio withheld until listing leg lands */
+  else if(gate === 'unresolved' && !_liSettledFailed) compPendingApproved = rec; /* only wait when listing leg is still in flight */
   return !!compServerApproved;
 }
 /* Listing leg landed: promote pending ONLY on not-found; blocked/
@@ -7697,7 +7701,17 @@ function compClearStaleTrio(addr){
   window._qoData = null;
   ['compARV','piArv'].forEach(id => { const el = document.getElementById(id); if(el) el.value = ''; });
   if(addr) geminiCacheEvict(addr);
-  if(typeof clearQuickOfferResult === 'function') clearQuickOfferResult();
+  /* Route Quick Offer repaint through CCCompsDisplay (via updateQuickOfferResult):
+     listed houses keep their Screen trio + LISTED banner with offers locked;
+     identity-missing/withheld houses clear or show hold. */
+  if(typeof updateQuickOfferResult === 'function') updateQuickOfferResult();
+  else if(typeof clearQuickOfferResult === 'function') clearQuickOfferResult();
+}
+function compApprovalPending(addrOpt){
+  if(!compPendingApproved || compServerApproved) return false;
+  const addr = addrOpt || compLoadedAddr || ((document.getElementById('compListAddr')||{}).value || '').trim();
+  if(!addr) return true;
+  return (typeof compAddrSameHouse === 'function') ? compAddrSameHouse(compPendingApproved.addr, addr) : String(compPendingApproved.addr).toLowerCase() === String(addr).toLowerCase();
 }
 function compValuationApproved(addrOpt, arvOpt){
   if(!compServerApproved) return false;
@@ -7744,18 +7758,22 @@ function compScreenTrioHtml(d, dispArv, dispMao, dispLao, repairs){
      Listed PASS and QUARANTINE houses show NO trio, Screen or
      otherwise — same rule as the panel (panelScreenTrioHtml). */
   if(!d || d.quarantineHold) return compUnapprovedHoldHtml();
-  if((typeof compListingBlocked === 'function' && compListingBlocked(d.listing))
-      || (typeof compManualListingBlocked === 'function' && compManualListingBlocked())) return compUnapprovedHoldHtml();
+  /* Listed: Screen trio stays visible, labeled NOT APPROVED. Offers stay locked. */
+  const _curLiT = (typeof geminiListingState !== 'undefined' && geminiListingState && geminiListingState.li && (!geminiListingState.addr || !compLoadedAddr || (typeof compAddrSameHouse === 'function' ? compAddrSameHouse(geminiListingState.addr, compLoadedAddr) : geminiListingState.addr === compLoadedAddr))) ? geminiListingState.li : null;
+  const _disp = globalThis.CCCompsDisplay ? globalThis.CCCompsDisplay.decide(d, { listing: _curLiT, approvalPending: typeof compApprovalPending === 'function' && compApprovalPending() }) : null;
+  if(_disp && !_disp.showArv) return compUnapprovedHoldHtml();
   if(!(+dispArv > 0) || !(compScreenEvidenceShape(d, dispArv) || (typeof compSeedScreen==='function' && compSeedScreen(d, compScreenPayloadAddr || compLoadedAddr, dispArv)))) {
     /* Dec 23: exact INSUFFICIENT reason (same as Conversations). */
     const why = d.insufficientReason || 'INSUFFICIENT — 0 qualified anchors and no county appraised fallback for this address; no ARV/MAO/LAO until evidence exists.';
     return '<div data-insufficient-reason="1" style="color:#ffcc66;font-weight:800;font-size:13px;margin:8px 0">⚠️ ' + esc(why) + '</div>' + compUnapprovedHoldHtml();
   }
   const money = n => (n != null && Number(n) > 0) ? '$' + Number(n).toLocaleString() : '—';
-  return ((typeof compDeterministicToggleHtml==='function')?compDeterministicToggleHtml(d):'') + '<div data-screen-trio="1" style="font-size:15px;margin-top:6px;color:#ffcc66;font-weight:800">Screen ARV (NOT APPROVED) <b>' + money(dispArv) + '</b>'
+  const _arvLbl = (_disp && _disp.checking) ? 'Checking listing…' : ((_disp && _disp.label) || 'Screen ARV (NOT APPROVED)');
+  const _maoHold = !!((_disp && _disp.withholdMao) || d.maoWithheldReason);
+  return ((typeof compDeterministicToggleHtml==='function')?compDeterministicToggleHtml(d):'') + '<div data-screen-trio="1" style="font-size:15px;margin-top:6px;color:#ffcc66;font-weight:800">' + esc(_arvLbl) + ' <b>' + money(dispArv) + '</b>'
     + ' <span style="font-weight:400;font-size:12px">· low confidence · ' + ((d.best3 && d.best3.length) ? d.best3.length + ' anchor(s)' : ((typeof compSeedScreen==='function' && compSeedScreen(d, compScreenPayloadAddr || compLoadedAddr, dispArv)) ? 'seed Screen, evidence unverified' : 'county appraised fallback, 0 anchors')) + ' · not stamped</span></div>'
-    + (d.maoWithheldReason
-      ? '<div data-screen-trio="1" style="font-size:13px;margin-top:2px">Screen MAO/LAO <b>withheld</b> <span style="color:var(--muted);font-size:12px">· ' + esc(d.maoWithheldReason) + '</span></div>'
+    + (_maoHold
+      ? '<div data-screen-trio="1" style="font-size:13px;margin-top:2px">Screen MAO/LAO <b>withheld</b> <span style="color:var(--muted);font-size:12px">· ' + esc(d.maoWithheldReason || (_disp && _disp.reason) || 'MAO/LAO withheld') + '</span></div>'
       : '<div data-screen-trio="1" style="font-size:13px;margin-top:2px">Screen MAO ceiling <b>' + money(dispMao) + '</b> · Screen LAO opening <b>' + money(dispLao) + '</b>'
         + ' <span style="color:var(--muted);font-size:12px">· ' + money(repairs) + ' repairs · do not quote/copy until approved + listing checked</span></div>');
 }
@@ -7773,13 +7791,14 @@ function compScreenAdoptPrior(cur){
      NOT APPROVED by compScreenPriorGet; never over LISTED PASS,
      quarantine, or a missing-APN identity record (Greenville:
      no APN on the prior record = no restore). */
-  if(!cur || compManualListingBlocked(cur)) return null;
+  if(!cur) return null;
   if(compScreenPayload && compScreenPayload.quarantineHold) return null;
-  if(compScreenPayload && compListingBlocked(compScreenPayload.listing)) return null;
+  if(compScreenPayload && globalThis.CCCompsDisplay && globalThis.CCCompsDisplay.identityMissing(compScreenPayload)) return null;
   const prior = (typeof compScreenPriorGet === 'function') ? compScreenPriorGet(cur) : null;
   if(!prior || !(+prior.arv > 0)) return null;
   const apn = prior.subject && prior.subject.apn;
-  if(!apn || String(apn).trim().toUpperCase() === 'NOT FOUND') return null;
+  if((!apn || String(apn).trim().toUpperCase() === 'NOT FOUND') && !(prior.subject && prior.subject.legalAmbiguous)) return null;
+  if(globalThis.CCCompsDisplay && globalThis.CCCompsDisplay.identityMissing(prior)) return null;
   compScreenPayload = prior; compScreenPayloadAddr = cur;
   if(typeof compMapPanelSig !== 'undefined') compMapPanelSig = '';
   return prior;
@@ -7791,7 +7810,8 @@ function compScreenMain(){
   if(d && d.quarantineHold) return null;
   if(compScreenPayloadAddr && cur && !(typeof compAddrSameHouse === 'function'
       ? compAddrSameHouse(compScreenPayloadAddr, cur) : compScreenPayloadAddr === cur)) d = null;
-  if(d && (compListingBlocked(d.listing) || compManualListingBlocked(cur))) return null;
+  /* Listed blocks approval/offers, not the Screen trio. */
+  if(d && globalThis.CCCompsDisplay && !globalThis.CCCompsDisplay.decide(d).showArv) return null;
   let arv = d ? ((compCanonicalArv > 0 && compScreenPayloadAddr && cur && ((typeof compAddrSameHouse === 'function') ? compAddrSameHouse(compScreenPayloadAddr, cur) : compScreenPayloadAddr === cur)) ? compCanonicalArv : Math.round(+d.arv || +d.screenArv || (d.headlineReference&&+d.headlineReference.arv) || (d.historicalHeadline&&+d.historicalHeadline.arv) || 0)) : 0;
   if(!d || !(arv > 0) || !(compScreenEvidenceShape(d, arv) || (typeof compSeedScreen==='function' && compSeedScreen(d, cur, arv)))){
     const prior = (typeof compScreenAdoptPrior === 'function') ? compScreenAdoptPrior(cur) : null;
@@ -7801,6 +7821,9 @@ function compScreenMain(){
   }
   const rep = compRepairsValue();
   const mao = Math.round((arv - rep) * compTier(arv));
+  const dec = (globalThis.CCCompsDisplay && d) ? globalThis.CCCompsDisplay.decide(d) : null;
+  if(dec && !dec.showArv) return null;
+  if(dec && dec.withholdMao) return { arv: arv, mao: null, lao: null, repairs: rep, payload: d, withholdMao: true, maoWithheldReason: dec.reason };
   return { arv: arv, mao: mao, lao: Math.round(mao * 0.70), repairs: rep, payload: d };
 }
 /* Free-text (basis/read/confidence/audit reasons) can embed the withheld
@@ -7907,6 +7930,40 @@ function compSaveHeadline(addr,arv,provenance){ try{ const pi=window.PropertyInt
    different house's restored underwriting (Birmingham $60k under
    Hillside) — never render it under the new subject. Same subject
    (normalized) keeps its panel. */
+
+function piFieldsAddress(){
+  const street = ((document.getElementById('piStreet')||{}).value || '').trim();
+  const city = ((document.getElementById('piCity')||{}).value || '').trim();
+  const state = ((document.getElementById('piState')||{}).value || '').trim();
+  const zip = ((document.getElementById('piZip')||{}).value || '').trim();
+  return [street, city, state, zip].filter(Boolean).join(', ');
+}
+function syncPiSubject(addr){
+  if(window._piSyncOrigin) return;
+  /* House switch: Property Intelligence must name the new subject and
+     must not keep the previous house's underwriting. */
+  addr = String(addr || '').trim();
+  if(!addr) return;
+  const piAddr = (window.__pi && window.__pi.addr) || piFieldsAddress();
+  const same = piAddr && ((typeof compAddrSameHouse === 'function') ? compAddrSameHouse(piAddr, addr) : piAddr.toLowerCase() === addr.toLowerCase());
+  if(!same){
+    if(typeof window.__piBumpSeq === 'function') window.__piBumpSeq();
+    window.__pi = null;
+    const out = document.getElementById('piOut'); if(out) out.innerHTML = '';
+    const arv = document.getElementById('piArv'); if(arv) arv.value = '';
+  }
+  const parsed = (typeof compParseTypedAddress === 'function') ? compParseTypedAddress(addr) : null;
+  const zip = (addr.match(/\b(\d{5})(?:-\d{4})?\b/) || [])[1] || '';
+  const setF = (id, v) => { const el = document.getElementById(id); if(el) el.value = v || ''; };
+  if(parsed && parsed.street){
+    setF('piStreet', parsed.street);
+    setF('piCity', parsed.city || '');
+    setF('piState', parsed.state || '');
+    setF('piZip', zip);
+  } else {
+    setF('piStreet', addr);
+  }
+}
 function clearPiUnderwritingFor(addr){
   try{
     const pi = window.PropertyIntelligence;
@@ -8775,6 +8832,7 @@ function compGeminiPayloadEvidenceOk(addr, d){
 function compArvApprovalLabel(solid){
   const v = compSubjectVerification;
   if(compValuationApproved()) return 'Approved ARV'; /* server flag only — SOLID/client gates never approve */
+  if(typeof compApprovalPending === 'function' && compApprovalPending()) return 'Checking listing…';
   const disc = (typeof compScreenDisclosure === 'function') ? compScreenDisclosure() : '';
   const verdict = v && v.verdict && v.verdict !== 'PASS' ? v.verdict : 'REVIEW';
   /* Exact disclosure + verdict prefix (QUARANTINE/INSUFFICIENT
@@ -8784,11 +8842,13 @@ function compArvApprovalLabel(solid){
 }
 function compMaoApprovalLabel(solid){
   if(compValuationApproved()) return 'Approved MAO';
+  if(typeof compApprovalPending === 'function' && compApprovalPending()) return 'Checking listing…';
   const disc = (typeof compScreenDisclosure === 'function') ? compScreenDisclosure() : '';
   return disc ? 'Screen MAO (not approved) — ' + disc : 'Screen MAO (not approved)';
 }
 function compLaoApprovalLabel(solid){
   if(compValuationApproved()) return 'Approved LAO';
+  if(typeof compApprovalPending === 'function' && compApprovalPending()) return 'Checking listing…';
   const disc = (typeof compScreenDisclosure === 'function') ? compScreenDisclosure() : '';
   return disc ? 'Screen LAO (not approved) — ' + disc : 'Screen LAO (not approved)';
 }
@@ -9149,6 +9209,7 @@ function compExplicitSubject(addr){
         sessionStorage.removeItem('ccCompsStateV1'); }
     if(location.hash !== compHashFor(addr)) history.replaceState(null, '', compHashFor(addr));
   }catch(e){}
+  try{ if(typeof syncPiSubject === 'function') syncPiSubject(addr); }catch(e){}
   return addr;
 }
 function compPersistState(){
@@ -10400,10 +10461,19 @@ function updateQuickOfferResult(){
     if(_scrQ){
       res.style.display = 'block';
       const _m = n => '$' + Number(n).toLocaleString();
-      res.innerHTML = '<div data-screen-cards="1" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:8px">'
-        + '<div class="card" style="text-align:center;padding:12px"><div style="font-size:11px;color:#ffcc66;font-weight:800">Screen ARV (NOT APPROVED)</div><div style="font-size:22px;font-weight:800;color:#ffcc66">' + _m(_scrQ.arv) + '</div><div style="font-size:11px;color:var(--muted)">low confidence · not stamped</div></div>'
-        + '<div class="card" style="text-align:center;padding:12px"><div style="font-size:11px;color:#ffcc66;font-weight:800">Screen MAO (NOT APPROVED)</div><div style="font-size:22px;font-weight:800;color:#ffcc66">' + _m(_scrQ.mao) + '</div><div style="font-size:11px;color:var(--muted)">do not quote/copy</div></div>'
-        + '<div class="card" style="text-align:center;padding:12px"><div style="font-size:11px;color:#ffcc66;font-weight:800">Screen LAO (NOT APPROVED)</div><div style="font-size:22px;font-weight:800;color:#ffcc66">' + _m(_scrQ.lao) + '</div><div style="font-size:11px;color:var(--muted)">repairs ' + _m(_scrQ.repairs) + '</div></div></div>'
+      const _qoLi = (typeof geminiListingState !== 'undefined' && geminiListingState && geminiListingState.li && (!geminiListingState.addr || !(addr || compLoadedAddr) || (typeof compAddrSameHouse === 'function' ? compAddrSameHouse(geminiListingState.addr, addr || compLoadedAddr) : geminiListingState.addr === (addr || compLoadedAddr)))) ? geminiListingState.li : null;
+      const _qoPending = typeof compApprovalPending === 'function' && compApprovalPending();
+      const _qoDec = (globalThis.CCCompsDisplay && _scrQ.payload) ? globalThis.CCCompsDisplay.decide(_scrQ.payload, { listing: _qoLi, approvalPending: _qoPending }) : null;
+      const _qoArvLbl = (_qoDec && _qoDec.label) ? _qoDec.label : (_qoPending ? 'Checking listing…' : 'Screen ARV (NOT APPROVED)');
+      const _qoBanner = (_qoLi && _qoLi.listed && typeof geminiListingLineHtml === 'function')
+        ? ('<div id="qoListedBanner">' + geminiListingLineHtml(_qoLi) + '</div>')
+        : ((_qoLi && _qoLi.status === 'not-checked')
+            ? ('<div id="qoListingNote" style="color:#e6a200;font-size:12px;margin-bottom:4px">⚠️ ' + esc(_qoLi.label || 'No listing found — not verified clear') + '</div>')
+            : '');
+      res.innerHTML = _qoBanner + '<div data-screen-cards="1" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:8px">'
+        + '<div class="card" style="text-align:center;padding:12px"><div style="font-size:11px;color:#ffcc66;font-weight:800">' + esc(_qoArvLbl) + '</div><div style="font-size:22px;font-weight:800;color:#ffcc66">' + _m(_scrQ.arv) + '</div><div style="font-size:11px;color:var(--muted)">low confidence · not stamped</div></div>'
+        + '<div class="card" style="text-align:center;padding:12px"><div style="font-size:11px;color:#ffcc66;font-weight:800">Screen MAO (NOT APPROVED)</div><div style="font-size:22px;font-weight:800;color:#ffcc66">' + (_scrQ.withholdMao ? 'withheld' : _m(_scrQ.mao)) + '</div><div style="font-size:11px;color:var(--muted)">do not quote/copy</div></div>'
+        + '<div class="card" style="text-align:center;padding:12px"><div style="font-size:11px;color:#ffcc66;font-weight:800">Screen LAO (NOT APPROVED)</div><div style="font-size:22px;font-weight:800;color:#ffcc66">' + (_scrQ.withholdMao ? 'withheld' : _m(_scrQ.lao)) + '</div><div style="font-size:11px;color:var(--muted)">repairs ' + _m(_scrQ.repairs) + '</div></div></div>'
         + ((typeof compAiPanelHtml === 'function') ? compAiPanelHtml() : '');
       if(copyBtn){ copyBtn.style.display = ''; copyBtn.disabled = true; copyBtn.setAttribute('aria-disabled','true');
         copyBtn.title = 'Copy Offer Summary is disabled until the valuation is server-approved'; }
@@ -10622,13 +10692,15 @@ function calcComp(){
     const sdt = (document.getElementById('compListStatusDate')||{}).value || '';
     const reason = compPassReason();
     const sdtLabel = window.ListingInsights ? window.ListingInsights.statusDateLabel(compStatus()).toLowerCase() : 'status change';
-    if(gate) gate.innerHTML = '<div style="background:#3d0d0d;border:1px solid #ff4d4d;border-radius:8px;padding:10px;font-size:13px;font-weight:800;color:#ff8080">⛔ PASS — ' + esc(reason) + (agent ? ' · ' + esc(agent) : '') + (lp ? ' · list $' + Number(lp).toLocaleString() : '') + (dom ? ' · ' + dom + ' days on market' : '') + (dt ? ' · listed ' + compFmtDate(dt) : '') + (sdt ? ' · ' + esc(sdtLabel) + ' ' + compFmtDate(sdt) : '') + '<br><span style="font-weight:400;color:var(--muted)">No MAO, no LAO, no offer. Move on.</span></div>';
-    if(el) el.innerHTML = '';
+    if(gate) gate.innerHTML = '<div style="background:#3d0d0d;border:1px solid #ff4d4d;border-radius:8px;padding:10px;font-size:13px;font-weight:800;color:#ff8080">⛔ PASS — ' + esc(reason) + (agent ? ' · ' + esc(agent) : '') + (lp ? ' · list $' + Number(lp).toLocaleString() : '') + (dom ? ' · ' + dom + ' days on market' : '') + (dt ? ' · listed ' + compFmtDate(dt) : '') + (sdt ? ' · ' + esc(sdtLabel) + ' ' + compFmtDate(sdt) : '') + '<br><span style="font-weight:400;color:var(--muted)">Listed — offers locked. Screen numbers below are NOT APPROVED.</span></div>';
+    const _scrPass = (typeof compScreenMain === 'function') ? compScreenMain() : null;
+    if(el) el.innerHTML = _scrPass ? compScreenTrioHtml(_scrPass.payload, _scrPass.arv, _scrPass.mao, _scrPass.lao, _scrPass.repairs) : '';
     renderCompInsights();
     const tt = document.getElementById('compTierTable'); if(tt) tt.innerHTML = '';
     const wb = document.getElementById('compWarnBar'); if(wb) wb.innerHTML = '';
     renderCompList();
-    clearQuickOfferResult();
+    if(typeof updateQuickOfferResult === 'function') updateQuickOfferResult();
+    else clearQuickOfferResult();
     return;
   }
   if(gate) gate.innerHTML = ((typeof compListingTruth === 'function' && compListingTruth(addrNow).stalePass) ? '<div style="font-size:12px;color:#e6a200;font-weight:800">⚠️ Stale listing status on file (' + esc(compStatus()) + ', ' + esc(compListingTruth(addrNow).source) + ') — not verified listed; exact listing check governs. Screen only, hand-check before offering.</div>' : '') + ((typeof geminiListingState !== 'undefined' && geminiListingState && geminiListingState.li && geminiListingState.li.status === 'not-checked') ? '<div style="font-size:12px;color:#e6a200">⚠️ ' + esc(geminiListingState.li.label || 'No listing found — not verified clear') + '</div>' : (st && st.value === 'not-listed') ?  '<div style="font-size:12px;color:#e6a200">⚠️ ' + (globalThis._compListStatusSource === 'hand' ? 'No listing found (hand-checked) — not verified clear.' : 'No listing found — not verified clear.') + '</div>' : (compStatus() === 'expired' || compStatus() === 'withdrawn' || compStatus() === 'inactive') ? '<div style="font-size:12px;color:#e6a200">' + esc(compStatusLabel()) + ' — no live listing found, not verified clear.</div>' : '<div style="font-size:12px;color:var(--muted)">⚠️ Listing status not checked — check before offering.</div>');
@@ -12057,15 +12129,15 @@ function renderCompMapPanel(allRows, useSeed){
   let html = '<div class="cmp-h">Subject property</div>'
     + compMapPhotoThumbHtml(sPhoto, subjAddr, { wrapClass:'cpm-subject-wrap' })
     + '<div style="font-weight:800;margin-top:8px">' + esc(subjAddr || 'No subject loaded yet') + '</div>'
-    + '<div style="font-size:13px;color:#c7dcf5">' + esc(_approvedPanel ? (((typeof compScreenDisclosure === 'function') && compScreenDisclosure()) ? compScreenDisclosure() : 'Value / ARV') : (_scrP ? 'Screen ARV (NOT APPROVED)' : COMP_UNAPPROVED_HOLD)) + (_approvedPanel ? ': <b style="color:#fff">' + money(arv) + '</b>' : (_scrP ? ': <b style="color:#ffcc66">' + money(_scrP.arv) + '</b>' : ''))
+    + '<div style="font-size:13px;color:#c7dcf5">' + esc(_approvedPanel ? (((typeof compScreenDisclosure === 'function') && compScreenDisclosure()) ? compScreenDisclosure() : 'Value / ARV') : (_scrP ? ((typeof compApprovalPending === 'function' && compApprovalPending()) ? 'Checking listing…' : 'Screen ARV (NOT APPROVED)') : COMP_UNAPPROVED_HOLD)) + (_approvedPanel ? ': <b style="color:#fff">' + money(arv) + '</b>' : (_scrP ? ': <b style="color:#ffcc66">' + money(_scrP.arv) + '</b>' : ''))
     + ' · ' + (sBeds != null ? sBeds : '—') + 'bd / ' + (sBaths != null ? sBaths : '—') + 'ba'
     + (sSqft ? ' · ' + Number(sSqft).toLocaleString() + ' sqft' : '')
-    + '<br>Underwriting: ' + (compPassStatus() ? '⛔ PASS — listed, reference only' : (!_approvedPanel ? (_scrP ? 'Screen MAO ' + money(_scrP.mao) + ' · Screen LAO ' + money(_scrP.lao) + ' (NOT APPROVED, do not quote/copy)' : COMP_UNAPPROVED_HOLD) : (canonical > 0 ? (panelSolid ? (((typeof compScreenDisclosure === 'function') && compScreenDisclosure()) ? compScreenDisclosure() + ' · SOLID (comp quality only) — Not Approved, gate PASS' : 'canonical ARV stands — SOLID, gate PASS') : ((typeof compSubjectVerification!=='undefined'&&compSubjectVerification&&compSubjectVerification.verdict&&compSubjectVerification.verdict!=='PASS') ? 'subject verification '+compSubjectVerification.verdict+' — screen only, not approved' : 'APPROVED — canonical ARV stands')) : (picked.length >= 3 ? 'your picks drive the math' : 'need 3 selected comps or canonical ARV'))))
+    + '<br>Underwriting: ' + (compPassStatus() ? '⛔ PASS — listed, reference only' : (!_approvedPanel ? (_scrP ? (_scrP.withholdMao ? 'Screen MAO/LAO withheld · ' + (_scrP.maoWithheldReason || 'MAO/LAO withheld') : 'Screen MAO ' + money(_scrP.mao) + ' · Screen LAO ' + money(_scrP.lao) + ' (NOT APPROVED, do not quote/copy)') : COMP_UNAPPROVED_HOLD) : (canonical > 0 ? (panelSolid ? (((typeof compScreenDisclosure === 'function') && compScreenDisclosure()) ? compScreenDisclosure() + ' · SOLID (comp quality only) — Not Approved, gate PASS' : 'canonical ARV stands — SOLID, gate PASS') : ((typeof compSubjectVerification!=='undefined'&&compSubjectVerification&&compSubjectVerification.verdict&&compSubjectVerification.verdict!=='PASS') ? 'subject verification '+compSubjectVerification.verdict+' — screen only, not approved' : 'APPROVED — canonical ARV stands')) : (picked.length >= 3 ? 'your picks drive the math' : 'need 3 selected comps or canonical ARV'))))
     + '<br>Comparable sales available: <b style="color:#fff">' + allRows.length + '</b></div>'
     + '<div class="cmp-kpis">'
     + '<div class="cmp-kpi"><small>' + esc(arvLabel) + '</small><b>' + (_approvedPanel ? money(arv) : (_scrP ? money(_scrP.arv) : '—')) + '</b></div>'
-    + '<div class="cmp-kpi"><small>' + esc(typeof compMaoApprovalLabel==='function' ? compMaoApprovalLabel(panelSolid) : 'Screen MAO (not approved)') + ' · ' + money(repairs) + ' repairs · ' + (compTier(_scrP ? _scrP.arv : arv)*100).toFixed(1) + '% tier</small><b>' + (maoReady ? money(mao) : (_scrP ? money(_scrP.mao) : '—')) + '</b></div>'
-    + '<div class="cmp-kpi"><small>' + esc((typeof compLaoApprovalLabel === 'function') ? compLaoApprovalLabel(panelSolid) : (arvLabel === 'Approved ARV' ? 'Approved LAO' : 'Screen LAO (not approved)')) + '</small><b>' + (maoReady ? money(mao * 0.70) : (_scrP ? money(_scrP.lao) : '—')) + '</b></div>'
+    + '<div class="cmp-kpi"><small>' + esc(typeof compMaoApprovalLabel==='function' ? compMaoApprovalLabel(panelSolid) : 'Screen MAO (not approved)') + ' · ' + money(repairs) + ' repairs · ' + (compTier(_scrP ? _scrP.arv : arv)*100).toFixed(1) + '% tier</small><b>' + (maoReady ? money(mao) : (_scrP ? (_scrP.withholdMao ? 'withheld' : money(_scrP.mao)) : '—')) + '</b></div>'
+    + '<div class="cmp-kpi"><small>' + esc((typeof compLaoApprovalLabel === 'function') ? compLaoApprovalLabel(panelSolid) : (arvLabel === 'Approved ARV' ? 'Approved LAO' : 'Screen LAO (not approved)')) + '</small><b>' + (maoReady ? money(mao * 0.70) : (_scrP ? (_scrP.withholdMao ? 'withheld' : money(_scrP.lao)) : '—')) + '</b></div>'
     + '<div class="cmp-kpi"><small>Comp confidence</small><b>' + esc(compConfidence || '—') + '</b></div>'
     + '</div>'
     + (canonNotePanel ? '<div style="color:#ffcc66;font-size:13px;margin-top:8px;font-weight:800">⚠️ ' + esc(canonNotePanel) + '</div>' : '')
@@ -13035,27 +13107,39 @@ function fireGeminiListingCheck(addr){
     if(typeof compPanelStale === 'function' && compPanelStale(listingSeq, addr, (typeof geminiPanelSeq !== 'undefined') ? geminiPanelSeq : null)) return false;
     return true;
   }
+  const listingFailSafe = setTimeout(function(){
+    if(!listingCurrent()) return;
+    if(geminiListingState && geminiListingState.li) return;
+    geminiListingState.li = { status: 'not-checked', listed: false, verifiedClear: false, label: 'No listing found — not verified clear' };
+    if(compPendingApproved) compPendingApproved = null;
+    const el = document.getElementById('geminiListingLine');
+    if(el) el.outerHTML = geminiListingLineHtml(geminiListingState.li);
+    if(typeof compApplyListingGate === 'function') compApplyListingGate(addr, geminiListingState.li);
+    if(typeof calcComp === 'function') calcComp();
+    if(typeof updateQuickOfferResult === 'function') updateQuickOfferResult();
+    if(typeof renderCompMapPanel === 'function') { try { compMapPanelSig = ''; renderCompMap({preserveView:true}); } catch(e) {} }
+  }, 12000);
   ccFetchTimeout('/.netlify/functions/gemini-comps', {
     method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({ mode: 'listing', subject: { address: addr } }),
-  }, 25000) /* Dec 23: 15s client kill beat the server listing race */.then(r => r.json().catch(() => null)).then(d => {
-    const li = (d && d.listing) || { status: 'not-checked', listed: false, verifiedClear: false, label: 'No listing found — not verified clear' };
+  }, 12000) /* Dec 23: 15s client kill beat the server listing race */.then(r => r.json().catch(() => null)).then(d => {
+    let li = (d && d.listing) || { status: 'not-checked', listed: false, verifiedClear: false, label: 'No listing found — not verified clear' };
+    clearTimeout(listingFailSafe);
     if(!listingCurrent()) return; /* stale — another house owns the panel */
+    if(!li || !li.status || li.status === 'checking') li = { status: 'not-checked', listed: false, verifiedClear: false, label: 'No listing found — not verified clear' };
+    if(li.status === 'not-checked' && compPendingApproved) compPendingApproved = null; /* failed listing check settles as Screen, not Checking forever */
     geminiListingState.li = li;
     const el = document.getElementById('geminiListingLine');
     if(el) el.outerHTML = geminiListingLineHtml(li);
     if(li && li.listed){
-      const gb = document.getElementById('geminiCompsBox');
-      if(gb){ gb.querySelectorAll('[data-screen-trio]').forEach(function(n){ n.remove(); }); }
+      /* Listed blocks approval and offers, not the Screen trio.
+         Repaint through the shared display rule instead of deleting it. */
       const qr = document.getElementById('qoResult');
-      if(qr){
-        qr.querySelectorAll('[data-screen-trio]').forEach(function(n){ n.remove(); });
-        if(!qr.querySelector('#qoListedBanner')){
-          const bn = document.createElement('div');
-          bn.id = 'qoListedBanner';
-          bn.innerHTML = geminiListingLineHtml(li);
-          qr.prepend(bn);
-        }
+      if(qr && !qr.querySelector('#qoListedBanner')){
+        const bn = document.createElement('div');
+        bn.id = 'qoListedBanner';
+        bn.innerHTML = geminiListingLineHtml(li);
+        qr.prepend(bn);
       }
     }
     if(li && li.status==='not-found' && globalThis._compListStatusSource!=='hand' && compListingBlocked({status:compStatus()})){
@@ -13068,7 +13152,9 @@ function fireGeminiListingCheck(addr){
     if(typeof renderCompMap==='function') try{renderCompMap({preserveView:true});}catch(e){}
     if(typeof calcComp === 'function') calcComp(); /* repaint gate+Screen+overview identical */
   }).catch(() => {
+    clearTimeout(listingFailSafe);
     if(!listingCurrent()) return;
+    if(compPendingApproved) compPendingApproved = null;
     geminiListingState.li = { status: 'not-checked', listed: false, verifiedClear: false, label: 'No listing found — not verified clear' };
     const el = document.getElementById('geminiListingLine');
     if(el) el.outerHTML = geminiListingLineHtml(geminiListingState.li);

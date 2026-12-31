@@ -411,7 +411,7 @@ async function arcgisQuery(url, params, fetchFn, timeoutMs, retryMs) {
   if (d && d.error && retryMs !== 0 && /jccgis\.jccal\.org/i.test(String(url)) && /failed to execute query/i.test(String((d.error && d.error.message) || ''))) {
     d = await fetchJson(url + '?' + qs, null, fetchFn, 4000);
   }
-  if (!d || d.error) return [];
+  if (!d || d.error) { const failed = []; failed.queryFailed = true; return failed; } /* dayton-fix: a failed read is not an empty parcel set */
   return d.features || [];
 }
 
@@ -486,8 +486,11 @@ async function ncOneMapDistances(subjectPin, anchors, fetchFn) {
       : a;
   });
 }
-async function ncEvidence(q, fetchFn) {
-  const county = clean(q.county) || NC_CITY_COUNTY[String(q.city || '').toLowerCase().trim()] || null;
+async function ncEvidence(q, fetchFn, deadlineAt) {
+  let county = clean(q.county) || NC_CITY_COUNTY[String(q.city || '').toLowerCase().trim()] || null;
+  /* Second runs can resend "Beaufort County, NC". Appending again made
+     "Beaufort County, NC County, NC" and Comp AI blocked Taylor. */
+  if (county) county = String(county).replace(/\s+County\s*,\s*[A-Za-z]{2}\s*$/i, '').replace(/\s+County\s*$/i, '').trim() || county;
   const ps = countyLegal ? countyLegal.parseStreet(q.street) : { num: '', name: [], core: '' };
   const source = (county ? county + ' County, NC' : 'NC county') + ' assessor (NCPTS) + NC OneMap parcels';
   /* r5 FAST PATH: NC OneMap subject LIKE query measured 8-15s live
@@ -602,11 +605,19 @@ async function ncEvidence(q, fetchFn) {
     }
     const details = [];
     const allCands = cands.concat(zipCands);
-    for (let i = 0; i < allCands.length; i += 15) /* bounded fan-out: 70 parallel details flaked NCPTS subject leg */
+    let detailsIncomplete = false;
+    for (let i = 0; i < allCands.length; i += 15) { /* bounded fan-out: 70 parallel details flaked NCPTS subject leg */
+      if (deadlineAt && deadlineAt - Date.now() < 1200) { detailsIncomplete = true; break; }
       details.push(...await Promise.all(allCands.slice(i, i + 15).map(async r => {
         const detail = await ncpts(county, 'getParcelDetails?ParcelId=' + encodeURIComponent(r.id), fetchFn);
         return detail ? { hit: r, detail } : null;
       })));
+    }
+    if (detailsIncomplete) {
+      return { adapter: 'nc-onemap-ncpts', county: county + ' County, NC', source, subjectFacts, anchors: [],
+        sourceUnavailable: true,
+        reason: 'NC county assessor (NCPTS) parcel details did not finish inside the comps deadline — source unavailable; dollars withheld, nothing invented' };
+    }
     const anchors = [], seenPkg = new Set();
     /* Dec 23 (Greenville 3rd St): NCPTS street search is fuzzy —
        "3RD" returned Sterling Pointe / Kristin Dr sales and they
@@ -653,7 +664,7 @@ async function ncEvidence(q, fetchFn) {
     return countyLegal && countyLegal.exactMatch({ address: a.siteadd, city: a.scity, zip: a.szip }, ps, q);
   }) || null;
   const cnty = subjFeat && clean(subjFeat.attributes.cntyname);
-  if (cnty) return ncEvidence(Object.assign({}, q, { county: cnty }), fetchFn);
+  if (cnty) return ncEvidence(Object.assign({}, q, { county: cnty }), fetchFn, deadlineAt);
   return { adapter: 'nc-onemap-ncpts', county: null, source, subjectFacts: null, anchors: [],
     reason: 'NC county not resolved from address — Screen, never fake Approved' };
 }
@@ -2779,27 +2790,85 @@ function mcLucInfo(luc, cls, style) {
    and then at the nearest 40. That left the one-mile envelope incomplete.
    Page until the layer stops, and keep every sale already inside the existing
    distance filter. Does not change validation thresholds. */
-async function montgomeryNearbySales(url, params, fetchFn) {
-  /* p0-18: bound Montgomery GIS pages (max 4 pages = 800 rows, 5s/page, 8s total cap)
-     so Dayton never approaches Netlify's 26s limit. */
+/* dayton-fix: limit in-process concurrency to gis.mcohio.org so burst traffic
+   (concurrent runs / parallel suites) does not stampede the county server into
+   slow responses, while always honoring the caller's remaining deadline. */
+const _mcGisLimit = { active: 0, max: 4, queue: [] };
+const _mcGisInFlight = new Map();
+function fetchMcGisCoalesced(url, fetchFn, timeoutMs, deadlineAt) {
+  /* Single-flight coalescing for concurrent identical GETs (never persists past in-flight). */
+  if (fetchFn) return withMcGisSlot(deadlineAt, () => fetchJson(url, null, fetchFn, timeoutMs));
+  const hit = _mcGisInFlight.get(url);
+  if (hit) return hit;
+  const p = withMcGisSlot(deadlineAt, () => fetchJson(url, null, null, timeoutMs))
+    .finally(() => { if (_mcGisInFlight.get(url) === p) _mcGisInFlight.delete(url); });
+  _mcGisInFlight.set(url, p);
+  return p;
+}
+async function withMcGisSlot(deadlineAt, fn) {
+  if (_mcGisLimit.active >= _mcGisLimit.max) {
+    const ok = await new Promise((resolve) => {
+      const rem = Math.max(0, deadlineAt - Date.now() - 800);
+      if (rem <= 0) return resolve(false);
+      const item = { resolve: null, timer: null };
+      item.timer = setTimeout(() => {
+        const i = _mcGisLimit.queue.indexOf(item);
+        if (i >= 0) _mcGisLimit.queue.splice(i, 1);
+        resolve(false);
+      }, rem);
+      item.resolve = () => { clearTimeout(item.timer); resolve(true); };
+      _mcGisLimit.queue.push(item);
+    });
+    if (!ok) return null;
+  }
+  _mcGisLimit.active++;
+  try { return await fn(); }
+  finally {
+    _mcGisLimit.active--;
+    const next = _mcGisLimit.queue.shift();
+    if (next) next.resolve();
+  }
+}
+
+async function montgomeryNearbySales(url, params, fetchFn, deadlineAt) {
+  /* dayton-fix: size every Montgomery GIS page timeout to the remaining
+     function budget (26s Netlify limit minus margin for mcrealestate.org
+     validity checks), with one retry + backoff and host concurrency cap. */
   const all = [];
   const page = 200;
-  const tEnd = Date.now() + 8000;
+  const hardEnd = deadlineAt ? Math.min(deadlineAt - 2800, Date.now() + 18500) : (Date.now() + 15200);
+  const tEnd = Math.max(Date.now() + 3000, hardEnd);
+  let complete = false;
   for (let offset = 0; offset < 800 && Date.now() < tEnd; offset += page) {
-    const qs = new URLSearchParams(Object.assign({ f: 'json' }, params, {
+    /* dayton-fix: deterministic paging order (unordered resultOffset pages can shift between calls). */
+    const qs = new URLSearchParams(Object.assign({ f: 'json', orderByFields: 'SDE.mc_parcel_polygon.TAXPINNO ASC' }, params, {
       resultRecordCount: String(page),
       resultOffset: String(offset),
     })).toString();
-    const d = await fetchJson(url + '?' + qs, null, fetchFn, 5000);
-    if (!d || d.error) break;
+    const rem1 = tEnd - Date.now();
+    if (rem1 < 1200) break;
+    const to1 = Math.min(12000, Math.max(2500, rem1 - 250));
+    let d = await fetchMcGisCoalesced(url + '?' + qs, fetchFn, to1, tEnd);
+    if ((!d || d.error) && (tEnd - Date.now()) > 2200) {
+      await new Promise(r => setTimeout(r, 350));
+      const rem2 = tEnd - Date.now();
+      if (rem2 > 1400) {
+        const to2 = Math.min(9500, Math.max(1800, rem2 - 200));
+        d = await fetchMcGisCoalesced(url + '?' + qs, fetchFn, to2, tEnd);
+      }
+    }
+    if (!d || d.error) { all.pageFailed = true; break; }
     const feats = d.features || [];
     all.push(...feats);
-    if (!d.exceededTransferLimit || feats.length < page) break;
+    if (!d.exceededTransferLimit || feats.length < page) { complete = true; break; }
   }
+  /* dayton-fix: stopping because the time cap or the 800-row cap hit while the layer still had rows is an incomplete read, not a finished nearby set. */
+  if (!complete) all.pageFailed = true;
   return all;
 }
 
-async function montgomeryOhEvidence(q, fetchFn) {
+async function montgomeryOhEvidence(q, fetchFn, deadlineAt) {
+  const _dl = deadlineAt || (Date.now() + 18000);
   const source = 'Montgomery County OH Auditor GIS + WEB_CAMA (gis.mcohio.org)';
   const url = 'https://gis.mcohio.org/server/rest/services/VantagePoints/AUDGIS_B1/MapServer/7/query';
   const outFields = [
@@ -2818,10 +2887,20 @@ async function montgomeryOhEvidence(q, fetchFn) {
     return { adapter: 'oh-montgomery', county: 'Montgomery County, OH', source, subjectFacts: null, anchors: [], reason: 'invalid street for Montgomery County GIS lookup' };
   }
   const mkAddr = (a) => [a['SDE.mc_parcel_polygon.LOC_NBR'], clean(a['SDE.mc_parcel_polygon.LOC_DIR']), clean(a['SDE.mc_parcel_polygon.LOC_STREET']), clean(a['SDE.mc_parcel_polygon.LOC_SUFFIX'])].filter(Boolean).join(' ').trim();
-  const feats = await arcgisQuery(url, {
+  const _subjTo1 = Math.min(10000, Math.max(3000, _dl - Date.now() - 5000));
+  const _subjTo2 = Math.min(7500, Math.max(2200, _dl - Date.now() - 3500));
+  const _subjQs = new URLSearchParams({
+    f: 'json',
     where: `SDE.mc_parcel_polygon.LOC_NBR=${numInt} AND UPPER(SDE.mc_parcel_polygon.LOC_STREET) LIKE '%${escSql(ps.core)}%'`,
     outFields, returnGeometry: 'true', outSR: '4326', resultRecordCount: '15'
-  }, fetchFn, 6000, 3000);
+  }).toString();
+  let _subjD = await fetchMcGisCoalesced(url + '?' + _subjQs, fetchFn, _subjTo1, _dl - 3000);
+  if ((!_subjD || _subjD.error) && (_dl - Date.now()) > 3500) {
+    await new Promise(r => setTimeout(r, 350));
+    _subjD = await fetchMcGisCoalesced(url + '?' + _subjQs, fetchFn, _subjTo2, _dl - 2800);
+  }
+  const _subjRes = (_subjD && !_subjD.error) ? (_subjD.features || []) : null;
+  const feats = _subjRes || Object.assign([], { queryFailed: true });
   const subjF = (feats || []).find(f => {
     const a = f.attributes || {};
     const addr = mkAddr(a);
@@ -2831,6 +2910,11 @@ async function montgomeryOhEvidence(q, fetchFn) {
   }) || (feats || []).find(f => countyLegal.exactMatch({ address: mkAddr(f.attributes || {}) }, ps, Object.assign({}, q, { city: '', zip: '' }))) || null;
 
   if (!subjF) {
+    if (feats && feats.queryFailed) {
+      return { adapter: 'oh-montgomery', county: 'Montgomery County, OH', source, subjectFacts: null, anchors: [],
+        sourceUnavailable: true,
+        reason: 'Montgomery County OH Auditor GIS (gis.mcohio.org) did not answer (timeout/blocked/error) — source unavailable, not a missing parcel; no ARV/MAO/LAO' };
+    }
     return { adapter: 'oh-montgomery', county: 'Montgomery County, OH', source, subjectFacts: null, anchors: [],
       reason: 'subject parcel not found in Montgomery County OH Auditor GIS — identity unverified, no ARV/MAO/LAO' };
   }
@@ -2848,7 +2932,7 @@ async function montgomeryOhEvidence(q, fetchFn) {
       geometry: [center.lon - 0.018, center.lat - 0.014, center.lon + 0.018, center.lat + 0.014].join(','),
       geometryType: 'esriGeometryEnvelope', inSR: '4326', spatialRel: 'esriSpatialRelIntersects',
       outFields, returnGeometry: 'true', outSR: '4326', resultRecordCount: '200'
-    }, fetchFn) : Promise.resolve([]),
+    }, fetchFn, _dl) : Promise.resolve([]),
   ]);
 
   const sBeds = num(sa['SDE.WEB_CAMA.DWEL_RMBED']) || (subjCard ? subjCard.beds : null);
@@ -2928,7 +3012,7 @@ async function montgomeryOhEvidence(q, fetchFn) {
       apn: pin,
     });
   }
-  const anchors = [...candMap.values()].sort((a, b) => a.distance - b.distance);
+  const anchors = [...candMap.values()].sort((a, b) => (a.distance - b.distance) || String(a.apn || '').localeCompare(String(b.apn || '')) || String(a.address || '').localeCompare(String(b.address || '')));
   /* Live Montgomery County OH Auditor sales detail (Sale Validity + Instrument Type)
      for top candidate comps so non-warranty / non-validated transfers (quitclaim,
      fiduciary, 8-NOT VALIDATED) are screened from live county records. */
@@ -2958,14 +3042,19 @@ async function montgomeryOhEvidence(q, fetchFn) {
       const base = 'https://www.mcrealestate.org/Datalets/Datalet.aspx?mode=SALES&UseSearch=no&pin=' + encodeURIComponent(comp.apn);
       const getTxt = async (u) => {
         const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
-        const t = ctrl ? setTimeout(() => ctrl.abort(), 1500) : null;
+        const perTo = Math.min(2500, Math.max(1200, _mcDeadline - Date.now()));
+        const t = ctrl ? setTimeout(() => ctrl.abort(), perTo) : null;
         try {
           const r = await f(u, Object.assign({ headers: { 'User-Agent': 'Mozilla/5.0 (compatible; CommandCenter/1.0)' } }, ctrl ? { signal: ctrl.signal } : {}));
           if (!r || !r.ok) return null;
           return await r.text();
         } catch { return null; } finally { if (t) clearTimeout(t); }
       };
-      const h1 = await getTxt(base);
+      let h1 = await getTxt(base);
+      if ((!h1 || h1.length < 1000) && Date.now() < _mcDeadline - 400) {
+        await new Promise(r => setTimeout(r, 250));
+        h1 = await getTxt(base);
+      }
       if (!h1 || h1.length < 1000) return;
       let txt = _stripMc(h1);
       const cntM = txt.match(/Sale Details\s+1\s+of\s+(\d+)/i);
@@ -2986,9 +3075,11 @@ async function montgomeryOhEvidence(q, fetchFn) {
       const instM = sd.match(/Instrument Type\s+([A-Z0-9 \-\/]+?)\s+(?:Record Navigator|Tax Year|Actions|Data Copyright)/i);
       if (valM) comp.saleValidity = clean(valM[1]);
       if (instM) comp.deedType = clean(instM[1]);
+      if (valM || instM) comp._saleChecked = true;
     };
-    const WORKERS = 6;
-    const _mcDeadline = Date.now() + 3000; /* p0-18: hard 3s cap via Promise.race so slow mcrealestate.org never hangs Dayton */
+    const WORKERS = 4;
+    const _mcBudget = Math.max(2500, Math.min(5000, _dl - Date.now() - 400));
+    const _mcDeadline = Date.now() + _mcBudget;
     let _mcIdx = 0;
     const _worker = async () => {
       while (_mcIdx < _mcToVerify.length && Date.now() < _mcDeadline) {
@@ -2998,11 +3089,20 @@ async function montgomeryOhEvidence(q, fetchFn) {
     };
     await Promise.race([
       Promise.all(Array.from({ length: Math.min(WORKERS, _mcToVerify.length) }, _worker)),
-      new Promise(res => setTimeout(res, 3200))
+      new Promise(res => setTimeout(res, _mcBudget + 250))
     ]);
   }
+  const nearbyIncomplete = !!(envFeats && envFeats.pageFailed);
+  const validityIncomplete = _mcToVerify.some(c => !c._saleChecked);
+  for (const c of _mcToVerify) delete c._saleChecked;
+  const incomplete = nearbyIncomplete || validityIncomplete;
   return { adapter: 'oh-montgomery', county: 'Montgomery County, OH', source, subjectFacts, anchors,
-    reason: anchors.length ? null : 'Montgomery County OH Auditor returned no recent residential sales in nearby envelope — Screen' };
+    sourceUnavailable: incomplete ? true : undefined,
+    reason: incomplete
+      ? (nearbyIncomplete
+        ? 'Montgomery County OH Auditor GIS nearby-sales query failed, timed out, or was incomplete — source unavailable; no ARV/MAO/LAO'
+        : 'Montgomery County OH Auditor sales-detail (mcrealestate.org) did not finish for every selected comp — source unavailable; no ARV/MAO/LAO')
+      : (anchors.length ? null : 'Montgomery County OH Auditor returned no recent residential sales in nearby envelope — Screen') };
 }
 
 /* Dec 28 2026: NJ MOD-IV / NJOGIS parcels carry no living area. The official
@@ -3154,12 +3254,13 @@ function applyNjSr1aLiving(ev) {
   return ev;
 }
 
+let _evidenceStoreOverride = null; /* tests only */
 async function evidenceFor(query, fetchFn, event, opts) {
   /* r5: 7-day Blobs cache — county evidence is slow/flaky live;
      proven anchors/facts must not vanish on a transient timeout. */
   const _cacheKey = evidenceCacheKey(query);
-  let _store = null;
-  try { if (event && !fetchFn) { const _b = require('@netlify/blobs'); if (_b.connectLambda) _b.connectLambda(event); _store = _b.getStore('cc-county-evidence-cache'); } } catch (e) {} /* r7: event.siteID/token never exist — cache silently never worked live */
+  let _store = _evidenceStoreOverride;
+  try { if (!_store && event && !fetchFn) { const _b = require('@netlify/blobs'); if (_b.connectLambda) _b.connectLambda(event); _store = _b.getStore('cc-county-evidence-cache'); } } catch (e) {} /* r7: event.siteID/token never exist — cache silently never worked live */
   let _compAiFresh = false; try { _compAiFresh = !!(opts && opts.bypassCache); } catch (e) {}
   if (_store && !_compAiFresh) { try { const c = await _store.get(_cacheKey, { type: 'json' }); /* p0-17 Comp AI: fresh retry bypasses the evidence cache read */
     /* >=3 verified: 7-day hold (existing). Thin (1-2 verified or
@@ -3173,10 +3274,38 @@ async function evidenceFor(query, fetchFn, event, opts) {
     if (c && c.verifiedAnchorCount >= 1 && c._cachedAt &&
         etDayOf(c._cachedAt) === etDayOf(Date.now())) return c;
   } catch (e) {} }
-  const _result = await evidenceForUncached(query, fetchFn, opts);
+  let _result = await evidenceForUncached(query, fetchFn, opts);
   applyNjSr1aLiving(_result);
-  if (_store && _result && _result.verifiedAnchorCount >= 1 && !_result.enrichmentPartial) { /* Dec23 Deveron + p0-23: facts-only/0-anchor and partial enrichment never cached */
+  if (_store && _result && _result.verifiedAnchorCount >= 1 && !_result.enrichmentPartial && !_result.sourceUnavailable) { /* dayton-fix: never cache a failed/incomplete county read */ /* Dec23 Deveron + p0-23: facts-only/0-anchor and partial enrichment never cached */
     try { await _store.setJSON(_cacheKey, Object.assign({}, _result, { _cachedAt: Date.now() })); } catch (e) {} }
+  /* dayton-fix: durable last-good county record. Keyed WITHOUT the evidence
+     version so a version bump (e.g. ev10-p0-23) never orphans it. Written only
+     from a complete verified read (>=3 verified anchors, subject parcel found,
+     not partial). Served ONLY when the live county source itself failed
+     (sourceUnavailable) — never when the county answered and found nothing —
+     and only within 30 days. Always SCREEN/REVIEW: never cached as current,
+     never Approved. Nothing is invented; it is the earlier verified record. */
+  if (_store && _result && _result.adapter) {
+    const _lgKey = 'lastgood:' + _cacheKey.slice(_cacheKey.indexOf(':') + 1);
+    const _good = _result.verifiedAnchorCount >= 3 && !_result.enrichmentPartial && !_result.sourceUnavailable &&
+      _result.subjectFacts && (_result.subjectFacts.apn || _result.subjectFacts.legalAmbiguous);
+    if (_good) {
+      try { await _store.setJSON(_lgKey, Object.assign({}, _result, { _lastGoodAt: Date.now() })); } catch (e) {}
+    } else if (_result.sourceUnavailable) {
+      try {
+        const lg = await _store.get(_lgKey, { type: 'json' });
+        if (lg && lg._lastGoodAt && Date.now() - lg._lastGoodAt < 30 * 864e5 && lg.verifiedAnchorCount >= 3 && !lg.enrichmentPartial) {
+          const day = etDayOf(lg._lastGoodAt);
+          _result = Object.assign({}, lg, {
+            lastGoodFallback: true, lastGoodDate: day, sourceUnavailable: true, enrichmentPartial: undefined,
+            liveFailureReason: _result.reason || null,
+            status: 'LAST-GOOD county record from ' + day + ' — live county source unavailable (' + (_result.reason || 'source failed') + '); SCREEN/REVIEW only, never Approved',
+          });
+          delete _result._cachedAt;
+        }
+      } catch (e) {}
+    }
+  }
   return _result;
 }
 async function evidenceForUncached(query, fetchFn, opts) {
@@ -3219,16 +3348,16 @@ async function evidenceForUncached(query, fetchFn, opts) {
        return 3+ same-street sales while the subject query missed the
        ordinal spelling, and the old anchor-count gate skipped NCPTS. */
     if (!r.subjectFacts || (r.anchors || []).length < 3) {
-      const fb = await ncEvidence(Object.assign({}, q, { county: 'Pitt' }), fetchFn).catch(() => null);
+      const fb = await ncEvidence(Object.assign({}, q, { county: 'Pitt' }), fetchFn, deadlineAt).catch(() => null);
       if (fb) r = mergePittNcpts(r, fb);
     }
   }
-  else if (st === 'NC') r = await ncEvidence(q, fetchFn);
+  else if (st === 'NC') r = await ncEvidence(q, fetchFn, deadlineAt);
   else if (st === 'FL') r = await flEvidence(q, fetchFn);
   else if (st === 'IN') r = await inEvidence(q, fetchFn);
   else if (st === 'AL') r = await alEvidence(q, fetchFn);
   else if (st === 'OH' && /columbus|franklin/i.test(String(q.city || '') + ' ' + String(q.county || ''))) r = await franklinOhEvidence(q, fetchFn);
-  else if (st === 'OH' && (/dayton|montgomery|kettering|huber heights|centerville|miamisburg|vandalia|trotwood|englewood|west carrollton|oakwood|moraine|riverside|clayton|brookville|germantown/i.test(String(q.city||'')+' '+String(q.county||'')) || /^454/.test(String(q.zip||'')))) r = await montgomeryOhEvidence(q, fetchFn);
+  else if (st === 'OH' && (/dayton|montgomery|kettering|huber heights|centerville|miamisburg|vandalia|trotwood|englewood|west carrollton|oakwood|moraine|riverside|clayton|brookville|germantown/i.test(String(q.city||'')+' '+String(q.county||'')) || /^454/.test(String(q.zip||'')))) r = await montgomeryOhEvidence(q, fetchFn, deadlineAt);
   else if (st === 'TN' && /nashville|davidson/i.test(String(q.city||'')+' '+String(q.county||''))) r = await stateGisEvidence(st, q, fetchFn, COUNTY_GIS['tn-davidson']);
   else if (st === 'OH' && (/cleveland|cuyahoga|garfield heights|lakewood|euclid|parma/i.test(String(q.city||'')+' '+String(q.county||'')) || /^441/.test(String(q.zip||'')))) r = await stateGisEvidence(st, q, fetchFn, COUNTY_GIS['oh-cuyahoga']); /* Dec21: ZIP alone hijacked non-OH addresses (precedence) */
   else if (st === 'OH' && (/cincinnati|hamilton/i.test(String(q.city||'')+' '+String(q.county||'')) || /^452/.test(String(q.zip||'')))) r = await stateGisEvidence(st, q, fetchFn, COUNTY_GIS['oh-hamilton']);
@@ -3248,9 +3377,12 @@ async function evidenceForUncached(query, fetchFn, opts) {
       { sourceNote: enrich.SOURCE_REGISTRY_NOTE }) : null,
     approvedPath: verified.length >= 3,
     enrichmentPartial: !!r.enrichmentPartial,
-    status: (verified.length >= 3
-      ? verified.length + ' county verified recorded-sale anchors — Approved path evidence present (SOLID/readiness gates still decide)' + (!r.subjectFacts && r.reason ? '; ' + r.reason : '')
-      : 'Screen — ' + verified.length + '/3 county verified recorded-sale anchors' + (r.reason ? '; ' + r.reason : '')) +
+    sourceUnavailable: r.sourceUnavailable ? true : undefined,
+    status: (r.sourceUnavailable
+      ? 'Screen — source unavailable (' + (r.reason || 'county source failed or incomplete') + ')'
+      : (verified.length >= 3
+        ? verified.length + ' county verified recorded-sale anchors — Approved path evidence present (SOLID/readiness gates still decide)' + (!r.subjectFacts && r.reason ? '; ' + r.reason : '')
+        : 'Screen — ' + verified.length + '/3 county verified recorded-sale anchors' + (r.reason ? '; ' + r.reason : ''))) +
       (r.enrichmentPartial ? '; enrichment partial (slow county record leg) — specs may fill on a later run' : ''),
     retrievedAt: new Date().toISOString() };
 }
@@ -3265,4 +3397,4 @@ exports.handler = async (event) => {
   catch (e) { return json(200, { found: false, adapter: 'screen', anchors: [], verifiedAnchorCount: 0,
     status: 'Screen — county evidence lookup failed (' + e.message + '), nothing invented' }); }
 };
-module.exports = { mergePittNcpts, unitsFromUseCode, evidenceFor, evidenceCacheKey, anchorTie, verifyAnchor, finalizeAnchors, parseAddress, ADAPTERS, STATES, STATE_GIS, STATE_SCREEN, NON_DISCLOSURE, parseSaleDate, enrichEvidence, flEnrich, inEnrich, pittEnrich, stampSameRecord, parseDuvalPao, duvalPaoEnrich, jeffersonCaptureEnrich, parseMarionPrc, marionPrcEnrich, franklinOhEvidence, montgomeryOhEvidence, COUNTY_GIS, stateGisEvidence, prioritizeEnrichCandidates, fillExactDistances, censusGeocode, ncOneMapDistances, milesBetween, centroidOf, isBroward, BROWARD_CITIES, browardEvidence, parseBcpaRecinfo, bcpaRecinfoEnrich, bcpaInfoRecord, handler: exports.handler };
+module.exports = { setEvidenceStoreForTest: (st) => { _evidenceStoreOverride = st; }, mergePittNcpts, unitsFromUseCode, evidenceFor, evidenceCacheKey, anchorTie, verifyAnchor, finalizeAnchors, parseAddress, ADAPTERS, STATES, STATE_GIS, STATE_SCREEN, NON_DISCLOSURE, parseSaleDate, enrichEvidence, flEnrich, inEnrich, pittEnrich, stampSameRecord, parseDuvalPao, duvalPaoEnrich, jeffersonCaptureEnrich, parseMarionPrc, marionPrcEnrich, franklinOhEvidence, montgomeryOhEvidence, COUNTY_GIS, stateGisEvidence, prioritizeEnrichCandidates, fillExactDistances, censusGeocode, ncOneMapDistances, milesBetween, centroidOf, isBroward, BROWARD_CITIES, browardEvidence, parseBcpaRecinfo, bcpaRecinfoEnrich, bcpaInfoRecord, handler: exports.handler };

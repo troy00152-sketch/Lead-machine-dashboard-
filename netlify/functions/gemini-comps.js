@@ -1482,6 +1482,8 @@ function serverCacheEntryValid(v, subject, isFreeze) {
   if (!v || !cachedSubjectMatches(v.subject, subject)) return false;
   if (isFreeze ? !freezePayloadValid(v) : !cachePayloadValid(v)) return false;
   if (v.countyEvidence && v.countyEvidence.enrichmentPartial) return false;
+  if (v.countyEvidence && v.countyEvidence.lastGoodFallback) return false;
+  if (subjectIdentityMissing(v) && +v.arv > 0) return false;
   /* p0-23 (Allister dec31 port): a cached payload flagged ambiguous but carrying one
      guessed APN/legal is poison — recompute, never serve. */
   if (v.subject && v.subject.legalAmbiguous && (v.subject.apn || (v.subject.legal && !/^(NOT FOUND|AMBIGUOUS)/i.test(String(v.subject.legal))))) return false;
@@ -1529,6 +1531,7 @@ async function compsCacheSet(event, subject, payloadIn) {
   if (!payload.deterministic) return { stored: false, existing: null };
   /* p0-18: never freeze a partial-enrichment or spec-less new-build read (Birmingham $116,935 vs $74,323 parity) */
   if (payload.countyEvidence && payload.countyEvidence.enrichmentPartial) return { stored: false, existing: null };
+  if (payload.countyEvidence && payload.countyEvidence.lastGoodFallback) return { stored: false, existing: null };
   if (payload.subject && !(payload.subject.beds > 0 || payload.subject.sqft > 0 || payload.subject.yearBuilt > 0) &&
       (payload.best3 || []).some(a => a && Number(a.yearBuilt) >= 2020)) return { stored: false, existing: null };
   const existing = await compsCacheGet(event, subject);
@@ -1598,6 +1601,8 @@ function screenFallbackRecord(payload) {
      become the Screen fallback — the record drops countyEvidence, so the partial
      flag would be lost and a flip-prone read restored later. */
   if (payload.countyEvidence && payload.countyEvidence.enrichmentPartial) return null;
+  if (payload.countyEvidence && payload.countyEvidence.lastGoodFallback) return null;
+  if (subjectIdentityMissing(payload)) return null;
   if (payload.evidencePartial) return null;
   if (payload.subject && payload.subject.legalAmbiguous) return null;
   if (payload.countyEvidence && payload.countyEvidence.subjectFacts && payload.countyEvidence.subjectFacts.legalAmbiguous) return null;
@@ -2949,6 +2954,14 @@ function listingBlocksApproval(listing) {
   return [listing.status, listing.listingStatus].some(v =>
     LISTING_BLOCK_STATUSES.indexOf(String(v || '').trim().toLowerCase()) >= 0); /* either field blocks: not-found never shadows active */
 }
+
+function subjectIdentityMissing(p) {
+  const s = (p && p.subject) || p || {};
+  if (!s || s.legalAmbiguous) return false;
+  const apn = String(s.apn || '').trim();
+  if (apn && apn.toUpperCase() !== 'NOT FOUND') return false;
+  return true;
+}
 function valuationApprovedFor(p) {
   if (!p || p.status !== 'ok' || p.cached === true) return false;
   const arv = Number(p.arv); const mao = Number(p.mao); const lao = Number(p.lao);
@@ -2961,6 +2974,8 @@ function valuationApprovedFor(p) {
   for (const f of VALUATION_SCREEN_FLAGS) if (p[f]) return false;
   if (p.deterministicRefactor && Number(p.deterministicRefactor.stage) === 3) return false; /* p0-23: Stage 3 / 365d fallback is never Approved */
   if (p.countyEvidence && p.countyEvidence.enrichmentPartial) return false; /* p0-23: partial enrichment is REVIEW only, never Approved */
+  if (p.countyEvidence && p.countyEvidence.lastGoodFallback) return false;
+  if (subjectIdentityMissing(p)) return false; /* dayton-fix: last-good county record served while live source is down is SCREEN/REVIEW only */
   if (p.subject && p.subject.legalAmbiguous) return false; /* p0-23: ambiguous parcels are never Approved */
   if (typeof p.isLot !== 'boolean') return false;
   if (p.repairs == null || !Number.isFinite(Number(p.repairs)) || Number(p.repairs) < 0) return false;
@@ -4222,6 +4237,37 @@ exports.handler = async (event) => {
         payload.verify = (payload.verify || []).concat([payload.maoWithheldReason + '.']);
       }
     }
+    if (countyEv && countyEv.sourceUnavailable && !countyEv.lastGoodFallback) {
+      /* dayton-fix: live county source failed or was incomplete, and no last-good record exists.
+         Do not publish a partial dollar set that can change on the next run. */
+      payload.arv = null; payload.mao = null; payload.lao = null; payload.spread = null;
+      payload.arvLow = null; payload.arvHigh = null;
+      payload.valuationApproved = false;
+      payload.stampable = false;
+      payload.doNotStamp = true;
+      payload.panelStatus = 'REVIEW — NOT APPROVED';
+      payload.insufficientReason = 'REVIEW — county source unavailable (' + (countyEv.status || 'live county source failed') + '); dollars withheld, nothing invented';
+      payload.verify = (payload.verify || []).concat([payload.insufficientReason + '.']);
+    }
+    if (payload.subject && subjectIdentityMissing(payload) && !payload.subject.legalAmbiguous) {
+      /* 2207 E 3rd: APN NOT FOUND / identity unverified must not show a same-city/ZIP pool fallback. */
+      payload.arv = null; payload.mao = null; payload.lao = null; payload.spread = null;
+      payload.arvLow = null; payload.arvHigh = null;
+      payload.valuationApproved = false;
+      payload.stampable = false;
+      payload.doNotStamp = true;
+      payload.panelStatus = 'REVIEW — NOT APPROVED';
+      payload.identityWithheld = true;
+      payload.insufficientReason = 'INSUFFICIENT — subject identity unverified (APN NOT FOUND); ARV/MAO/LAO withheld, same-city fallback not used';
+      payload.verify = (payload.verify || []).concat([payload.insufficientReason + '.']);
+    }
+    if (countyEv && countyEv.lastGoodFallback) {
+      payload.valuationApproved = false;
+      payload.stampable = false;
+      payload.doNotStamp = true;
+      payload.panelStatus = 'REVIEW — NOT APPROVED';
+      payload.verify = (payload.verify || []).concat(['LAST-GOOD county record from ' + (countyEv.lastGoodDate || 'earlier') + ' — live county source unavailable; SCREEN/REVIEW only, never approved.']);
+    }
     if (countyEv && countyEv.enrichmentPartial) {
       payload.valuationApproved = false;
       payload.stampable = false;
@@ -4259,6 +4305,8 @@ exports.handler = async (event) => {
       verifiedAnchorCount: countyEv.verifiedAnchorCount, approvedPath: countyEv.approvedPath, status: countyEv.status,
       excluded: !!countyEv.excluded,
       enrichmentPartial: !!countyEv.enrichmentPartial,
+      lastGoodFallback: !!countyEv.lastGoodFallback, lastGoodDate: countyEv.lastGoodDate || null,
+      sourceUnavailable: !!countyEv.sourceUnavailable,
       subjectFacts: countyEv.subjectFacts } : null;
     payload.auditTrail = canonicalAuditTrail(subject, det, verified, groundingDropped);
     try { payload.deterministicRefactor = require('./cc-comps-deterministic.js')
@@ -4292,7 +4340,7 @@ exports.handler = async (event) => {
     /* Dec27 server fallback: empty/insufficient live read restores
        last valid Screen from cc-comps-cache Blobs (fresh browser
        included); valid live Screen saves/refreshes that record. */
-    if (!(payload.arv > 0) && !payload.isCommercial && !payload.nonDisclosureExcluded) payload = await applyScreenFallback(event, subject, payload, repairsEff);
+    if (!(payload.arv > 0) && !payload.isCommercial && !payload.nonDisclosureExcluded && !payload.identityWithheld && !(payload.countyEvidence && payload.countyEvidence.sourceUnavailable && !payload.countyEvidence.lastGoodFallback)) payload = await applyScreenFallback(event, subject, payload, repairsEff);
     else await screenFallbackSet(event, subject, payload).catch(() => null);
     const cacheRes = await compsCacheSet(event, subject, payload);
     if (cacheRes && cacheRes.existing) {

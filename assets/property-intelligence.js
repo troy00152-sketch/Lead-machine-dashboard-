@@ -907,7 +907,7 @@
   }
   function piSetApproved(addr, d, fromCache, listingOpt) {
     piApprovedState = null; piPendingApproved = null;
-    if (fromCache || (d && d.cached === true) || !piPayloadApproved(d) || !(+d.arv > 0) || !addr) return false; /* server-cached never approves (r14) */
+    if (fromCache || (d && d.cached === true && d.cachedApprovalRevalidated !== true) || !piPayloadApproved(d) || !(+d.arv > 0) || !addr) return false; /* client cache never approves; server same-day cache approves only when server recomputed approval */
     var li = listingOpt || (d && d.listing) || null;
     if (piListingBlocked(li)) return false; /* known listed: no stash, no display */
     var rec = { addr: String(addr), arv: Math.round(+d.arv) };
@@ -980,10 +980,10 @@
         '<br>Repairs ' + money(rep) + ' · <b>MAO ' + money(m.mao) + '</b> (' + (m.tier * 100) + '% tier) · <b>LAO ' +
         money(m.lao) + '</b> · Spread ' + money(m.spread) +
         (st.edited ? '<br><small>Your edited ARV/repairs — saved, restored on reload.</small>' : '')
-      : (st.screenArv > 0 && !(st.screenQuarantine) && !piListingBlocked(st.screenListing)
+      : (st.screenArv > 0 && !(st.screenQuarantine) && !(globalThis.CCCompsDisplay && st.screenPayload && !globalThis.CCCompsDisplay.decide(st.screenPayload, { listing: st.screenListing }).showArv)
           ? '<b style="color:#ffcc66">Screen ARV (NOT APPROVED) ' + money(st.screenArv) + ' · Screen MAO ' +
-            money(Math.round((st.screenArv - rep) * tier(st.screenArv))) + ' · Screen LAO ' +
-            money(Math.round(Math.round((st.screenArv - rep) * tier(st.screenArv)) * 0.70)) +
+            ((st.screenPayload && st.screenPayload.maoWithheldReason) ? 'withheld' : money(Math.round((st.screenArv - rep) * tier(st.screenArv)))) + ' · Screen LAO ' +
+            ((st.screenPayload && st.screenPayload.maoWithheldReason) ? 'withheld' : money(Math.round(Math.round((st.screenArv - rep) * tier(st.screenArv)) * 0.70))) +
             '</b><br><small>Low confidence · repairs ' + money(rep) + ' · not stamped · do not quote/copy until approved + listing checked.</small>'
           : '<b style="color:#ffcc66">⛔ ' + PI_UNAPPROVED_HOLD + '</b>');
     if (userEdit && st.addr && store()) {
@@ -1009,6 +1009,23 @@
       return;
     }
     out.innerHTML = 'Analyzing — property, legal, exact sold comps…';
+    try {
+      /* Analyze Property owns the comps page subject. A previous Quick Offer
+         house must not stay on the map, KPI cards, or Quick Offer result. */
+      var main = document.getElementById('compListAddr');
+      var qo = document.getElementById('qoAddr');
+      var shown = (main && main.value.trim()) || (qo && qo.value.trim()) || '';
+      var same = shown && typeof g.compAddrSameHouse === 'function' ? g.compAddrSameHouse(shown, addr) : (shown && shown.toLowerCase() === addr.toLowerCase());
+      if (!same) {
+        if (main) main.value = addr;
+        if (qo) qo.value = addr;
+        g._piSyncOrigin = true;
+        try {
+          if (typeof g.compExplicitSubject === 'function') g.compExplicitSubject(addr);
+          if (typeof g.loadCompsForAddress === 'function') g.loadCompsForAddress();
+        } finally { g._piSyncOrigin = false; }
+      }
+    } catch (e) {}
     try {
       var _ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
       var _timer = _ctrl ? setTimeout(function () { _ctrl.abort(); }, 20000) : null;
@@ -1165,6 +1182,7 @@
                    ? Math.round(+gdRawSaved.arv)
                    : ((ev.range && ev.range.est > 0 && ev.anchors && ev.anchors.length) ? Math.round(ev.range.est) : 0),
                  screenQuarantine: !!(gdRawSaved && gdRawSaved.quarantineHold),
+                 screenPayload: gdRawSaved || null,
                  screenListing: listingSaved || (gdRawSaved && gdRawSaved.listing) || null };
       var lg = legal(p);
       var droppedHtml = ev.dropped.length
@@ -1207,8 +1225,8 @@
         '<h3>Gemini Second Read</h3><p>' + esc(gdRawSaved && gdRawSaved.status==='ok'
           ? (piValuationApproved(addr, gdRawSaved.arv)
             ? ((gdRawSaved.geminiUsed||gdRawSaved.model ? 'Gemini-found anchors, owned weighted-p40 math' : 'Owned deterministic read (Gemini not used this run)') + ' · ARV ' + money(gdRawSaved.arv) + ' · MAO ' + money(gdRawSaved.mao) + ' · LAO ' + money(gdRawSaved.lao) + (gdRawSaved.basis ? ' · Basis: '+gdRawSaved.basis : ''))
-            : (gdRawSaved.arv > 0 && !gdRawSaved.quarantineHold && ((gdRawSaved.best3 && gdRawSaved.best3.length) || gdRawSaved.ownedFallback)
-                ? 'Screen ARV (NOT APPROVED) ' + money(gdRawSaved.arv) + ' · Screen MAO ' + money(gdRawSaved.mao) + ' · Screen LAO ' + money(gdRawSaved.lao) + ' · low confidence, not stamped'
+            : (gdRawSaved.arv > 0 && !gdRawSaved.quarantineHold && !(globalThis.CCCompsDisplay && !globalThis.CCCompsDisplay.decide(gdRawSaved).showArv) && ((gdRawSaved.best3 && gdRawSaved.best3.length) || gdRawSaved.ownedFallback)
+                ? 'Screen ARV (NOT APPROVED) ' + money(gdRawSaved.arv) + ' · Screen MAO ' + (gdRawSaved.maoWithheldReason ? 'withheld' : money(gdRawSaved.mao)) + ' · Screen LAO ' + (gdRawSaved.maoWithheldReason ? 'withheld' : money(gdRawSaved.lao)) + ' · low confidence, not stamped'
                 : PI_UNAPPROVED_HOLD))
           : 'Gemini second read unavailable') + '</p>' +
         '<h3>Owner Phones (mobile only)</h3><div id="piPhones">Checking Command Center contacts\u2026</div>';
