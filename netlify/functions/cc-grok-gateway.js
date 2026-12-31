@@ -31,16 +31,16 @@ exports.handler=async(event)=>{
  if(body.tool==='handoff_ping'||body.tool==='inbox_get'){
    const tok=process.env.ALLISTER_INBOX_TOKEN||'';const given=String((event.headers&&(event.headers.authorization||event.headers.Authorization))||'').replace(/^Bearer\s+/i,'');
    if(!tok||given!==tok)return{statusCode:401,body:JSON.stringify({error:'unauthorized'})};
-   const st=require('@netlify/blobs').getStore({name:'cc-allister-inbox',consistency:'strong'});
-   if(body.tool==='inbox_get'){const id=String(body.id||(body.args&&body.args.id)||'');if(!id)return J(400,{error:'id required'});const rec=await st.get(id,{type:'json',consistency:'strong'});if(!rec)return J(404,{error:'not found'});return J(200,{item:rec});}
+   const st=require('@netlify/blobs').getStore('cc-allister-inbox');
+   if(body.tool==='inbox_get'){const id=String(body.id||(body.args&&body.args.id)||'');if(!id)return J(400,{error:'id required'});const rec=await st.get(id,{type:'json'});if(!rec)return J(404,{error:'not found'});return J(200,{item:rec});}
    const args=body.args||body;let waitMs=+args.wait||0;if(waitMs>0&&waitMs<=30)waitMs*=1000;waitMs=Math.max(0,Math.min(20000,waitMs));
    const since=String(args.since||'');const deadline=Date.now()+waitMs;
-   const snapshot=async()=>{try{const ptr=await st.get('__latest__',{type:'json',consistency:'strong'});if(ptr&&ptr.id)return{count:ptr.count||0,latest:{id:ptr.id,createdAt:ptr.createdAt,status:ptr.status||'pending'}};}catch(e){}const {blobs}=await st.list();let latest=null;let count=0;for(const b of blobs){if(b.key==='__latest__')continue;count++;const r=await st.get(b.key,{type:'json',consistency:'strong'});if(r&&r.id&&(!latest||r.createdAt>latest.createdAt))latest={id:r.id,createdAt:r.createdAt,status:r.status};}return{count,latest};};
+   const snapshot=async()=>{const {blobs}=await st.list();let latest=null;for(const b of blobs){const r=await st.get(b.key,{type:'json'});if(r&&(!latest||r.createdAt>latest.createdAt))latest={id:r.id,createdAt:r.createdAt,status:r.status};}return{count:blobs.length,latest};};
    let snap=await snapshot();
    while(waitMs>0&&Date.now()<deadline&&since&&snap.latest&&snap.latest.id===since){await new Promise(r=>setTimeout(r,Math.min(500,deadline-Date.now())));snap=await snapshot();}
    return J(200,snap);
  }
- const store=()=>require('@netlify/blobs').getStore({name:'cc-allister-inbox',consistency:'strong'});
+ const store=()=>require('@netlify/blobs').getStore('cc-allister-inbox');
  // Allister-only inbox tools (separate token, never Grok's)
  if(body.tool==='inbox_list'||body.tool==='inbox_update'||body.tool==='message_to_ash'){
    const tok=process.env.ALLISTER_INBOX_TOKEN||'';const given=String((event.headers&&(event.headers.authorization||event.headers.Authorization))||'').replace(/^Bearer\s+/i,'');
@@ -55,7 +55,7 @@ exports.handler=async(event)=>{
      const out=await storeAndPushToAsh(backup,now);
      return J(200,{...out,note:'Stored as backup. Nothing executed.'});
    }
-   if(body.tool==='inbox_list'){const {blobs}=await st.list();const items=[];for(const b of blobs){if(b.key==='__latest__')continue;const r=await st.get(b.key,{type:'json',consistency:'strong'});if(r)items.push(r);}return{statusCode:200,body:JSON.stringify({items})};}
+   if(body.tool==='inbox_list'){const {blobs}=await st.list();const items=[];for(const b of blobs){const r=await st.get(b.key,{type:'json'});if(r)items.push(r);}return{statusCode:200,body:JSON.stringify({items})};}
    const rec=await st.get(body.id,{type:'json'});if(!rec)return{statusCode:404,body:JSON.stringify({error:'not found'})};
    const prevStatus=rec.status,prevNote=rec.note;
    rec.status=body.status||rec.status;rec.note=body.note||rec.note;rec.commit=body.commit||rec.commit;rec.deployId=body.deployId||rec.deployId;rec.publishedAt=body.publishedAt||rec.publishedAt;
@@ -88,7 +88,7 @@ exports.handler=async(event)=>{
    if(!v.ok)return{statusCode:400,body:JSON.stringify({audit,error:v.error})};
    const id='ho_'+require('crypto').randomUUID();
    const rec={id,title:a.title,summary:a.summary||'',base_commit:a.base_commit||'',patch:a.patch,patch_sha256:v.sha,files_changed:a.files_changed||[],tests_run:a.tests_run||[],troy_approval:a.troy_approval||'none',status:'pending',createdAt:new Date(now).toISOString(),log:[{ts:new Date(now).toISOString(),identity:'grok-service',agent,status:'pending'}]};
-   const st2=store();await st2.setJSON(id,rec);await st2.setJSON('__latest__',{id,createdAt:rec.createdAt,title:rec.title,kind:'handoff',status:'pending'});
+   await store().setJSON(id,rec);
    return{statusCode:200,body:JSON.stringify({audit,id,status:'pending',note:'Stored as data. Nothing executed.'})};
  }
  if(body.tool==='message_to_allister'){
@@ -100,7 +100,7 @@ exports.handler=async(event)=>{
    if(existing)return J(200,{audit,id,message_id:m.message_id,status:existing.status,duplicate:true,note:'Already stored. Nothing executed.'});
    const ts=new Date(now).toISOString();
    const rec={id,title:m.subject,summary:m.message,base_commit:'',patch:'',patch_sha256:'',files_changed:[],tests_run:[],troy_approval:'none',status:'pending',createdAt:ts,kind:'message',message_id:m.message_id,handoff_id:m.handoff_id,from:'ash',log:[{ts,identity:'grok-service',agent,status:'pending'}]};
-   await st.setJSON(id,rec);await st.setJSON('__latest__',{id,createdAt:rec.createdAt,title:rec.title,kind:'message',status:'pending'});
+   await st.setJSON(id,rec);
    return J(200,{audit,id,message_id:m.message_id,status:'pending',duplicate:false,note:'Stored as data for Allister. Nothing executed.'});
  }
  if(body.tool==='list_ash_messages'){
