@@ -23,10 +23,25 @@ async function runScheduled(event, deps = {}) {
     return { statusCode: 200, body: JSON.stringify({ ok: true, ran: false, reason: 'not_8am_et', et }) };
   const store = deps.store || lib.blobStore(event);
   const state = await lib.loadState(store);
-  if ((state.runs || []).some(r => r.dateET === et.date))
+  /* Weekly (Dec 31, 2026, Troy): pull NEW buyers once a week. The cron
+     still fires daily at 8/9 AM ET; only the first successful fire of an
+     ISO week (Monday start, ET) pulls. Later fires that week, including a
+     second fire the same day, return without fetching. A failed week
+     (all sources down) is retried by the next daily fire.
+     Writes go only to the hunter's own store cc-buyer-hunter (vault,
+     ledger, runs, seen-ledger, weekly-reports, source-cursors). */
+  const wk = lib.WK.etWeek(now);
+  if ((state.runs || []).some(r => r.dateET === et.date && !r.week))
     return { statusCode: 200, body: JSON.stringify({ ok: true, ran: false, reason: 'already_ran_today_et', et }) };
-  const run = await lib.runHunt(state, deps.fetchImpl || fetch, now);
-  await lib.saveState(store, state);
+  if ((state.runs || []).some(r => r.week === wk.week && !r.failed))
+    return { statusCode: 200, body: JSON.stringify({ ok: true, ran: false, reason: 'already_ran_this_week_et', week: wk.week, et }) };
+  const run = await lib.runHunt(state, deps.fetchImpl || fetch, now,
+    { loadBlobHeld: deps.loadBlobHeld || lib.blobHeldLoader(event) });
+  if (run.skippedRun)
+    return { statusCode: 200, body: JSON.stringify({ ok: true, ran: false, reason: run.reason, week: wk.week }) };
+  if (!run.failed) await lib.saveState(store, state);
+  if (run.report) console.log('buyer-hunter weekly report', JSON.stringify({ week: run.report.week,
+    newBuyers: run.report.newBuyers, duplicatesSkipped: run.report.duplicatesSkipped, byMarket: run.report.byMarket }));
   if (run.failed)
     return { statusCode: 200, body: JSON.stringify({ ok: true, ran: false, reason: run.reason, run }) };
   return { statusCode: 200, body: JSON.stringify({ ok: true, ran: true, run }) };

@@ -11,15 +11,39 @@
    sending/tracing/distribution permanently absent from this module. */
 const HUNTER = require('../../buyer-platform/hunter.js');
 const SV = require('../../buyer-platform/staging-vault.js');
+const WK = require('./cc-buyer-hunter-weekly');
 
 const STORE_NAME = 'cc-buyer-hunter';
 const THRESHOLD = 4;
 const CAPS = { perRun: 500, perCounty: 200 };
+/* Weekly pull (Dec 31, 2026): a 200-row slice almost never contains one
+   owner 4 times, so repeat buyers were missed. Each queryable source is
+   now read in full for recent sales (prior calendar year onward) with
+   keyset paging on the object id, plus the owner mailing address for
+   dedupe. Duval: the statewide layer rejects orderByFields on
+   SALE_YR1/SALE_MO1 (HTTP 400, Dec 27 audit) but accepts OBJECTID, and
+   pages are slow/flaky, so Duval keeps a persisted cursor and continues
+   where the previous week stopped (wraps to the start at the end).
+   Pitt NC: 'saledate' is empty on the live layer (0 of 81,390 rows,
+   Dec 31 probe); 'transfdate' carries the transfer date. Pitt still has
+   no sale price, so Pitt rows never become verified-purchase evidence. */
 const ARCGIS = {
-  'cuyahoga-oh-parcels': { where: 'last_sales_amount > 0', orderBy: 'last_transfer_date DESC' },
-  'duval-fl-fdor': { where: 'CO_NO=26 AND SALE_PRC1 > 0', orderBy: 'SALE_YR1 DESC,SALE_MO1 DESC' },
-  'pitt-nc-onemap': { where: "cntyname='Pitt' AND saledate IS NOT NULL", orderBy: 'saledate DESC' },
+  'cuyahoga-oh-parcels': { where: 'last_sales_amount > 0', oid: 'ObjectID', pageSize: 5000, maxPages: 12,
+    recent: y => "last_transfer_date >= DATE '" + y + "-01-01'",
+    mail: { street: 'mail_addr_street', city: 'mail_city', state: 'mail_state', zip: 'mail_zip' } },
+  'duval-fl-fdor': { where: 'CO_NO=26 AND SALE_PRC1 > 0', oid: 'OBJECTID', pageSize: 2000, maxPages: 3,
+    recent: y => 'SALE_YR1 >= ' + y, cursor: true,
+    mail: { street: 'OWN_ADDR1', city: 'OWN_CITY', state: 'OWN_STATE', zip: 'OWN_ZIPCD' } },
+  'pitt-nc-onemap': { where: "cntyname='Pitt' AND transfdate IS NOT NULL", oid: 'objectid', pageSize: 5000, maxPages: 1,
+    dateField: 'transfdate',
+    mail: { street: 'mailadd', city: 'mcity', state: 'mstate', zip: 'mzip' } },
 };
+/* Per-source fetch budget (Dec 27 audit): 7s aborted slow-but-valid
+   Duval replies (~8s+). Parallel across sources; pages within a source
+   are sequential. The whole fetch phase is bounded by FETCH_BUDGET_MS so
+   the hunt saves state inside the 26s function timeout. */
+const FETCH_TIMEOUT_MS = 18000;
+const FETCH_BUDGET_MS = 19000;
 const liveEnabled = env => (env || process.env).BUYER_HUNTER_LIVE === '1';
 
 /* 8:00 AM America/New_York, DST-safe: netlify.toml fires 12:00+13:00 UTC
@@ -133,63 +157,192 @@ function analytics(state) {
     caveat: 'Candidates are not verified buyers; GIS sales are not proven cash.' };
 }
 
-function arcgisUrl(src, limit) {
+function recentYear(now) {
+  return parseInt(etParts(now || new Date()).date.slice(0, 4), 10) - 1;
+}
+function arcgisUrl(src, limit, now, afterOid) {
   const a = ARCGIS[src.id]; if (!a) return null;
-  const q = new URLSearchParams({ where: a.where,
-    outFields: Object.values(src.fields || {}).join(','), orderByFields: a.orderBy,
-    resultRecordCount: String(Math.min(limit, CAPS.perCounty)),
+  let where = a.where;
+  if (a.recent) where += ' AND ' + a.recent(recentYear(now));
+  if (afterOid != null) where += ' AND ' + a.oid + ' > ' + Number(afterOid);
+  const fields = new Set([a.oid].concat(Object.values(src.fields || {})));
+  if (a.dateField) fields.add(a.dateField);
+  Object.values(a.mail || {}).forEach(f => fields.add(f));
+  const q = new URLSearchParams({ where, outFields: [...fields].join(','),
+    orderByFields: a.oid + ' ASC', resultRecordCount: String(limit || a.pageSize),
     returnGeometry: 'false', f: 'json' });
   return src.endpoint.replace(/\/$/, '') + '/query?' + q.toString();
 }
-async function fetchAll(fetchImpl) {
-  /* Parallel (Dec 23, 2026 no-run audit): sequential 20s-timeout
-     fetches x3 queryable sources could exceed the 26s scheduled
-     timeout, killing the invocation before saveState — runs stayed
-     0 with no record. 7s/source in parallel bounds fetch at ~7s. */
+async function fetchPage(fetchImpl, url, timeout) {
+  const res = await fetchImpl(url, { signal: AbortSignal.timeout(Math.max(1000, timeout)) });
+  if (!res.ok) throw new Error('http_' + res.status);
+  const body = await res.json();
+  if (body.error) throw new Error('arcgis_' + (body.error.code || 'error'));
+  return body.features || [];
+}
+async function fetchAll(fetchImpl, now, opts = {}) {
+  /* Parallel across sources (Dec 23, 2026 no-run audit). */
+  const deadline = Date.now() + (opts.budgetMs || FETCH_BUDGET_MS);
+  const cursors = opts.cursors || {};
   const perSource = {};
   const results = await Promise.all(HUNTER.SOURCES.map(async (src) => {
     if (src.status.startsWith('blocked')) { perSource[src.id] = { skipped: 'source_blocked' }; return []; }
     if (!src.saleFields) { perSource[src.id] = { skipped: 'proxy_only_not_a_purchase' }; return []; }
     if (!ARCGIS[src.id]) { perSource[src.id] = { skipped: 'bulk_source_no_query_api' }; return []; }
+    const a = ARCGIS[src.id];
+    const info = { fetched: 0, pages: 0, complete: false };
+    perSource[src.id] = info;
+    const out = [];
+    let after = a.cursor && cursors[src.id] != null ? Number(cursors[src.id]) : null;
+    const startAfter = after;
+    let wrapped = false;
     try {
-      const res = await fetchImpl(arcgisUrl(src, CAPS.perCounty), { signal: AbortSignal.timeout(7000) });
-      if (!res.ok) throw new Error('http_' + res.status);
-      const body = await res.json();
-      if (body.error) throw new Error('arcgis_' + (body.error.code || 'error'));
-      const taken = (body.features || []).slice(0, CAPS.perCounty).map(f => f.attributes || {});
-      perSource[src.id] = { fetched: taken.length };
-      return taken.map(attrs => ({ src: src.id, attrs }));
-    } catch (e) { perSource[src.id] = { error: String((e && e.message) || e) }; return []; }
+      for (let page = 0; page < a.maxPages; page++) {
+        const left = deadline - Date.now();
+        if (left < 1500 && page > 0) { info.stopped = 'time_budget'; break; }
+        let feats, err;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try { feats = await fetchPage(fetchImpl, arcgisUrl(src, a.pageSize, now, after),
+            Math.min(FETCH_TIMEOUT_MS, Math.max(1000, deadline - Date.now()))); err = null; break; }
+          catch (e) { err = e; if (deadline - Date.now() < 3000) break; }
+        }
+        if (err) throw err;
+        info.pages++;
+        const taken = feats.map(f => f.attributes || {});
+        taken.forEach(attrs => out.push({ src: src.id, attrs }));
+        if (taken.length < a.pageSize) {
+          if (a.cursor && startAfter != null && !wrapped) { wrapped = true; after = null; continue; }
+          info.complete = true; if (a.cursor) cursors[src.id] = null; break;
+        }
+        const ids = taken.map(t => Number(t[a.oid])).filter(Number.isFinite);
+        if (!ids.length) { info.complete = true; break; }
+        after = Math.max(...ids);
+        if (a.cursor) cursors[src.id] = after;
+      }
+      info.fetched = out.length;
+      if (a.cursor) info.cursor = cursors[src.id] == null ? null : cursors[src.id];
+      if (!info.complete && !info.stopped) info.stopped = 'page_cap';
+      return out;
+    } catch (e) {
+      info.fetched = out.length;
+      if (!out.length) { delete info.fetched; info.error = String((e && e.message) || e); }
+      else info.partialError = String((e && e.message) || e);
+      return out;
+    }
   }));
-  return { rows: results.flat().slice(0, CAPS.perRun), perSource };
+  return { rows: results.flat(), perSource };
 }
 
-/* One hunt over injected state+fetch (synthetic-testable, no I/O here). */
+function mailingOf(srcId, attrs) {
+  const m = (ARCGIS[srcId] || {}).mail; if (!m) return null;
+  const street = String(attrs[m.street] || '').trim();
+  if (!street) return null;
+  return { street, city: String(attrs[m.city] || '').trim(), state: String(attrs[m.state] || '').trim(),
+    zip: String(attrs[m.zip] || '').trim().slice(0, 5) };
+}
+
+/* One hunt over injected state+fetch (synthetic-testable, no I/O here
+   unless opts.heldIndex is absent, in which case bundled snapshots load).
+   Weekly (Dec 31, 2026): at most one completed pull per ISO week (ET). */
 async function runHunt(state, fetchImpl, now, opts = {}) {
-  const { rows, perSource } = await fetchAll(fetchImpl);
+  now = now || new Date();
+  const wk = WK.etWeek(now);
+  state.runs = state.runs || [];
+  const done = state.runs.find(r => r.week === wk.week && !r.failed);
+  if (done && !opts.force)
+    return { id: 'skip-' + wk.date, dateET: wk.date, week: wk.week, mode: opts.mode || 'live-scheduled',
+      ran: false, skippedRun: true, reason: 'already_ran_this_week_et', previousRun: done.id,
+      newBuyers: 0, duplicatesSkipped: 0, traced: 0, contacted: 0, spend: 0, send: false };
+  state.cursors = state.cursors || {};
+  const cursorsBefore = { ...state.cursors };
+  const { rows, perSource } = await fetchAll(fetchImpl, now, { cursors: state.cursors, budgetMs: opts.budgetMs });
   const normalized = [], skipped = {};
+  const mailByBuyer = {};
   rows.forEach(({ src, attrs }) => {
-    const n = HUNTER.normalize(src, attrs);
-    if (n.ok) normalized.push(n.record);
-    else skipped[n.reason] = (skipped[n.reason] || 0) + 1;
+    const a = { ...attrs };
+    const df = ARCGIS[src] && ARCGIS[src].dateField;
+    if (df && (a.saledate == null) && a[df] != null) a.saledate = a[df];
+    const n = HUNTER.normalize(src, a);
+    if (n.ok) {
+      const m = mailingOf(src, attrs);
+      if (m) { n.record.mailing = m; const k = WK.normName(n.record.name);
+        (mailByBuyer[k] = mailByBuyer[k] || []).push(m); }
+      normalized.push(n.record);
+    } else skipped[n.reason] = (skipped[n.reason] || 0) + 1;
   });
   const gate = repeatGate(normalized, state.ledger);
-  const intake = vaultIntake(state.vault, gate.stackable);
-  const run = { id: 'run-' + etParts(now).date + (opts.mode === 'manual-kick'
-      ? '-manual-' + (now || new Date()).getTime() : ''), dateET: etParts(now).date,
+
+  /* Held buyers: bundled snapshots + Blobs stores + seen-ledger + vault. */
+  const ix = opts.heldIndex || WK.createIndex();
+  const heldSources = opts.heldIndex ? (opts.heldSources || { injected: true }) : WK.loadBundled(ix);
+  if (!opts.heldIndex && typeof opts.loadBlobHeld === 'function')
+    heldSources.blobStores = await opts.loadBlobHeld(ix);
+  state.seen = state.seen || { version: 1, buyers: {} };
+  WK.addSeen(ix, state.seen, state);
+
+  const market = {};
+  const mk = c => c.county + ', ' + c.state;
+  HUNTER.SOURCES.forEach(src => { market[src.county + ', ' + src.state] = { source: src.id,
+    rows: (perSource[src.id] && perSource[src.id].fetched) || 0,
+    status: perSource[src.id] && (perSource[src.id].error ? 'error: ' + perSource[src.id].error
+      : perSource[src.id].skipped ? perSource[src.id].skipped
+      : perSource[src.id].partialError ? 'partial: ' + perSource[src.id].partialError
+      : perSource[src.id].complete ? 'complete' : 'partial (' + (perSource[src.id].stopped || '') + ')'),
+    repeatBuyers4Plus: 0, newBuyers: 0, duplicatesSkipped: 0 }; });
+  const fresh = [], dups = [], seenInBatch = new Set();
+  let perCounty = {};
+  gate.stackable.forEach(r => {
+    const m = market[mk(r)] || (market[mk(r)] = { repeatBuyers4Plus: 0, newBuyers: 0, duplicatesSkipped: 0 });
+    m.repeatBuyers4Plus++;
+    const nk = WK.normName(r.name);
+    const cand = { name: r.name, state: r.state, mailings: mailByBuyer[nk] || (r.mailing ? [r.mailing] : []) };
+    let hit = WK.matchHeld(ix, cand);
+    if (!hit.dup && seenInBatch.has(nk)) hit = { dup: true, source: 'same-run', how: 'name' };
+    if (hit.dup) { dups.push({ name: r.name, state: r.state, market: mk(r), source: hit.source, how: hit.how });
+      m.duplicatesSkipped++; return; }
+    if (fresh.length >= CAPS.perRun || (perCounty[mk(r)] || 0) >= CAPS.perCounty) { m.capped = (m.capped || 0) + 1; return; }
+    seenInBatch.add(nk); perCounty[mk(r)] = (perCounty[mk(r)] || 0) + 1;
+    const mail = cand.mailings[0];
+    fresh.push({ ...r, mailingAddress: mail ? mail.street : null, mailingZip: mail ? mail.zip : null,
+      mailingCity: mail ? mail.city : null, mailingState: mail ? mail.state : null,
+      verification: 'unverified', verified: false,
+      verificationNote: 'Unverified until skip trace (PropertyReach Core, Troy go only) + phone + buy box check',
+      week: wk.week });
+    m.newBuyers++;
+  });
+  const intake = vaultIntake(state.vault, fresh);
+  // Mark staged buyers in the seen-ledger (persisted) so later weeks never re-pull them.
+  fresh.forEach(r => { state.seen.buyers[WK.normName(r.name)] = { name: r.name, state: r.state,
+    mail: r.mailingAddress || null, mailZip: r.mailingZip || null, week: wk.week, outcome: 'staged' }; });
+  dups.forEach(d => { const k = WK.normName(d.name); if (!state.seen.buyers[k])
+    state.seen.buyers[k] = { name: d.name, state: d.state, week: wk.week, outcome: 'duplicate_skipped', of: d.source }; });
+  // Newly staged records are unverified candidates.
+  state.vault.records.forEach(r => { if (r.verification == null) r.verification = 'unverified'; });
+
+  const report = { week: wk.week, dateET: wk.date, at: now.toISOString(), mode: opts.mode || 'live-scheduled',
+    newBuyers: fresh.length, duplicatesSkipped: dups.length,
+    cappedNotSaved: Object.values(market).reduce((a, m) => a + (m.capped || 0), 0),
+    repeatBuyers4Plus: gate.stackable.length, belowThreshold: gate.excluded.length,
+    rowsSeen: rows.length, byMarket: market, duplicateSources: dups.reduce((a, d) => { a[d.source] = (a[d.source] || 0) + 1; return a; }, {}),
+    heldSources, heldUnavailable: ix.unavailable.slice(),
+    seenLedgerSize: Object.keys(state.seen.buyers).length,
+    verification: 'unverified', traced: 0, contacted: 0, spend: 0, send: false };
+  const run = { id: 'run-' + wk.date + (opts.mode === 'manual-kick' ? '-manual-' + now.getTime() : ''),
+    dateET: wk.date, week: wk.week,
     mode: opts.mode || 'live-scheduled', seen: rows.length, normalized: normalized.length,
-    stacked: gate.stackable.length, accepted: intake.accepted, duplicates: intake.duplicates,
-    excludedBelowThreshold: gate.excluded.length, skipped, perSource,
-    traced: 0, contacted: 0, spend: 0, send: false, at: (now || new Date()).toISOString() };
+    stacked: fresh.length, accepted: intake.accepted, duplicates: dups.length + intake.duplicates,
+    newBuyers: fresh.length, duplicatesSkipped: dups.length,
+    excludedBelowThreshold: gate.excluded.length, skipped, perSource, report,
+    traced: 0, contacted: 0, spend: 0, send: false, at: now.toISOString() };
   /* All queryable sources errored + zero rows = failed hunt, NOT a
-     completed day (Dec 23 audit): recording it consumed the ET date
-     via already_ran_today and vault/runs read as a silent no-run.
-     Leave state.runs untouched so the catch-up fire can retry. */
+     completed week: leave state.runs untouched so a later fire retries. */
   const queryable = Object.values(perSource).filter(v => v.fetched != null || v.error);
   if (!rows.length && queryable.length && queryable.every(v => v.error)) {
+    state.cursors = cursorsBefore;
     return { ...run, failed: true, reason: 'all_sources_failed' };
   }
-  state.runs = state.runs || []; state.runs.push(run);
+  state.runs.push(run);
+  state.weeklyReports = (state.weeklyReports || []).filter(x => x.week !== wk.week).concat([report]).slice(-52);
   return run;
 }
 
@@ -200,17 +353,40 @@ function blobStore(event) {
   return blobs.getStore({ name: STORE_NAME });
 }
 async function loadState(store) {
-  const [ledger, vault, runs] = await Promise.all([
+  const [ledger, vault, runs, seen, weeklyReports, cursors] = await Promise.all([
     store.get('ledger', { type: 'json' }), store.get('vault', { type: 'json' }),
-    store.get('runs', { type: 'json' })]);
+    store.get('runs', { type: 'json' }), store.get(WK.SEEN_KEY, { type: 'json' }),
+    store.get(WK.REPORTS_KEY, { type: 'json' }), store.get(WK.CURSORS_KEY, { type: 'json' })]);
   return { ledger: ledger || { version: 1, threshold: THRESHOLD, buyers: {} },
-    vault: vault || { version: 1, records: [], duplicates: [] }, runs: runs || [] };
+    vault: vault || { version: 1, records: [], duplicates: [] }, runs: runs || [],
+    seen: seen || { version: 1, buyers: {} }, weeklyReports: weeklyReports || [], cursors: cursors || {} };
 }
 async function saveState(store, state) {
   await Promise.all([store.setJSON('ledger', state.ledger),
-    store.setJSON('vault', state.vault), store.setJSON('runs', state.runs)]);
+    store.setJSON('vault', state.vault), store.setJSON('runs', state.runs),
+    store.setJSON(WK.SEEN_KEY, state.seen || { version: 1, buyers: {} }),
+    store.setJSON(WK.REPORTS_KEY, state.weeklyReports || []),
+    store.setJSON(WK.CURSORS_KEY, state.cursors || {})]);
+}
+
+/* Read-only access to the other buyer Blobs stores (dedupe only).
+   The returned stores are wrapped so only get/list exist: no set,
+   setJSON or delete can reach Master Buyers, BuyerVault, contacted,
+   blast log, verified, consent or activity stores from the hunter. */
+function readOnly(s) {
+  return { get: (k, o) => s.get(k, o), list: o => s.list(o) };
+}
+let blobOpenerForTests = null; // tests only: records which stores are opened
+function setBlobOpenerForTests(fn) { blobOpenerForTests = fn; }
+function blobHeldLoader(event) {
+  return ix => WK.loadBlobStores(ix, name => {
+    if (blobOpenerForTests) return readOnly(blobOpenerForTests(name));
+    const blobs = require('@netlify/blobs');
+    try { if (typeof blobs.connectLambda === 'function') blobs.connectLambda(event); } catch (e) {}
+    return readOnly(blobs.getStore({ name }));
+  });
 }
 
 module.exports = { STORE_NAME, THRESHOLD, CAPS, liveEnabled, etParts, buyerKey,
   ledgerRecord, ledgerCount, repeatGate, sanitize, vaultIntake, resolveDuplicate,
-  analytics, arcgisUrl, fetchAll, runHunt, blobStore, loadState, saveState, HUNTER, SV };
+  analytics, arcgisUrl, fetchAll, runHunt, blobStore, blobHeldLoader, setBlobOpenerForTests, readOnly, WK, loadState, saveState, HUNTER, SV };

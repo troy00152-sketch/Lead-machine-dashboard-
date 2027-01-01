@@ -41,8 +41,9 @@ async function handle(event, deps = {}) {
     let body = {}; try { body = JSON.parse(event.body || '{}'); } catch (e) {}
     if (body.action === 'run-hunt') {
       const run = await lib.runHunt(state, deps.fetchImpl || fetch,
-        deps.now || new Date(), { mode: 'manual-kick' });
-      await lib.saveState(store, state);
+        deps.now || new Date(), { mode: 'manual-kick',
+          loadBlobHeld: deps.loadBlobHeld || lib.blobHeldLoader(event) });
+      if (!run.failed && !run.skippedRun) await lib.saveState(store, state);
       return json(run.failed ? 502 : 200, { ok: !run.failed, ran: !run.failed,
         reason: run.failed ? run.reason : undefined, run,
         analytics: lib.analytics(state), send: false });
@@ -56,6 +57,9 @@ async function handle(event, deps = {}) {
   return json(200, { enabled: true, send: false, threshold: lib.THRESHOLD, caps: lib.CAPS,
     vault: state.vault.records, duplicates: state.vault.duplicates,
     runs: state.runs, analytics: lib.analytics(state),
+    weeklyReports: state.weeklyReports || [],
+    latestWeeklyReport: (state.weeklyReports || [])[(state.weeklyReports || []).length - 1] || null,
+    seenLedgerSize: Object.keys((state.seen && state.seen.buyers) || {}).length,
     coverage: lib.HUNTER.coverageMap() });
 }
 exports.handler = event => handle(event);

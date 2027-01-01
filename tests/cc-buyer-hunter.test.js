@@ -70,12 +70,14 @@ const cookie = secret => { const exp = String(Math.floor(Date.now() / 1000) + 36
           PHY_CITY: 'Jacksonville', PHY_ZIPCD: '32209', SALE_PRC1: 50000, SALE_YR1: 2026, SALE_MO1: 9 } })) }) };
     };
     const { rows, perSource } = await lib.fetchAll(fetchImpl);
-    assert.ok(rows.length <= 500);
+    // Weekly pull (Dec 31, 2026): rows are no longer cut to 200/county so
+    // 4+ repeat owners can be counted; the 500/run cap applies to stacked buyers.
+    assert.strictEqual(rows.length, 600);
     assert.strictEqual(perSource['jackson-mo-parcels'].skipped, 'source_blocked');
     assert.strictEqual(perSource['jefferson-al-parcels'].skipped, 'proxy_only_not_a_purchase');
     assert.strictEqual(perSource['marion-in-sdf'].skipped, 'bulk_source_no_query_api');
     assert.ok(perSource['cuyahoga-oh-parcels'].error);
-    assert.ok(perSource['duval-fl-fdor'].fetched <= 200);
+    assert.strictEqual(perSource['duval-fl-fdor'].fetched, 300);
   });
   await t('full synthetic hunt: only 4+ stacks, run history + analytics honest', async () => {
     const state = { ledger: { buyers: {} }, vault: { records: [], duplicates: [] }, runs: [] };
@@ -105,7 +107,7 @@ const cookie = secret => { const exp = String(Math.floor(Date.now() / 1000) + 36
       fetchImpl: async () => ({ ok: true, json: async () => ({ features: [] }) }) };
     const ev = { headers: { 'x-nf-event': 'schedule' } };
     assert.strictEqual(JSON.parse((await sched.runScheduled(ev, deps)).body).ran, true);
-    assert.strictEqual(JSON.parse((await sched.runScheduled(ev, deps)).body).reason, 'already_ran_today_et');
+    assert.strictEqual(JSON.parse((await sched.runScheduled(ev, deps)).body).reason, 'already_ran_this_week_et');
     assert.ok(store.m.has('ledger') && store.m.has('vault') && store.m.has('runs'));
   });
   await t('API: unauth 401; gate closed enabled:false no store; live GET + manual resolve', async () => {
