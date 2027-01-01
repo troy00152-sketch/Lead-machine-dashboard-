@@ -16,6 +16,7 @@
 <script src="assets/listing-insights.js" defer></script>
 <script src="assets/property-detail-view.js" defer></script>
 <script src="assets/comps-self-audit.js" defer></script>
+<script src="assets/cc-canonical-store.js"></script>
 <script src="assets/comp-ai.js" defer></script>
 <script src="assets/cc-comps-display.js" defer></script>
 <script src="assets/buyer-match-score.js" defer></script>
@@ -7505,6 +7506,7 @@ function compScreenCacheGet(addr){
   try{ const c=JSON.parse(localStorage.getItem(compScreenCacheKey(addr))||'null');
     if(!c||c.rev!==COMP_SCREEN_CACHE_REV||!c.d||!(+c.d.arv>0)||(c.d.engineVersion && c.d.engineVersion !== 'p0-15')||!compPayloadMatchesAddr(c.d,addr)||Date.now()-c.ts>24*60*60*1000) return null;
     if(typeof CompAI !== 'undefined' && CompAI && CompAI.validate(c.d, addr).verdict === 'flag') return null;
+    if(window.CCCanonical){ const _cn=CCCanonical.get(addr); if(_cn && !_cn.partial && CCCanonical.isPartial(c.d)) return _cn.d; }
     return c.d;
   }catch(e){ return null; }
 }
@@ -7648,7 +7650,43 @@ function compApplyListingGate(addr, li){
   if(changed && typeof compRefreshApprovedDisplay === 'function') compRefreshApprovedDisplay(addr);
   return compValuationApproved(addr);
 }
+try{ window.addEventListener('cc-canonical-approval', function(e){
+  /* Fresh server answer for the canonical read: settle main approval from it, then repaint. */
+  try{
+    const d = e.detail && e.detail.d; if(!d || !(+d.arv > 0) || d.cached === true && d.cachedApprovalRevalidated !== true) return;
+    const cur = compLoadedAddr || '';
+    const sa = (d.subject && d.subject.address) || (e.detail && e.detail.addr) || '';
+    if(!cur || !sa || !(typeof compAddrSameHouse === 'function' ? compAddrSameHouse(sa, cur) : true)) return;
+    if(d.compAiBlocked) return;
+    if(typeof compSetServerApproved === 'function' && !compValuationApproved(cur)) compSetServerApproved(cur, d, false);
+    if(typeof compRefreshApprovedDisplay === 'function') compRefreshApprovedDisplay(cur);
+    if(typeof renderCompInsights === 'function') renderCompInsights();
+    if(typeof calcComp === 'function') calcComp();
+    if(typeof updateQuickOfferResult === 'function') updateQuickOfferResult();
+    if(typeof piRecalc === 'function') piRecalc(false);
+  }catch(x){}
+}); }catch(e){}
+try{ window.addEventListener('cc-canonical-update', function(e){
+  /* A newer COMPLETE read replaced this day's partial read: repaint main/QO from it. */
+  try{
+    const d = e.detail && e.detail.d; if(!d || !(+d.arv > 0)) return;
+    const cur = compLoadedAddr || '';
+    const sa = (d.subject && d.subject.address) || (e.detail && e.detail.addr) || '';
+    if(!cur || !sa || !(typeof compAddrSameHouse === 'function' ? compAddrSameHouse(sa, cur) : true)) return;
+    const _wasBlocked = !!(typeof compAiBlockedAddr !== 'undefined' && compAiBlockedAddr && (typeof compAddrSameHouse === 'function' ? compAddrSameHouse(compAiBlockedAddr, cur) : compAiBlockedAddr === cur));
+    if(!_wasBlocked && compScreenPayload && !CCCanonical.isPartial(compScreenPayload) && Math.round(+compScreenPayload.arv) === Math.round(+d.arv)) return;
+    if(_wasBlocked) compAiBlockedAddr = '';
+    compScreenPayload = d; compScreenPayloadAddr = cur;
+    compScreenCacheSet(cur, d);
+    compCanonicalArv = Math.round(+d.arv);
+    if(typeof compRefreshApprovedDisplay === 'function') compRefreshApprovedDisplay(cur);
+    if(typeof renderCompInsights === 'function') renderCompInsights();
+    if(typeof calcComp === 'function') calcComp();
+    if(typeof updateQuickOfferResult === 'function') updateQuickOfferResult();
+  }catch(x){}
+}); }catch(e){}
 function compRefreshApprovedDisplay(addr){
+  try{ window.dispatchEvent(new CustomEvent('cc-approval-changed', { detail: { addr: addr } })); }catch(e){}
   const arvEl = document.getElementById('compARV');
   if(compValuationApproved(addr) && arvEl) arvEl.value = String(compServerApproved.arv);
   else if(arvEl && compCanonicalArv > 0 && Math.round(parseFloat(arvEl.value) || 0) === compCanonicalArv) arvEl.value = '';
@@ -10542,7 +10580,14 @@ function updateQuickOfferResult(){
   }
   res.style.display = 'block';
   if(copyBtn){ copyBtn.style.display = ''; copyBtn.disabled = false; copyBtn.removeAttribute('aria-disabled'); copyBtn.title = ''; }
-  const picks = (typeof compPicks !== 'undefined' ? compPicks.length : 0);
+  /* canonical selected comps (same count as the KPI "Selected comps"), not manual picks */
+  const picks = (() => {
+    const d = (typeof compScreenPayload !== 'undefined' && compScreenPayload && (!compScreenPayloadAddr || typeof compAddrSameHouse !== 'function' || !compLoadedAddr || compAddrSameHouse(compScreenPayloadAddr, compLoadedAddr))) ? compScreenPayload : null;
+    if(d && Array.isArray(d.best3) && d.best3.length) return d.best3.length;
+    const a = (typeof compAuditTrail !== 'undefined' && compAuditTrail && compAuditTrail.counts && compAuditTrail.counts.selected > 0) ? compAuditTrail.counts.selected : 0;
+    if(a) return a;
+    return (typeof compPicks !== 'undefined' ? compPicks.length : 0);
+  })();
   const disclosure = (typeof compScreenDisclosure === 'function') ? compScreenDisclosure() : '';
   res.innerHTML = (disclosure && typeof compScreenDisclosureHtml === 'function' ? compScreenDisclosureHtml() : '') + `<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:8px">
     <div class="card" style="text-align:center;padding:12px"><div style="font-size:11px;color:var(--muted);font-weight:700">${disclosure || 'ARV'}</div><div style="font-size:22px;font-weight:800">$${arv.toLocaleString()}</div><div style="font-size:11px;color:var(--muted)">${picks} comps${disclosure ? '<br>' + disclosure : ''}</div></div>

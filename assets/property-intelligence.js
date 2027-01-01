@@ -929,8 +929,22 @@
     return piValuationApproved(addr);
   }
   function piClearApproved() { piApprovedState = null; piPendingApproved = null; piListingState = null; }
+  /* Same canonical approval as the main panels: when the comps page holds this
+     house, Analyze shows APPROVED only once the main approval (same server
+     object + same listing leg) has settled approved. */
+  function piMainApprovalAgrees(addr) {
+    try {
+      if (typeof g.compValuationApproved !== 'function' || typeof compLoadedAddr === 'undefined' || !compLoadedAddr) return true;
+      var a = addr || (piApprovedState && piApprovedState.addr);
+      if (!a) return true;
+      var same = (typeof g.compAddrSameHouse === 'function') ? g.compAddrSameHouse(compLoadedAddr, a) : String(compLoadedAddr).toLowerCase() === String(a).toLowerCase();
+      if (!same) return true;
+      return g.compValuationApproved() === true;
+    } catch (e) { return true; }
+  }
   function piValuationApproved(addr, arv) {
     if (!piApprovedState) return false;
+    if (!piMainApprovalAgrees(addr)) return false;
     if (piListingState && addr && normAddr(piListingState.addr) === normAddr(addr)
         && !piListingResolved(piListingState.li)) return false; /* listing leg turned/blocked */
     if (addr && normAddr(piApprovedState.addr) !== normAddr(addr)) return false;
@@ -968,10 +982,35 @@
   function q(id) { return document.getElementById(id); }
   function store() { try { return g.localStorage; } catch (e) { return null; } }
 
+  /* Canonical store + later main approval: repaint Underwriting from the one shared object. */
+  try {
+    g.addEventListener('cc-approval-changed', function () { try { if (g.__pi && g.__pi.addr) g.piRecalc(false); } catch (x) {} });
+    g.addEventListener('cc-canonical-update', function (e) {
+      try {
+        var st = g.__pi; var d = e.detail && e.detail.d;
+        if (!st || !st.addr || !d || !(+d.arv > 0)) return;
+        var sa = (d.subject && d.subject.address) || '';
+        if (sa && normAddr(sa).slice(0, 12) !== normAddr(st.addr).slice(0, 12)) return;
+        st.screenPayload = d; st.screenArv = Math.round(+d.arv); st.screenQuarantine = !!d.quarantineHold;
+        g.piRecalc(false);
+      } catch (x) {}
+    });
+  } catch (e) {}
   g.piRecalc = function (userEdit) {
+    try {
+      var _st0 = g.__pi;
+      if (_st0 && _st0.addr && g.CCCanonical) {
+        var _cn = g.CCCanonical.get(_st0.addr);
+        if (_cn && _cn.d && +_cn.d.arv > 0) { _st0.screenPayload = _cn.d; _st0.screenArv = Math.round(+_cn.d.arv); _st0.screenQuarantine = !!_cn.d.quarantineHold; }
+      }
+    } catch (x) {}
     var arvEl = q('piArv'), repEl = q('piRepairs');
     if (!arvEl || !repEl) return;
     var arv = +arvEl.value || 0, rep = repEl.value === '' ? 30000 : (+repEl.value || 0);
+    try { /* canonical only: approved Underwriting prices off the shared canonical ARV unless Troy typed an edit */
+      var _stC = g.__pi;
+      if (_stC && _stC.addr && !_stC.edited && g.CCCanonical) { var _cnA = g.CCCanonical.get(_stC.addr); if (_cnA && +_cnA.d.arv > 0 && arv > 0 && Math.round(arv) !== Math.round(+_cnA.d.arv)) { arv = Math.round(+_cnA.d.arv); arvEl.value = String(arv); } }
+    } catch (x) {}
     var m = math(arv, rep), st = g.__pi || {}, r = st.range || {};
     var el = q('piMath');
     var _approved = piValuationApproved(st.addr, arv || null);
@@ -1145,6 +1184,18 @@
         var ld = await lr.json().catch(function(){return null;}); listingSaved = ld && ld.listing; } catch(eL) {}
       if (runId !== piRunSeq) return;
       piApplyListing(addr, listingSaved || { status: 'not-checked', listed: false }); /* r15: trio only on not-found; active/pending/contingent/listed/not-checked withholds */
+      /* Wait (bounded) for the main panel's listing leg on this same house so
+         Analyze and Quick Offer/KPI settle approval from the same state. */
+      try {
+        var _w0 = Date.now();
+        while (Date.now() - _w0 < 14000 && typeof compLoadedAddr !== 'undefined' && compLoadedAddr
+            && ((typeof g.compAddrSameHouse === 'function') ? g.compAddrSameHouse(compLoadedAddr, addr) : String(compLoadedAddr).toLowerCase() === String(addr).toLowerCase())
+            && typeof compPendingApproved !== 'undefined' && compPendingApproved
+            && ((typeof g.compAddrSameHouse === 'function') ? g.compAddrSameHouse(compPendingApproved.addr, addr) : true)) {
+          await new Promise(function (res) { setTimeout(res, 200); });
+          if (runId !== piRunSeq) return;
+        }
+      } catch (eW) {}
       /* Free county GIS legal/APN (Jefferson/Marion/Duval/Beaufort):
          exact county legal or NOT FOUND, source shown. Never invented,
          never overwrites a real legal with a NOT FOUND. */
@@ -1208,10 +1259,11 @@
                  confidence: ev.confidence, edited: !!(saved && saved.repairs != null),
                  /* Dec24 main-cards: Screen trio source — canonical payload
                     first, else ev range with anchors. piArv stays blank. */
-                 screenArv: (gdRawSaved && gdRawSaved.status === 'ok' && +gdRawSaved.arv > 0
+                 screenArv: (g.CCCanonical && g.CCCanonical.get(addr) && +g.CCCanonical.get(addr).d.arv > 0) ? Math.round(+g.CCCanonical.get(addr).d.arv)
+                   : (gdRawSaved && gdRawSaved.status === 'ok' && +gdRawSaved.arv > 0
                      && ((gdRawSaved.best3 && gdRawSaved.best3.length) || gdRawSaved.ownedFallback))
                    ? Math.round(+gdRawSaved.arv)
-                   : ((ev.range && ev.range.est > 0 && ev.anchors && ev.anchors.length) ? Math.round(ev.range.est) : 0),
+                   : 0, /* canonical only: never a local ev/seed/prior estimate */
                  screenQuarantine: !!(gdRawSaved && gdRawSaved.quarantineHold),
                  screenPayload: gdRawSaved || null,
                  screenListing: listingSaved || (gdRawSaved && gdRawSaved.listing) || null };
@@ -1328,6 +1380,9 @@
       var _range=(saved.range && saved.provenance==='troy-edit' && (+saved.range.est>0||+saved.range.low>0)) ? saved.range : null; /* B2: saved exact3 range has no anchors to re-audit — historical/unverified, never restored headline */
       var _arv=_prior ? _prior.arv
         : _range ? Math.round(+_range.est||+_range.low) : 0; /* P0 saved edit alone never restored headline */
+      /* Canonical only: a restored Underwriting panel shows the shared per-address/day
+         canonical read, never a seed/prior/saved headline (stale lead ARV). */
+      try { var _cnR = g.CCCanonical && g.CCCanonical.get(savedAddr); _arv = (_cnR && +_cnR.d.arv > 0) ? Math.round(+_cnR.d.arv) : 0; } catch (eC) { _arv = 0; }
       if (!_arv) return; /* nothing established — blank panel, not withheld */
       if (_prior && _prior.range) _range=_prior.range;
       if (!_range) _range={low:_arv,est:_arv,high:_arv};

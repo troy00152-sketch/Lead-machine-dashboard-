@@ -1481,7 +1481,9 @@ function freezePayloadValid(v) {
 function serverCacheEntryValid(v, subject, isFreeze) {
   if (!v || !cachedSubjectMatches(v.subject, subject)) return false;
   if (isFreeze ? !freezePayloadValid(v) : !cachePayloadValid(v)) return false;
-  if (v.countyEvidence && v.countyEvidence.enrichmentPartial) return false;
+  /* canonical day record: a partial-enrichment Screen (Plainfield $105,000) is the
+     first same-day result and must be served back identically; it is never Approved
+     (valuationApprovedFor rejects enrichmentPartial). */
   if (v.countyEvidence && v.countyEvidence.lastGoodFallback) return false;
   if (subjectIdentityMissing(v) && +v.arv > 0) return false;
   /* p0-23 (Allister dec31 port): a cached payload flagged ambiguous but carrying one
@@ -1529,8 +1531,9 @@ async function compsCacheSet(event, subject, payloadIn) {
   if (payload && typeof payload === 'object') payload.cachedApprovalEligible = _eligible;
   if (!payload || payload.status !== 'ok' || !(+payload.arv > 0) || (payload.mao != null && payload.mao <= 0)) return { stored: false, existing: null };
   if (!payload.deterministic) return { stored: false, existing: null };
-  /* p0-18: never freeze a partial-enrichment or spec-less new-build read (Birmingham $116,935 vs $74,323 parity) */
-  if (payload.countyEvidence && payload.countyEvidence.enrichmentPartial) return { stored: false, existing: null };
+  /* p0-18: never freeze a spec-less new-build read (Birmingham $116,935 vs $74,323 parity).
+     Partial-enrichment Screens ARE stored as the same-day canonical record (never Approved). */
+  const _partialDay = !!(payload.countyEvidence && payload.countyEvidence.enrichmentPartial);
   if (payload.countyEvidence && payload.countyEvidence.lastGoodFallback) return { stored: false, existing: null };
   if (payload.subject && !(payload.subject.beds > 0 || payload.subject.sqft > 0 || payload.subject.yearBuilt > 0) &&
       (payload.best3 || []).some(a => a && Number(a.yearBuilt) >= 2020)) return { stored: false, existing: null };
@@ -1551,11 +1554,16 @@ async function compsCacheSet(event, subject, payloadIn) {
      (Approved-grade) read supersedes a Screen freeze; a Screen
      re-roll never flips the trio. Facts/anchors still merge via
      lockCachedPayload/overview, numbers stand. */
-  if (existing && !(payload.stampable === true && existing.stampable !== true))
+  const _existingPartial = !!(existing && existing.countyEvidence && existing.countyEvidence.enrichmentPartial);
+  if (existing && _existingPartial && !_partialDay) {
+    /* complete read replaces a stored partial read for the same day */
+  } else if (existing && !_existingPartial && _partialDay) {
+    return { stored: false, existing }; /* partial never overwrites a complete read */
+  } else if (existing && !(payload.stampable === true && existing.stampable !== true))
     return { stored: false, existing }; /* first result wins; caller MUST return it */
   let ok = false;
   const store = compsCacheStore(event);
-  for (const k of canonicalFreezeKeys(subject)) {
+  for (const k of (_partialDay ? [] : canonicalFreezeKeys(subject))) { /* partial: same-day keys only, never the no-day freeze */
     memCompsCache.set(k, payload);
     if (store) { try { await store.setJSON(k, payload); ok = true; } catch (e) {} }
   }
@@ -1567,7 +1575,8 @@ async function compsCacheSet(event, subject, payloadIn) {
      computed — its result, not ours, is the same-day read. */
   const winner = await compsCacheGet(event, subject);
   if (winner && winner !== payload && winner.cachedAt && payload.cachedAt && winner.cachedAt < payload.cachedAt &&
-      !(payload.stampable === true && winner.stampable !== true)) {
+      !(payload.stampable === true && winner.stampable !== true) &&
+      !(winner.countyEvidence && winner.countyEvidence.enrichmentPartial && !_partialDay)) {
     for (const k of compsCacheKeys(subject)) memCompsCache.set(k, winner);
     return { stored: false, existing: winner };
   }
@@ -3896,6 +3905,20 @@ exports.handler = async (event) => {
       countyEv = await Promise.race([rawEvidencePromise,
         new Promise(r => setTimeout(() => r(null), graceMs))]).catch(() => null);
     }
+    /* Canonical rule (Dec 31): a partial-enrichment read gets ONE more enrichment
+       attempt inside the function budget before it is used. */
+    if (countyEv && countyEv !== EVIDENCE_TIMEOUT && countyEv.enrichmentPartial && countyEvidence && process.env.CC_COUNTY_EVIDENCE_OFF !== '1') {
+      const _spent = Date.now() - evidenceStart;
+      const _left = 20000 - _spent;
+      if (_left >= 4000) {
+        try {
+          const _again = await Promise.race([
+            countyEvidence.evidenceFor({ address: subject.address, city: subject.city || '', state: subject.state || '', zip: subject.zip || '', county: subject.county || '' }, null, event, { deadlineMs: Math.min(12000, _left - 500), bypassCache: true }).catch(() => null),
+            new Promise(r => setTimeout(() => r(null), _left))]);
+          if (_again && !_again.enrichmentPartial && !_again.sourceUnavailable && (_again.verifiedAnchorCount >= 3 || _again.subjectFacts)) countyEv = _again;
+        } catch (eR) {}
+      }
+    }
     if (countyEv && countyEv.subjectFacts) {
       const f = countyEv.subjectFacts;
       if (subject.beds == null && f.beds > 0) subject.beds = f.beds;
@@ -3933,6 +3956,10 @@ exports.handler = async (event) => {
     const countyAnchors = ((countyEv && countyEv.anchors) || []).filter(a => a.verified)
       .map(a => cleanSale(a)).filter(Boolean);
     let hit = troyEdit ? null : await compsCacheGet(event, subject);
+    /* Canonical rule: a cached PARTIAL read is not final — recompute so a complete
+       read can replace it; compsCacheSet keeps the stored partial if still partial. */
+    const _hitPartial = !!(hit && hit.countyEvidence && hit.countyEvidence.enrichmentPartial);
+    if (_hitPartial) hit = null;
     /* Non-stampable same-day freeze must not block a surface now
        feeding >=3 exact selected anchors: recompute; a stampable
        result supersedes the cached screen read in compsCacheSet. */

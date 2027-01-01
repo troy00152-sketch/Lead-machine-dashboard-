@@ -1055,6 +1055,7 @@
      Conversations Run Comps never loaded it, so a listed house
      showed "listing status not checked" and MAO/LAO got stamped. -->
 <script src="assets/listing-insights.js" defer></script>
+<script src="assets/cc-canonical-store.js"></script>
 <script src="assets/cc-comps-display.js" defer></script>
 <link rel="stylesheet" href="/cc-design.css">
 <script src="/cc-design.js" defer></script>
@@ -5381,6 +5382,18 @@ function panelThinSubjectMessage(resp, property, refBeds, refBaths) {
   }
   return 'House found — 0 exact bed/bath ' + (label || 'bed/bath') + ' matches (need 3). MAO/LAO withheld — no bigger-house substitutes.';
 }
+try{ window.addEventListener('cc-canonical-update', function(e){
+  /* Newer complete read replaced the day's partial read: rerun this panel so it repaints from the canonical object. */
+  try{
+    var g = state.panelComps; if(!g || !g.address || g.busy) return;
+    var d = e.detail && e.detail.d; if(!d) return;
+    var sa = String((d.subject && d.subject.address) || (e.detail && e.detail.addr) || '').toLowerCase().replace(/[^a-z0-9]+/g,'-');
+    var ga = String(g.address).toLowerCase().replace(/[^a-z0-9]+/g,'-');
+    if(!sa || ga.indexOf(sa) !== 0 && sa.indexOf(ga) !== 0) return;
+    if(Math.round(+g.arv || 0) === Math.round(+d.arv)) return;
+    runPanelComps();
+  }catch(x){}
+}); }catch(e){}
 async function runPanelComps() {
   var g = state.panelComps || (state.panelComps = freshPanelComps());
   var t = state.selectedThread;
