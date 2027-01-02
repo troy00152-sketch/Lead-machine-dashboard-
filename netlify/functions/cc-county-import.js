@@ -130,6 +130,12 @@ const ENROLL_STORE = 'cc-enrollments';
 const ENROLL_INDEX_KEY = 'index';
 const MAX_ROWS = 500;
 const COOKIE_NAME = 'lm_auth';
+// Jan 2, 2027 504 fix: store scans read records in parallel chunks.
+// Chunk 20 over ~18,211 records = ~911 sequential blob rounds and
+// the import/status dry-run timed out (HTTP 504, Marion 16 rows
+// never staged). Chunk 100 = ~183 rounds, same full-scan dedupe
+// semantics, no record skipped.
+const SCAN_CHUNK = 100;
 
 let storeFactory = null; // (name) -> store; tests only
 
@@ -518,6 +524,18 @@ async function handleImport(event, deps) {
   const ctx = { county, pullTag, market };
 
   const s = makeStore(event, deps);
+  // Normalize first so the store scan only RETAINS candidate matches
+  // for this batch (Jan 2, 2027 504 fix): the scan still reads every
+  // record for dedupe, but holding all ~18k records + full phone /
+  // address maps in memory is waste the function does not need.
+  const normalized = rows.map((row) => normalizeRow(row, ctx));
+  const wantPhones = new Set();
+  const wantAddresses = new Set();
+  for (const nr of normalized) {
+    if (!nr.ok) continue;
+    if (nr.phoneKey) wantPhones.add(nr.phoneKey);
+    wantAddresses.add(nr.addressKey);
+  }
   // Dedupe maps from the live store: phone key -> record key, and
   // address key -> record key. Both maps also absorb rows processed
   // earlier in THIS batch, so intra-batch dupes are caught too.
@@ -525,22 +543,27 @@ async function handleImport(event, deps) {
   const byAddress = new Map();
   const existingRecs = new Map();
   const keys = await allRecordKeys(s);
-  for (let i = 0; i < keys.length; i += 20) {
-    const chunk = keys.slice(i, i + 20);
+  for (let i = 0; i < keys.length; i += SCAN_CHUNK) {
+    const chunk = keys.slice(i, i + SCAN_CHUNK);
     const recs = await Promise.all(chunk.map((k) => readJson(s, k)));
     for (let j = 0; j < chunk.length; j += 1) {
       const rec = recs[j];
       if (!rec || typeof rec !== 'object') continue;
-      existingRecs.set(chunk[j], rec);
+      let matched = false;
       if (rec.phone) {
-        try { byPhone.set(lib.phoneKey(rec.phone), chunk[j]); } catch (e) { /* unparseable stored phone: address dedupe still applies */ }
+        try {
+          const pk = lib.phoneKey(rec.phone);
+          if (wantPhones.has(pk)) { byPhone.set(pk, chunk[j]); matched = true; }
+        } catch (e) { /* unparseable stored phone: address dedupe still applies */ }
       }
-      if (rec.addressKey) byAddress.set(rec.addressKey, chunk[j]);
-      else if (rec.address1) {
-        // Legacy records predate addressKey: derive it so old rows
-        // still dedupe by address.
-        byAddress.set(addressKeyOf(rec.address1, rec.city, rec.postalCode || rec.zip, rec.parcel), chunk[j]);
-      }
+      const ak = rec.addressKey
+        || (rec.address1
+          // Legacy records predate addressKey: derive it so old rows
+          // still dedupe by address.
+          ? addressKeyOf(rec.address1, rec.city, rec.postalCode || rec.zip, rec.parcel)
+          : null);
+      if (ak && wantAddresses.has(ak)) { byAddress.set(ak, chunk[j]); matched = true; }
+      if (matched) existingRecs.set(chunk[j], rec);
     }
   }
 
@@ -556,7 +579,7 @@ async function handleImport(event, deps) {
   const indexDeletes = [];
 
   for (let i = 0; i < rows.length; i += 1) {
-    const nr = normalizeRow(rows[i], ctx);
+    const nr = normalized[i];
     if (!nr.ok) {
       malformed += 1;
       results.push({ index: i, ok: false, status: 'malformed', reason: nr.reason });
@@ -726,8 +749,8 @@ async function handlePromote(event, deps) {
   } else {
     const allKeys = await allRecordKeys(s);
     const staged = [];
-    for (let i = 0; i < allKeys.length; i += 20) {
-      const chunk = allKeys.slice(i, i + 20);
+    for (let i = 0; i < allKeys.length; i += SCAN_CHUNK) {
+      const chunk = allKeys.slice(i, i + SCAN_CHUNK);
       const recs = await Promise.all(chunk.map((k) => readJson(s, k)));
       for (let j = 0; j < chunk.length; j += 1) {
         const rec = recs[j];
@@ -864,8 +887,8 @@ async function handleStatus(event, deps) {
   let queued = 0;
   let other = 0;
   const byMarket = {};
-  for (let i = 0; i < keys.length; i += 20) {
-    const chunk = keys.slice(i, i + 20);
+  for (let i = 0; i < keys.length; i += SCAN_CHUNK) {
+    const chunk = keys.slice(i, i + SCAN_CHUNK);
     const recs = await Promise.all(chunk.map((k) => readJson(s, k)));
     for (const rec of recs) {
       if (!rec || typeof rec !== 'object') continue;
